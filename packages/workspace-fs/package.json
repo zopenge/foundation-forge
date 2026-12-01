@@ -1,6 +1,6 @@
 {
   "name": "@openge/forge-workspace-fs",
-  "version": "0.1.0-rc.0",
+  "version": "1.0.0",
   "description": "Asynchronous workspace filesystem contracts, lifecycle and an explicit memory provider",
   "type": "module",
   "main": "./dist/index.js",

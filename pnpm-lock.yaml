@@ -349,7 +349,7 @@ importers:
         specifier: workspace:0.2.0
         version: link:../artifact-integrity
       '@openge/forge-workspace-fs':
-        specifier: workspace:0.1.0-rc.0
+        specifier: workspace:1.0.0
         version: link:../workspace-fs
     devDependencies:
       fake-indexeddb:
@@ -362,7 +362,7 @@ importers:
         specifier: workspace:0.2.0
         version: link:../path-safety
       '@openge/forge-workspace-fs':
-        specifier: workspace:0.1.0-rc.0
+        specifier: workspace:1.0.0
         version: link:../workspace-fs
 
   packages/workspace-graph: {}
