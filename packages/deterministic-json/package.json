@@ -29,5 +29,8 @@
     "directory": "packages/deterministic-json"
   },
   "homepage": "https://github.com/zopenge/foundation-forge#readme",
-  "bugs": { "url": "https://github.com/zopenge/foundation-forge/issues" }
+  "bugs": { "url": "https://github.com/zopenge/foundation-forge/issues" },
+  "devDependencies": {
+    "canonicalize": "2.1.0"
+  }
 }

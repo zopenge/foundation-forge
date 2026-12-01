@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { TextEncoder } from 'node:util';
 
-import { cloneJsonValue, stringifyDeterministicJson } from '@openge/forge-deterministic-json';
+import { canonicalJsonBytes, cloneJsonValue, stringifyCanonicalJson, stringifyDeterministicJson } from '@openge/forge-deterministic-json';
 
 if (stringifyDeterministicJson({ b: 2, a: 1 }) !== '{"a":1,"b":2}') {
   throw new Error('deterministic JSON consumer smoke failed');
@@ -19,3 +20,7 @@ const prototypeSnapshot = cloneJsonValue(JSON.parse(prototypeJson));
 assert.equal(JSON.stringify(prototypeSnapshot), prototypeJson);
 assert.equal(Object.getPrototypeOf(prototypeSnapshot), Object.prototype);
 assert.equal(Object.hasOwn(prototypeSnapshot, '__proto__'), true);
+
+const inputWithNumericKeys = { '2': 'x', '10': '\u03b2' };
+assert.equal(stringifyCanonicalJson(inputWithNumericKeys), '{"10":"\u03b2","2":"x"}');
+assert.deepEqual(canonicalJsonBytes(inputWithNumericKeys), new TextEncoder().encode('{"10":"\u03b2","2":"x"}'));

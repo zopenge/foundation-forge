@@ -1,4 +1,5 @@
 export { calculateBytesIntegrity, verifyBytesIntegrity } from './bytes.js';
+export { calculateCanonicalJsonIntegrity, verifyCanonicalJsonIntegrity } from './canonical-json.js';
 export {
   artifactIntegrityErrorCodes,
   type ArtifactIntegrity,

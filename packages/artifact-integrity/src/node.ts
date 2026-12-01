@@ -5,6 +5,7 @@ export {
   type FileIntegrityOptions,
 } from './contracts.js';
 export { ArtifactIntegrityError } from './errors.js';
+export { calculateCanonicalJsonIntegritySync, verifyCanonicalJsonIntegritySync } from './node/canonical-json.js';
 export {
   calculateBytesIntegritySync,
   verifyBytesIntegritySync,

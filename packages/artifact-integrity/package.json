@@ -27,5 +27,8 @@
     "directory": "packages/artifact-integrity"
   },
   "homepage": "https://github.com/zopenge/foundation-forge#readme",
-  "bugs": { "url": "https://github.com/zopenge/foundation-forge/issues" }
+  "bugs": { "url": "https://github.com/zopenge/foundation-forge/issues" },
+  "dependencies": {
+    "@openge/forge-deterministic-json": "workspace:0.1.0"
+  }
 }
