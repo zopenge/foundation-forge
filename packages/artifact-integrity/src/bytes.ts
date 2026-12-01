@@ -7,18 +7,17 @@ import {
   normalizeIntegrityExpectation,
 } from './digest.js';
 import { ArtifactIntegrityError } from './errors.js';
+import { assertByteView } from './byte-view.js';
 
 export const calculateBytesIntegrity = async (bytes: Uint8Array): Promise<ArtifactIntegrity> => {
-  if (!(bytes instanceof Uint8Array)) {
-    throw new ArtifactIntegrityError(artifactIntegrityErrorCodes.invalidBytes);
-  }
+  assertByteView(bytes);
   if (globalThis.crypto?.subtle === undefined) {
     throw new ArtifactIntegrityError(artifactIntegrityErrorCodes.cryptoUnavailable);
   }
-  const input = Uint8Array.from(bytes);
+  const input = new Uint8Array(bytes);
   const digest = await globalThis.crypto.subtle.digest('SHA-256', input);
   return {
-    byteLength: bytes.byteLength,
+    byteLength: input.byteLength,
     sha256: toHex(new Uint8Array(digest)),
   };
 };

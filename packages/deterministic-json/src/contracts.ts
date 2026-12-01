@@ -6,6 +6,7 @@ export const deterministicJsonErrorCodes = {
   circularReference: 'CIRCULAR_REFERENCE',
   customPrototype: 'CUSTOM_PROTOTYPE',
   invalidJsonValue: 'INVALID_JSON_VALUE',
+  invalidUnicode: 'INVALID_UNICODE',
   invalidOptions: 'INVALID_OPTIONS',
   nonFiniteNumber: 'NON_FINITE_NUMBER',
   sparseArray: 'SPARSE_ARRAY',

@@ -5,5 +5,6 @@ export {
 export { PathSafetyError } from './errors.js';
 export {
   normalizePortableRelativePath,
+  validatePortableFilePath,
   validatePortableRelativePath,
 } from './portable-path.js';

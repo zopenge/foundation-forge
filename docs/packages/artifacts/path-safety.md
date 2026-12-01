@@ -1,5 +1,7 @@
 # `@openge/forge-path-safety`
 
+`validatePortableFilePath(path)` 在便携相对路径规则上增加对真实文件名的约束。它拒绝设备名（含 COM/LPT 的上标 ¹、²、³）、数据流分隔符、保留字符以及尾点或尾空格。纯逻辑路径仍可使用 `validatePortableRelativePath`。[Windows 文件命名约定](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file)
+
 跨运行时的便携相对路径校验，以及显式的 Node.js 根目录包含关系检查。
 
 ## 什么时候使用

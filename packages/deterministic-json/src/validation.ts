@@ -146,7 +146,7 @@ const isArrayIndex = (key: PropertyKey, length: number): boolean => {
   return Number.isSafeInteger(index) && index >= 0 && index < length;
 };
 
-const compareCodeUnits = (left: string, right: string): number => {
+export const compareCodeUnits = (left: string, right: string): number => {
   if (left < right) return -1;
   return left > right ? 1 : 0;
 };
