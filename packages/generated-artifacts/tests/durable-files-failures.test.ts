@@ -106,9 +106,14 @@ describe('durability acknowledgement boundaries with real file publication', () 
     expect(await fs.readFile(join(directory, 'value'), 'utf8')).toBe('superseding writer');
   });
   it('keeps distinct 64-bit file IDs distinct beyond Number precision', async () => {
-    const directory = await root(), original = fs.open;
+    const directory = await root(), original = fs.open, lstat = fs.lstat;
     const firstId = 9007199254740992n, nextId = firstId + 1n;
     expect(Number(firstId)).toBe(Number(nextId));
+    vi.spyOn(fs, 'lstat').mockImplementation(async (...args: Parameters<typeof fs.lstat>) => {
+      const actual = await lstat(...args);
+      if (args[1]?.bigint && actual.isFile()) Object.assign(actual, { ino: firstId });
+      return actual;
+    });
     vi.spyOn(fs, 'open').mockImplementation(async (...args: Parameters<typeof fs.open>) => {
       const handle = await original(...args), stat = handle.stat.bind(handle);
       vi.spyOn(handle, 'stat').mockImplementation(async options => {
@@ -120,9 +125,10 @@ describe('durability acknowledgement boundaries with real file publication', () 
     });
     const io = createDurableArtifactFilesystem({ syncDirectory: async () => {} });
     await expect(io.publishBytes(directory, 'value', content, { mode: 'exclusive' })).rejects.toMatchObject({
-      code: 'GENERATED_ARTIFACT_DURABILITY_UNKNOWN', details: { publication: 'unknown' },
+      code: 'GENERATED_ARTIFACT_DURABILITY_UNKNOWN', details: { publication: 'unknown', reason: 'published-identity-changed' },
     });
     expect(await fs.readFile(join(directory, 'value'))).toEqual(Buffer.from(content));
+    expect(await fs.readdir(directory)).toEqual(['value']);
   });
   it('resynchronizes only the authorized root after an unknown publication', async () => {
     const directory = await root();
@@ -139,5 +145,91 @@ describe('durability acknowledgement boundaries with real file publication', () 
     await io.ensureDirectory(directory, '');
     expect(await fs.readdir(directory)).toEqual(['value']);
     await expect(io.publishBytes(directory, '', content, { mode: 'replace' })).rejects.toMatchObject({ code: 'GENERATED_ARTIFACT_INVALID_PATH' });
+  });
+});
+
+describe('durable streaming failure boundaries', () => {
+  it('never seals a partial write and releases the private file after an I/O error', async () => {
+    const directory = await root(), original = fs.open;
+    vi.spyOn(fs, 'open').mockImplementation(async (...args: Parameters<typeof fs.open>) => {
+      const handle = await original(...args);
+      if (args[1] === 'wx') {
+        const write = handle.writeFile.bind(handle);
+        vi.spyOn(handle, 'writeFile').mockImplementationOnce(async () => {
+          await write(Buffer.from('partial'));
+          throw ioError();
+        });
+      }
+      return handle;
+    });
+    const io = createDurableArtifactFilesystem({ syncDirectory: async () => {} });
+    const writer = await io.openStagedArtifact(directory, 'stage', { mode: 'exclusive' });
+    const writing = writer.write(content), sealing = writer.seal();
+    for (const outcome of await Promise.allSettled([writing, sealing])) {
+      expect(outcome).toMatchObject({ status: 'rejected', reason: { details: { publication: 'not-published', systemCode: 'EIO' } } });
+    }
+    expect(await fs.readdir(directory)).toEqual([]);
+  });
+
+  it('retains the sealed source until its exclusive destination directory has been flushed', async () => {
+    const directory = await root();
+    await fs.mkdir(join(directory, 'in'));
+    await fs.writeFile(join(directory, 'in/stage'), content);
+    const io = createDurableArtifactFilesystem({ syncDirectory: async path => {
+      if (path === join(directory, 'out') && (await fs.readdir(path)).includes('target')) throw ioError();
+    } });
+    await expect(io.promoteStagedArtifact(directory, 'in/stage', 'out/target', { mode: 'exclusive' }))
+      .rejects.toMatchObject({ details: { stage: 'published-directory-sync', publication: 'unknown' } });
+    expect(await fs.readFile(join(directory, 'in/stage'))).toEqual(Buffer.from(content));
+    expect(await fs.readFile(join(directory, 'out/target'))).toEqual(Buffer.from(content));
+  });
+
+  it.each(['exclusive', 'replace'] as const)('reports an unknown %s promotion after a source directory flush failure', async mode => {
+    const directory = await root();
+    await fs.mkdir(join(directory, 'in'));
+    await fs.writeFile(join(directory, 'in/stage'), content);
+    const io = createDurableArtifactFilesystem({ syncDirectory: async path => {
+      if (path === join(directory, 'in') && !(await fs.readdir(path)).includes('stage')) throw ioError();
+    } });
+    await expect(io.promoteStagedArtifact(directory, 'in/stage', 'out/target', { mode }))
+      .rejects.toMatchObject({ details: { stage: 'source-directory-sync', publication: 'unknown' } });
+    expect(await fs.readFile(join(directory, 'out/target'))).toEqual(Buffer.from(content));
+    expect(await fs.readdir(join(directory, 'in'))).toEqual([]);
+  });
+
+  it('preserves a new writer occupying the stage name during promotion', async () => {
+    const directory = await root();
+    await fs.mkdir(join(directory, 'in'));
+    await fs.writeFile(join(directory, 'in/stage'), content);
+    const io = createDurableArtifactFilesystem({ syncDirectory: async path => {
+      if (path === join(directory, 'out') && (await fs.readdir(path)).includes('target')) {
+        await fs.rename(join(directory, 'in/stage'), join(directory, 'in/previous'));
+        await fs.writeFile(join(directory, 'in/stage'), 'next writer');
+      }
+    } });
+    await expect(io.promoteStagedArtifact(directory, 'in/stage', 'out/target', { mode: 'exclusive' }))
+      .rejects.toMatchObject({ details: { publication: 'unknown' } });
+    expect(await fs.readFile(join(directory, 'in/stage'), 'utf8')).toBe('next writer');
+    expect(await fs.readFile(join(directory, 'out/target'))).toEqual(Buffer.from(content));
+  });
+
+  it.each(['exclusive', 'replace'] as const)('leaves a reused private name alone after a successful %s installation', async mode => {
+    const directory = await root(), original = fs.open;
+    let privateName: string | undefined;
+    vi.spyOn(fs, 'open').mockImplementation(async (...args: Parameters<typeof fs.open>) => {
+      if (args[1] === 'wx') privateName = String(args[0]);
+      return original(...args);
+    });
+    const io = createDurableArtifactFilesystem({ syncDirectory: async () => {
+      if (privateName !== undefined && (await fs.readdir(directory)).includes('value')) {
+        await fs.link(join(directory, 'value'), privateName);
+        throw ioError();
+      }
+    } });
+    await expect(io.publishBytes(directory, 'value', content, { mode }))
+      .rejects.toMatchObject({ details: { stage: 'published-directory-sync', publication: 'unknown' } });
+    if (privateName === undefined) throw new Error('missing private filename');
+    expect(await fs.readFile(privateName)).toEqual(Buffer.from(content));
+    expect(await fs.readFile(join(directory, 'value'))).toEqual(Buffer.from(content));
   });
 });

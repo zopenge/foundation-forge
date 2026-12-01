@@ -39,6 +39,6 @@ export async function verifyDurableFilesystem() {
     assert.equal(results.filter(result => result.code === 0).length, 1);
     assert.equal(await readFile(join(root, 'state/winner'), 'utf8'), results[0].code === 0 ? 'first' : 'second');
     assert.deepEqual((await readdir(join(root, 'state'))).sort(), ['frozen', 'private', 'receipt', 'winner']);
-    console.log(`durable-files consumer: ${platform}; native flush, process restart and exclusive race passed`);
+    console.log(`durable-files consumer: ${platform}; native flush, cross-process staged promotion and exclusive race passed`);
   } finally { await rm(root, { recursive: true }); }
 }

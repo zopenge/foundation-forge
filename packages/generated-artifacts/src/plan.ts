@@ -1,15 +1,10 @@
-import { validatePortableRelativePath } from '@openge/forge-path-safety';
+import { validatePortableFilePath } from '@openge/forge-path-safety';
 import { generatedArtifactErrorCodes as codes, type GeneratedArtifactPlan, type GeneratedArtifactPlanInput } from './contracts.js';
 import { GeneratedArtifactError } from './errors.js';
 
 export function validateArtifactPath(path: string): string {
-  try {
-    if (typeof path !== 'string' || /[<>:"|?*]/u.test(path) || [...path].some(character => character.charCodeAt(0) < 32)
-      || path.split('/').some(segment => /[. ]$/u.test(segment) || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu.test(segment))) {
-      throw new GeneratedArtifactError(codes.invalidPath, { path });
-    }
-    return validatePortableRelativePath(path);
-  } catch (cause) {
+  try { return validatePortableFilePath(path); }
+  catch (cause) {
     throw new GeneratedArtifactError(codes.invalidPath, { path }, cause);
   }
 }

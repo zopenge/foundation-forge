@@ -1,9 +1,9 @@
 import { generatedArtifactErrorCodes as codes } from '../contracts.js';
 import { GeneratedArtifactError } from '../errors.js';
-import type { DurableArtifactFilesystem } from './durable-contracts.js';
+import type { DurableArtifactStagingFilesystem } from './durable-contracts.js';
 import { createDurableArtifactFilesystem } from './durable-filesystem.js';
 
-export async function createWindowsNtfsDurableArtifactFilesystem(): Promise<DurableArtifactFilesystem> {
+export async function createWindowsNtfsDurableArtifactFilesystem(): Promise<DurableArtifactStagingFilesystem> {
   if (process.platform !== 'win32' || process.arch !== 'x64') throw new GeneratedArtifactError(codes.durabilityUnsupported, { platform: process.platform, architecture: process.arch });
   try { return await bindWindowsFilesystem(); }
   catch (cause) {
@@ -12,7 +12,7 @@ export async function createWindowsNtfsDurableArtifactFilesystem(): Promise<Dura
   }
 }
 
-async function bindWindowsFilesystem(): Promise<DurableArtifactFilesystem> {
+async function bindWindowsFilesystem(): Promise<DurableArtifactStagingFilesystem> {
   let k;
   try {
     k = (await import('koffi')).default;

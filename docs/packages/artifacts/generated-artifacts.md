@@ -25,6 +25,7 @@ pnpm add @openge/forge-generated-artifacts
 - `compareGeneratedArtifactSnapshot`：返回 missing、stale、retiredPresent 等确定性结果。
 - `inspectGeneratedArtifacts`：在显式绝对根目录下预检当前状态。
 - `publishGeneratedArtifacts`：只写计划内文件，并删除计划内明确退休文件。
+- `validateArtifactPath(path)` 从纯根入口校验单条便携相对路径。合法路径原样返回，目录逃逸、Windows 设备名、备用数据流和尾点等非法输入抛出 `GENERATED_ARTIFACT_INVALID_PATH`。
 
 ## 快速使用
 
@@ -56,7 +57,7 @@ const result = await publishGeneratedArtifacts('/absolute/project/root', plan, {
 
 ## 需要持久确认的本地目录与字节文件
 
-`/node` 另提供两个显式工厂，均返回 `Promise<DurableArtifactFilesystem>`：
+`/node` 的两个显式工厂均返回 `Promise<DurableArtifactStagingFilesystem>`。它扩展原有的 `DurableArtifactFilesystem`，以旧接口接收或实现 `ensureDirectory`、`publishBytes` 的代码仍可使用。
 
 - `createLinuxDurableArtifactFilesystem()`：仅 Linux x64；本地文件系统必须提供真实的文件和目录 `fsync` 语义。
 - `createWindowsNtfsDurableArtifactFilesystem()`：仅 Windows x64、本地固定 NTFS 卷；原生依赖固定为 `koffi@3.3.3`，没有运行时构建、提权或其他文件系统降级。
@@ -90,6 +91,34 @@ await files.publishBytes(root, 'state/current.json', new TextEncoder().encode('{
 
 Linux 使用目录描述符 `fsync`。Windows 使用 `CreateFileW` 的 `GENERIC_WRITE`、`FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT` 目录句柄，核对实际目录属性、本地固定卷和 NTFS，再执行 `FlushFileBuffers`、检查 `CloseHandle`。不吞掉 `ERROR_ACCESS_DENIED`，也不把非 NTFS 返回成功视为等价。
 
+### 分块暂存与跨目录提升
+
+`openStagedArtifact(root, stagedPath, { mode })` 返回 `DurableStagedArtifact`。写端打开同目录下一个独占的私有文件。每次 `write(chunk)` 同步复制当前 `Uint8Array` 的有效字节，返回的 Promise 在该块写完后兑现。每个写端最多接收一块在途数据，重叠写入以 `GENERATED_ARTIFACT_INVALID_OPTIONS` 拒绝。调用方按块等待即可限制内存使用。
+
+```ts
+import type { DurableArtifactStagingFilesystem } from '@openge/forge-generated-artifacts/node';
+
+async function receive(files: DurableArtifactStagingFilesystem, root: string, chunks: AsyncIterable<Uint8Array>) {
+  const stage = await files.openStagedArtifact(root, 'incoming/file.part', { mode: 'exclusive' });
+  try {
+    for await (const chunk of chunks) await stage.write(chunk);
+  } catch (cause) {
+    try { await stage.discard(); }
+    catch (cleanup) { throw new AggregateError([cause, cleanup]); }
+    throw cause;
+  }
+  await stage.seal();
+}
+
+async function install(files: DurableArtifactStagingFilesystem, root: string) {
+  await files.promoteStagedArtifact(root, 'incoming/file.part', 'ready/file.bin', { mode: 'exclusive' });
+}
+```
+
+首次 `seal()` 或 `discard()` 等待已经接收的写入并关闭写端。重复相同收尾共享结果，相反的收尾及后续写入返回 `GENERATED_ARTIFACT_INVALID_OPTIONS`。`seal()` 同步并关闭文件，通过与 `publishBytes` 相同的流程安装暂存名称。已有名称在 `replace` 封存前保持原字节，`exclusive` 在实际安装时判定占用。`discard()` 核对私有名称的文件身份，只移除该名称并同步其父目录。写入失败会清理私有文件并阻止封存部分内容。持有写端的调用方应在上游读取失败或取消时丢弃它。
+
+`promoteStagedArtifact(root, stagedPath, targetPath, { mode })` 可以在另一个进程中使用同一持久根。调用方负责确认来源为预期且已封存的普通文件，并协调重新命名或写入。来源和目标须为同一文件系统中不同的文件名。`exclusive` 创建硬链接，同步并核对目标文件和目标父目录，再核对来源身份、移除来源并同步来源父目录。`replace` 以 rename 原子移走来源，完成目标文件和目标父目录同步，跨目录时也同步来源父目录。目标已是来源的硬链接时，替换返回 `GENERATED_ARTIFACT_PATH_CONFLICT`。
+
 ### 保证依据与适用前提
 
 这是 OS/文件系统层面的内容与名称发布保证，前提是文件系统、驱动和存储遵守成功的 flush 请求；不证明硬件永不失效，也不提供跨文件事务。Linux 的文件 `fsync` 不单独保证父目录项，需要额外的目录 `fsync`，见 [Linux fsync 契约](https://man7.org/linux/man-pages/man2/fsync.2.html)。
@@ -107,4 +136,6 @@ Windows 的 [CreateFileW](https://learn.microsoft.com/en-us/windows/win32/api/fi
 
 本 API 在尝试发布前已完成内容同步。若只在发布后的目录确认阶段中断，调用方协调写入者并核对目标字节/身份与自己的持久记录后，可用 `ensureDirectory(rootDirectory, parentRelativePath)` 重新确认目录项；文件在根目录直下时使用 `ensureDirectory(rootDirectory)`。该操作不重新发布文件，也不能替代其他来源文件尚未完成的内容同步。来源或字节仍未知时继续保留 unknown。
 
-真实 tarball 消费者在独立 Node 进程中创建目录、独占发布、替换、退出，再用新进程读回，并让两个进程竞争同一独占目标。故障注入仅覆盖 OS/句柄失败边界；不冒充真实掉电验证。
+独占提升遇到占用时保留已封存来源。提升进入安装系统调用后如出现其他故障，错误包含 `stagedPath`、目标 `path`、失败阶段和 `publication: 'unknown'`。在独占提升的目标目录同步失败时，两个名称可能同时存在。替换后同步失败时，来源名称可能已经移走。恢复者先核对两端文件及持久记录，再按失败阶段确认涉及的目录。进程在封存前中断时，也可能遗留私有暂存文件。
+
+真实 tarball 消费者在独立 Node 进程中创建目录、独占发布、替换和分块封存，再由新进程读回并跨目录提升。另有两个进程竞争同一独占目标的验证。故障注入覆盖 OS 和句柄失败边界。

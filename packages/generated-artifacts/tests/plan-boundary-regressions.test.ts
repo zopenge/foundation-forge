@@ -1,7 +1,7 @@
 import * as filesystem from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type GeneratedArtifactPlan } from '../src/index.js';
+import { validateArtifactPath, type GeneratedArtifactPlan } from '../src/index.js';
 import { inspectGeneratedArtifacts, publishGeneratedArtifacts } from '../src/node.js';
 import { fixture, options } from './fixtures.js';
 
@@ -11,6 +11,9 @@ afterEach(async () => { vi.restoreAllMocks(); for (const cleanup of cleanups.spl
 async function root(): Promise<string> { const value = await fixture(); cleanups.push(value.cleanup); return value.root; }
 
 describe('pre-I/O path contract regressions', () => {
+  it.each(['dev/COM¹.txt', 'LPT²', 'com³.bin'])('rejects the portable device alias %s', path => {
+    expect(() => validateArtifactPath(path)).toThrowError(expect.objectContaining({ code: 'GENERATED_ARTIFACT_INVALID_PATH' }));
+  });
   it.each([
     { artifacts: [{ path: '\ud800', content: 'first' }, { path: '\ud801', content: 'second' }], retiredPaths: [] },
     { artifacts: [{ path: '\ud800', content: 'first' }], retiredPaths: ['\ud801'] },
