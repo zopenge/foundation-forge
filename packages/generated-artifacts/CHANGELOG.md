@@ -1,5 +1,12 @@
 # 更新日志
 
+## 0.2.1
+
+### Patch Changes
+
+- Updated dependencies [fff6df7]
+  - @openge/forge-path-safety@0.2.0
+
 ## 0.2.0
 
 ### Minor Changes

@@ -1,5 +1,16 @@
 # @openge/forge-source-snapshot
 
+## 0.3.3
+
+### Patch Changes
+
+- Updated dependencies [fff6df7]
+- Updated dependencies [fff6df7]
+  - @openge/forge-deterministic-json@0.2.0
+  - @openge/forge-artifact-integrity@0.2.0
+  - @openge/forge-path-safety@0.2.0
+  - @openge/forge-generated-artifacts@0.2.1
+
 ## 0.3.2
 
 ### Patch Changes

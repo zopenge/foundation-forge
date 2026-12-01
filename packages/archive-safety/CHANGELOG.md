@@ -1,5 +1,12 @@
 # @openge/forge-archive-safety
 
+## 0.1.2
+
+### Patch Changes
+
+- Updated dependencies [fff6df7]
+  - @openge/forge-path-safety@0.2.0
+
 ## 0.1.1
 
 ### Patch Changes

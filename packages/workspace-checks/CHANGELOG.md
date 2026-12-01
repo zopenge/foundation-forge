@@ -1,5 +1,12 @@
 # @openge/forge-workspace-checks
 
+## 0.1.1
+
+### Patch Changes
+
+- Updated dependencies [fff6df7]
+  - @openge/forge-deterministic-json@0.2.0
+
 ## 0.1.0
 
 ### Minor Changes
