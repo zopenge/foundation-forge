@@ -1,7 +1,8 @@
 import { createServer } from 'node:net';
 import { spawnSync } from 'node:child_process';
+import dns from 'node:dns';
 import { gzipSync } from 'node:zlib';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getGlobalDispatcher } from 'undici';
 import { HttpTransportError, classifyHttpTransportError } from '../src/index.js';
 import type { HttpTransport, NodeHttpTransportOptions } from '../src/index.js';
@@ -140,9 +141,25 @@ describe('explicit HTTP routes', () => {
     const server = own(await origin((_request, response) => response.end('proxy')));
     const gateway = own(await proxy(server.port));
     const client = transport({ route: 'proxy', proxyUrl: gateway.url, noProxy: '.origin.test' });
-    expect(await category(client.fetch(`http://sub.origin.test:${server.port}`))).toEqual({ category: 'dns', retryable: true });
-    expect(gateway.requests).toHaveLength(0);
-    expect(await (await client.fetch(`http://notorigin.test:${server.port}`)).text()).toBe('proxy');
+    const directHost = 'sub.origin.test', proxyHost = 'notorigin.test';
+    const originalLookup = dns.lookup;
+    const lookups: string[] = [];
+    const lookup = vi.spyOn(dns, 'lookup').mockImplementation((...args) => {
+      const [host] = args;
+      if (host !== directHost && host !== proxyHost) return Reflect.apply(originalLookup, dns, args);
+      lookups.push(host);
+      const callback = args.at(-1);
+      if (typeof callback !== 'function') throw new Error('EXPECTED_DNS_CALLBACK');
+      const error = Object.assign(new Error('Synthetic missing DNS record'), { code: 'ENOTFOUND' });
+      queueMicrotask(() => Reflect.apply(callback, undefined, [error]));
+    });
+    try {
+      expect(await category(client.fetch(`http://${directHost}:${server.port}`))).toEqual({ category: 'dns', retryable: true });
+      expect(gateway.requests).toHaveLength(0);
+      expect(await (await client.fetch(`http://${proxyHost}:${server.port}`)).text()).toBe('proxy');
+      expect(lookups).toEqual([directHost]);
+      expect(gateway.requests).toEqual([`${proxyHost}:${server.port}`]);
+    } finally { lookup.mockRestore(); }
   });
 });
 
