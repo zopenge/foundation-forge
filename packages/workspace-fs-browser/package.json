@@ -1,6 +1,6 @@
 {
   "name": "@openge/forge-workspace-fs-browser",
-  "version": "0.1.0-rc.0",
+  "version": "1.0.0",
   "description": "Explicit browser workspaces with transactional persistent storage",
   "type": "module",
   "main": "./dist/index.js",
@@ -48,7 +48,7 @@
   },
   "dependencies": {
     "@openge/forge-artifact-integrity": "workspace:0.2.0",
-    "@openge/forge-workspace-fs": "workspace:0.1.0-rc.0"
+    "@openge/forge-workspace-fs": "workspace:1.0.0"
   },
   "devDependencies": {
     "fake-indexeddb": "6.2.5"

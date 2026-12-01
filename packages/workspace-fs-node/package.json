@@ -1,6 +1,6 @@
 {
   "name": "@openge/forge-workspace-fs-node",
-  "version": "0.1.0-rc.0",
+  "version": "1.0.0",
   "description": "Explicit Node.js disk workspaces with a bounded virtual root",
   "type": "module",
   "main": "./dist/index.js",
@@ -48,7 +48,7 @@
     "url": "https://github.com/zopenge/foundation-forge/issues"
   },
   "dependencies": {
-    "@openge/forge-workspace-fs": "workspace:0.1.0-rc.0",
+    "@openge/forge-workspace-fs": "workspace:1.0.0",
     "@openge/forge-path-safety": "workspace:0.2.0"
   }
 }
