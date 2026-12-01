@@ -8,6 +8,7 @@
 | --- | --- |
 | 校验便携相对路径或 Node 根目录包含关系 | [`@openge/forge-path-safety`](path-safety.md) |
 | 计算或验证字节与 RFC 8785 规范 JSON 的 SHA-256 和字节长度 | [`@openge/forge-artifact-integrity`](artifact-integrity.md) |
+| 按块收发、限制并发和总容量、校验后封存文件 | [`@openge/forge-artifact-transfer`](artifact-transfer.md) |
 | 校验归档 entry 路径、类型、数量和展开大小 | [`@openge/forge-archive-safety`](archive-safety.md) |
 | 内存中的确定性 ZIP32 编解码与安全检查 | [`@openge/forge-archive-zip`](archive-zip.md) |
 | 声明生成物计划、比较快照并安全发布文件 | [`@openge/forge-generated-artifacts`](generated-artifacts.md) |

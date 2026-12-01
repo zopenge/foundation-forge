@@ -99,6 +99,18 @@ importers:
         specifier: 3.0.0
         version: 3.0.0
 
+  packages/artifact-transfer:
+    dependencies:
+      '@openge/forge-artifact-integrity':
+        specifier: workspace:0.2.0
+        version: link:../artifact-integrity
+      '@openge/forge-generated-artifacts':
+        specifier: workspace:0.3.0
+        version: link:../generated-artifacts
+      '@openge/forge-path-safety':
+        specifier: workspace:0.2.0
+        version: link:../path-safety
+
   packages/command-runner:
     dependencies:
       '@openge/forge-process-control':
