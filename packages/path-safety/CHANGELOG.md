@@ -1,5 +1,11 @@
 # @openge/forge-path-safety
 
+## 0.2.0
+
+### Minor Changes
+
+- fff6df7: 完整性包新增增量 SHA-256 入口，可分块计算和验证摘要。路径包新增跨平台文件路径校验，供文件系统在读写前检查实际文件名。
+
 ## 0.1.1
 
 ### Patch Changes

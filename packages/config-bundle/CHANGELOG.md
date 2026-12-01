@@ -1,5 +1,17 @@
 # 变更记录
 
+## 0.1.2
+
+### Patch Changes
+
+- Updated dependencies [fff6df7]
+- Updated dependencies [fff6df7]
+  - @openge/forge-deterministic-json@0.2.0
+  - @openge/forge-artifact-integrity@0.2.0
+  - @openge/forge-path-safety@0.2.0
+  - @openge/forge-archive-safety@0.1.2
+  - @openge/forge-archive-zip@0.1.2
+
 ## 0.1.1
 
 ### Patch Changes
