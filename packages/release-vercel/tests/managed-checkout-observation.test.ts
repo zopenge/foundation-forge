@@ -1,6 +1,7 @@
 import { relative } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Execution } from '../src/node/execution.js';
+import { BudgetMonitor } from '../src/node/managed-budget.js';
 import { assertCheckoutFrozen, prepareCheckout } from '../src/node/managed-checkout.js';
 import { hasVerifiedManagedClosure, hasVerifiedManagedStop } from '../src/node/managed-closure.js';
 import { openManagedSlot } from '../src/node/managed-paths.js';
@@ -43,7 +44,9 @@ afterEach(async () => {
 
 it('persists one checkout observation batch while proving all five real query scopes closed', { timeout: 120_000 }, async () => {
   const { session } = await prepared(), before = session.state.processes.length;
+  const monitor = vi.spyOn(BudgetMonitor.prototype, 'run');
   await assertCheckoutFrozen(session);
+  expect(monitor).toHaveBeenCalledTimes(1);
   const records = session.state.processes.slice(before);
   expect(records).toHaveLength(1);
   expect(records[0]).toMatchObject({ kind: 'checkout-observation', name: 'checkout-frozen', status: 'closed', observationComplete: true });
@@ -60,30 +63,32 @@ it('persists one checkout observation batch while proving all five real query sc
   expect(() => parseManagedState(state, session.slot.source, session.slot.slotId)).toThrow(ReleaseError);
 });
 
-it('seals a checkout batch cancelled before its third query starts while preserving two real closures', { timeout: 120_000 }, async () => {
+it('seals a checkout batch cancelled between queries while preserving both real closures', { timeout: 120_000 }, async () => {
   const controller = new AbortController(), { session, slot } = await prepared(controller.signal);
-  const sample = session.budget.sample.bind(session.budget);
-  let cancelled = false;
-  vi.spyOn(session.budget, 'sample').mockImplementation(async () => {
-    await sample();
-    const batch = session.state.processes.at(-1);
-    if (!cancelled && batch?.observations?.length === 3 && batch.observations[2]?.status === 'intent') {
-      cancelled = true; controller.abort();
-    }
+  const execute = Execution.prototype.git;
+  vi.spyOn(Execution.prototype, 'git').mockImplementation(async function (this: Execution, args) {
+    const result = await execute.call(this, args);
+    if (this.cwd === slot.paths.checkoutRoot && args[0] === 'config' && args[1] === '--get-regexp') controller.abort();
+    return result;
   });
   await expect(assertCheckoutFrozen(session)).rejects.toMatchObject({ code: 'CANCELLED' });
-  expect(cancelled).toBe(true);
+  expect(controller.signal.aborted).toBe(true);
   const disk = await slot.store.read(), batch = disk?.processes.at(-1);
-  expect(batch).toMatchObject({ kind: 'checkout-observation', status: 'stopped', observationComplete: true });
+  expect(batch).toMatchObject({ kind: 'checkout-observation', observationComplete: true });
   expect(batch?.terminalSha256).toMatch(/^[a-f0-9]{64}$/u);
-  expect(batch?.observations).toHaveLength(3);
-  expect(batch?.observations?.slice(0, 2).every(hasVerifiedManagedClosure)).toBe(true);
-  const last = batch?.observations?.[2];
-  expect(last).toMatchObject({ name: 'git-stream', status: 'stopped', notStarted: { reason: 'cancelled-before-runner' } });
-  expect(last?.identity).toBeUndefined(); expect(last?.scope).toBeUndefined(); expect(last?.closure).toBeUndefined();
-  expect(last && hasVerifiedManagedClosure(last)).toBe(false);
+  expect(batch?.observations).toHaveLength(2);
+  expect(batch?.observations?.every(hasVerifiedManagedClosure)).toBe(true);
   expect(batch && hasVerifiedManagedStop(batch)).toBe(true);
   await session.assertStopped();
+});
+
+it('rejects before starting any checkout query when the initial budget observation fails', { timeout: 120_000 }, async () => {
+  const { session, slot } = await prepared();
+  vi.spyOn(session.budget, 'sample').mockRejectedValueOnce(new ReleaseError('BUDGET_EXCEEDED'));
+  await expect(assertCheckoutFrozen(session)).rejects.toMatchObject({ code: 'BUDGET_EXCEEDED' });
+  const batch = (await slot.store.read())?.processes.at(-1);
+  expect(batch).toMatchObject({ kind: 'checkout-observation', status: 'stopped', observationComplete: true, observations: [] });
+  expect(batch && hasVerifiedManagedStop(batch)).toBe(true);
 });
 
 it('keeps fresh management guards between queries when the source index changes', { timeout: 120_000 }, async () => {

@@ -46,7 +46,7 @@ export class Execution {
   private readonly runner: ReturnType<typeof createNodeCommandRunner>;
   private readonly identityReady?: ExecutionIdentityReady;
   observeCheckout<T>(operation: () => Promise<T>): Promise<T> {
-    return this.lifecycle?.observeCheckout ? this.lifecycle.observeCheckout(operation) : operation();
+    return this.lifecycle?.observeCheckout ? this.lifecycle.observeCheckout(operation, this.signal) : operation();
   }
   async observeRequest<T>(operation: (signal: AbortSignal) => Promise<T>, signal = this.signal): Promise<T> {
     assertActive(signal);

@@ -75,10 +75,10 @@ it('组件：查询间取消保持失败且不启动后续计划', async () => {
 });
 
 it('组件：授权前取消保留受控停止输入及原错误分类', async () => {
-  const controller = new AbortController(), { session } = await prepared({ signal: controller.signal, queries: 1 });
-  const sample = session.budget.sample.bind(session.budget); let cancelled = false;
-  vi.spyOn(session.budget, 'sample').mockImplementation(async () => {
-    await sample();
+  const controller = new AbortController(), { session, slot } = await prepared({ signal: controller.signal, queries: 1 });
+  const assertOwned = slot.lock.assertOwned.bind(slot.lock); let cancelled = false;
+  vi.spyOn(slot.lock, 'assertOwned').mockImplementation(async () => {
+    await assertOwned();
     if (!cancelled && session.state.processes.at(-1)?.observations?.at(-1)?.status === 'identified') {
       cancelled = true; controller.abort();
     }
@@ -91,27 +91,18 @@ it('组件：授权前取消保留受控停止输入及原错误分类', async (
   await session.assertStopped();
 });
 
-it('组件：第三条查询的前置预算超时保留未调用 runner 的耐久证据', async () => {
-  const { slot, session, runner, entry } = await prepared({ queries: 2 });
-  const sample = session.budget.sample.bind(session.budget);
+it('组件：批次的前置预算超时保留未调用 runner 的耐久证据', async () => {
+  const { slot, session, runner, entry } = await prepared({ queries: 0 });
   const deadline = new ReleaseError('BUDGET_UNKNOWN', { reason: 'OBSERVATION_DEADLINE', budgetMs: 31_000 });
-  vi.spyOn(session.budget, 'sample').mockImplementation(async () => {
-    const batch = session.state.processes.at(-1);
-    if (batch?.observations?.length === 3 && batch.observations[2]?.status === 'intent') throw deadline;
-    await sample();
-  });
+  vi.spyOn(session.budget, 'sample').mockRejectedValueOnce(deadline);
   entry.unknown = true;
   await expect(assertCheckoutFrozen(session)).rejects.toBe(deadline);
-  expect(runner.observed).toHaveLength(2);
+  expect(runner.observed).toHaveLength(0);
   const disk = await slot.store.read();
   if (!disk) throw new Error('missing disk state');
   const batch = (await restoreManagedTerminal(slot.paths, disk)).state.processes.at(-1);
   expect(batch).toMatchObject({ status: 'stopped', observationComplete: true, terminalSha256: expect.stringMatching(/^[a-f0-9]{64}$/u) });
-  expect(batch?.observations?.slice(0, 2).every(hasVerifiedManagedClosure)).toBe(true);
-  expect(batch?.observations?.[2]).toMatchObject({ name: 'git-stream', status: 'stopped',
-    notStarted: { schemaVersion: 1, reason: 'budget-before-runner' } });
-  expect(batch?.observations?.[2]?.scope).toBeUndefined();
-  expect(batch?.observations?.[2]?.closure).toBeUndefined();
+  expect(batch?.observations).toEqual([]);
   await session.assertStopped();
   await expect(session.assertClosed()).rejects.toMatchObject({ code: 'PROCESS_STATE_UNKNOWN' });
   entry.unknown = false;
@@ -124,7 +115,7 @@ it('组件：批次已核验停止时，终态预算超时仍返回原失败并�
   const deadline = new ReleaseError('BUDGET_UNKNOWN', { reason: 'OBSERVATION_DEADLINE' });
   vi.spyOn(session.budget, 'sample').mockImplementation(async () => {
     const batch = session.state.processes.at(-1);
-    if (batch?.kind === 'checkout-observation' && batch.observationComplete) throw deadline;
+    if (batch?.observations?.length === 5 && batch.observations.every(hasVerifiedManagedClosure)) throw deadline;
     await sample();
   });
   entry.unknown = true;
@@ -145,7 +136,8 @@ it('组件：终态预算发现硬错误时仍拒绝完成状态', async () => {
   const sample = session.budget.sample.bind(session.budget);
   const hard = new ReleaseError('BUDGET_UNKNOWN', { reason: 'EXTERNAL_LINK' });
   vi.spyOn(session.budget, 'sample').mockImplementation(async () => {
-    if (session.state.processes.at(-1)?.observationComplete) throw hard;
+    const observations = session.state.processes.at(-1)?.observations;
+    if (observations?.length === 5 && observations.every(hasVerifiedManagedClosure)) throw hard;
     await sample();
   });
   entry.unknown = true;
