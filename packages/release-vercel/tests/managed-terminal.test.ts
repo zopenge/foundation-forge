@@ -384,3 +384,17 @@ it('preserves the first atomic write error and removes only its own intact tempo
   spy.mockRestore();
   await f.session.persist();
 });
+
+it.runIf(process.platform === 'win32')('retries a Windows sharing failure when committing the same journal file', async () => {
+  const f = await fixture(), rename = filesystem.rename;
+  let commits = 0;
+  vi.spyOn(filesystem, 'rename').mockImplementation(async (from, to) => {
+    if (to === f.slot.paths.statePath && ++commits === 1)
+      throw Object.assign(new Error('fixture sharing violation'), { code: 'EPERM' });
+    await rename(from, to);
+  });
+  await expect(f.session.persist()).resolves.toBeUndefined();
+  expect(commits).toBe(2);
+  expect(await f.slot.store.read()).toMatchObject({ runId: f.slot.runId });
+  await expect(readFile(resolve(f.slot.paths.slotRoot, '.state.json.next'))).rejects.toMatchObject({ code: 'ENOENT' });
+});

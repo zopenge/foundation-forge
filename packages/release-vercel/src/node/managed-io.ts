@@ -2,6 +2,7 @@ import { lstat, open, opendir, readlink, realpath, rename, statfs, unlink } from
 import { createHash } from 'node:crypto';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
+import { setTimeout as delay } from 'node:timers/promises';
 import type { FileIdentity, ManagedPaths, MetadataFile } from './managed-state-contracts.js';
 import { record, ReleaseError } from './errors.js';
 import type { ScanFailureWitness } from './managed-scan-witness.js';
@@ -336,9 +337,18 @@ export async function atomicJson(path: string, value: unknown, maxBytes: number,
   try {
     await handle.writeFile(bytes); await handle.sync(); await handle.close();
     // 在目标替换前持久预告暂存文件的精确身份，恢复可区分 rename 两侧的合法状态。
-    await beforeCommit?.(prepared); await guard();
-    if (!await intact()) throw new ReleaseError('SLOT_STATE', { reason: 'METADATA_TEMP_REPLACED' });
-    await rename(temporary, path); renamed = true;
+    await beforeCommit?.(prepared);
+    for (let attempt = 0; ; attempt++) {
+      await guard();
+      if (!await intact()) throw new ReleaseError('SLOT_STATE', { reason: 'METADATA_TEMP_REPLACED' });
+      try {
+        await rename(temporary, path); renamed = true; break;
+      } catch (error) {
+        // Windows readers can briefly hold the target against an atomic replacement.
+        if (process.platform !== 'win32' || record(error).code !== 'EPERM' || attempt >= 3) throw error;
+        await delay(20 * 2 ** attempt);
+      }
+    }
   } finally {
     await handle.close();
     if (!renamed) {
