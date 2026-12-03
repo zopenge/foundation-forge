@@ -1,5 +1,16 @@
 # @openge/forge-release-vercel
 
+## 0.14.0
+
+### Minor Changes
+
+- 4e88c76: Prepare protected production candidates for later promotion using the same verified deployment, source and artifact. Retain exact journal and checkout bindings through the two phases.
+
+### Patch Changes
+
+- 1d8ba59: Run managed pnpm lifecycles in a hidden Windows console with bounded Job drain. Preserve exact completed acceptance when retrying completion, and retain recovery for an earlier Windows verification with a drained native scope.
+- 8396930: Retry a transient Windows journal rename failure within a short budget, revalidating ownership and the exact temporary file before every retry.
+
 ## 0.13.8
 
 ### Patch Changes
