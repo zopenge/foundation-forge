@@ -22,6 +22,7 @@ import { managedPrebuiltContext } from './prebuilt-state.js';
 import { prebuiltCandidateContext } from './version-alias.js';
 import { canResealPrebuilt, resumeVerifiedAlias, selectPrebuiltContinuation } from './prebuilt-resumption.js';
 import { runCompletion } from './completion.js';
+import { readPreparedCandidate, restorePreparedArtifact } from './prepared-prebuilt.js';
 
 export async function runManagedRelease(options: RunReleaseOptions, candidateMarkerHeaders?: CandidateMarkerHeaders): Promise<ReleaseReport> {
   const startedAt = new Date().toISOString();
@@ -56,12 +57,14 @@ export async function runManagedRelease(options: RunReleaseOptions, candidateMar
     source = await freezeManagedSource(options.cwd, options.configPath ?? 'release.config.json', original);
     if (options.stagePrebuilt && options.sha !== undefined && source.sha !== options.sha)
       throw new ReleaseError('CANDIDATE_CHANGED', { reason: 'STAGED_SOURCE_CHANGED' });
+    const prepared = options.preparedPrebuilt && readPreparedCandidate(options.preparedPrebuilt, source);
     await inspectCommitTree(source, original);
     stage = 'admission'; await settleManagedSlot(options);
     slot = await openManagedSlot(source, original, options.command === 'publish' ? 'publish' : 'check',
       options.resumePrebuilt ? { binding: options.resumePrebuilt } : undefined);
     const selected = options.resumePrebuilt ? await loadManagedPublication(source.root, source.configPath, undefined, options.signal) : undefined;
     const publication = selected?.receipt ?? (source.config.delivery ? await slot.store.readReceipt('publish') : undefined);
+    if (prepared && publication) throw new ReleaseError('RECOVERY_REQUIRED', { reason: 'PREPARED_PREBUILT_REQUIRES_FRESH_SLOT' });
     if (!options.resumePrebuilt && publication?.report.prebuilt?.stagedPredecessorId && publication.report.prebuilt.deploymentId
       && publication.report.prebuilt.promoteEffect === 'not-attempted'
       && (options.command === 'check' || publication.source.sha === source.sha && publication.source.configSha256 === source.configSha256))
@@ -91,11 +94,16 @@ export async function runManagedRelease(options: RunReleaseOptions, candidateMar
       ...(options.command === 'publish' ? { latestPublish: { sha: source.sha, runId: slot.runId, configSha256: source.configSha256 } }
         : previousPublish && typeof previousPublish.sha === 'string' && typeof previousPublish.runId === 'string' && typeof previousPublish.configSha256 === 'string' ? { latestPublish: { sha: previousPublish.sha, runId: previousPublish.runId, configSha256: previousPublish.configSha256 } } : {}) });
     anchorWritten = true;
-    if (!continuation) { await prepareCheckout(session); await prepareEnvironment(session); }
+    if (!continuation) {
+      await prepareCheckout(session);
+      await prepareEnvironment(session, { runPreparation: !prepared });
+      if (prepared && options.preparedPrebuilt)
+        await restorePreparedArtifact(session, prepared, options.preparedPrebuilt.restoreOutput, options.signal);
+    }
     const assertFrozen = async () => { await continuation?.assertCheckout(); await assertSourceFrozen(frozen, original); await assertCheckoutFrozen(currentSession); };
-    if (continuation) await assertFrozen();
+    if (continuation || prepared) await assertFrozen();
     result = await publishCandidate({ execution: session.execution, config: source.config, sha: source.sha, signal: options.signal, transport: options.transport, buildInfoHttp: options.buildInfoHttp,
-      effects: session.state.effects, assertFrozen, candidateMarkerHeaders, vercelApiHttp: options.vercelApiHttp, resumePrebuilt: continuation !== undefined,
+      effects: session.state.effects, assertFrozen, candidateMarkerHeaders, vercelApiHttp: options.vercelApiHttp, resumePrebuilt: !!(continuation || prepared),
       ...(options.stagePrebuilt && { stagePrebuilt: true }),
       prebuilt: managedPrebuiltContext(session),
       mutationGuard: async effect => { await assertFrozen(); await currentSession.assertClosed(); await currentSession.budget.sample(); await currentSession.slot.lock.assertOwned();

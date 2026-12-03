@@ -52,7 +52,7 @@ export async function prepareCheckout(session: ManagedSession): Promise<void> {
   }
   await assertCheckoutFrozen(session);
 }
-export async function prepareEnvironment(session: ManagedSession): Promise<void> {
+export async function prepareEnvironment(session: ManagedSession, { runPreparation = true } = {}): Promise<void> {
   const { slot, execution } = session, { source } = slot;
   session.state.stage = 'install'; await session.persist();
   const manifestOid = await execution.git(['rev-parse', '--verify', `${source.sha}:package.json`]);
@@ -70,6 +70,7 @@ export async function prepareEnvironment(session: ManagedSession): Promise<void>
   await execution.run('install', { command: 'pnpm', args: ['install', '--frozen-lockfile',
     ...(process.platform === 'win32' ? ['--package-import-method=copy'] : [])] }, 'COMMAND_FAILED', values);
   await assertCheckoutFrozen(session);
+  if (!runPreparation) return;
   if (source.config.source.mode !== 'managed-commit') throw new ReleaseError('SOURCE_UNSUPPORTED');
   session.state.stage = 'prepare'; await session.persist();
   for (const [index, check] of source.config.source.prepare.entries()) await execution.run(`prepare:${String(index)}`, check, 'COMMAND_FAILED');

@@ -9,6 +9,6 @@ export type {
   VersionAliasBinding, VersionAliasAssignment, VersionAliasTransport,
   PrebuiltCandidateContext, PrebuiltVersionAliasState,
   PrebuiltMarkerCandidate, CandidateMarkerAuth, ResolveCandidateMarkerAuth,
-  PrebuiltReleaseState, PrebuiltResumeBinding, ReleaseCloudEffect,
+  PrebuiltReleaseState, PrebuiltResumeBinding, PreparedPrebuiltInput, ReleaseCloudEffect,
   ReleasePushEffect, ReleaseRefRelation, ReleaseRecoveryObservation,
 } from './contracts.js';

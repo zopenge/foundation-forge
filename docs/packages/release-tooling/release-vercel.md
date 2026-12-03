@@ -2,6 +2,8 @@
 
 发布恢复锚点、workspace 收据和需要保留的 prebuilt 输入使用 `state/forge-vercel-release/`，示例受管槽使用 `state/release-slot/`；过程性临时文件使用 `tmp/`。开始前提交对应 ignore 规则。此次位置切换不自动迁移旧状态，也不查询旧临时根；升级前须用原工具版本在原宿主完成或退役活动运行。原路径和文件身份属于恢复证明，移动活动槽或复制 journal 不能保持该证明。
 
+托管 CI 可以在 `preparePrebuiltRelease` 成功且原进程已关闭后，分别保存候选报告的 `prebuilt` 字段和原始 `.vercel/output`。后续 runner 可在新受管槽调用 `publishPreparedPrebuiltRelease`，通过 `restoreOutput` 恢复该产物，保留文件模式和符号链接。调用方负责从可信的同一工作流运行中选取记录和产物。工具重新校验提交、配置、产物和受保护的远端部署，确认生产仍指向预期前任，再运行验收与切流。原机器上的运行日志不参与迁移，未决的发布效果继续走原有恢复协议。
+
 部署 CLI 的私有配置与缓存独立生成在执行 checkout 的 `tmp/forge-vercel-release/`，命令结束后按目录身份回收；临时根缺失时由标准流程创建。清理该 scratch 不删除 `state/` 中的待验上传输入、发布报告或恢复证据。
 
 这个包提供固定提交的 Git integration 发布，以及显式的预构建制品交付。它依赖 Node.js >=22.14.0 和 Git；默认交付需要已配置的 Vercel Git integration，prebuilt 交付使用既有、未连接 Git 的项目。根入口只导出契约和错误码，浏览器可安全加载；所有 I/O 都从 `./node` 进入，该入口声明 `browser: null`。

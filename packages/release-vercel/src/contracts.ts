@@ -198,6 +198,11 @@ export interface PrebuiltResumeBinding {
   readonly artifactSha256: string;
   readonly deploymentId: string;
 }
+/** 由调用方从可信发布记录和产物存储读取。接续时重新封存产物并验证远端部署。 */
+export interface PreparedPrebuiltInput {
+  readonly candidate: PrebuiltReleaseState;
+  readonly restoreOutput: (outputDirectory: string, signal?: AbortSignal) => Promise<void>;
+}
 export interface RunReleaseOptions {
   readonly command: ReleaseCommand;
   readonly cwd: string;
@@ -214,6 +219,7 @@ export interface RunReleaseOptions {
   /** Upload and verify a protected candidate without accepting or promoting it. */
   readonly stagePrebuilt?: boolean;
   readonly resumePrebuilt?: PrebuiltResumeBinding;
+  readonly preparedPrebuilt?: PreparedPrebuiltInput;
   readonly candidateMarkerAuth?: ResolveCandidateMarkerAuth;
   readonly onLoginOutput?: (text: string) => void;
 }
