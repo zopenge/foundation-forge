@@ -42,13 +42,13 @@ export async function prepareCheckout(session: ManagedSession): Promise<void> {
       // 新 clone 的默认分支可能已是开发分支；正常检出后仅允许快进，不重置已有引用。
       await execution.git(['switch', '--detach', source.sha]);
       await execution.git(['switch', source.config.git.developmentBranch]);
-      await execution.git(['merge', '--ff-only', source.sha]);
+      await execution.git(['merge', '--ff-only', '--no-stat', source.sha]);
     } else await execution.git(['switch', '--create', source.config.git.developmentBranch, source.sha]);
   }
   else if (await execution.git(['rev-parse', 'HEAD']) !== source.sha) {
     try { await execution.git(['merge-base', '--is-ancestor', 'HEAD', source.sha]); }
     catch (error) { if (error instanceof ReleaseError && error.details.exitCode === 1) throw new ReleaseError('SLOT_NOT_FAST_FORWARD'); throw error; }
-    await execution.git(['merge', '--ff-only', source.sha]);
+    await execution.git(['merge', '--ff-only', '--no-stat', source.sha]);
   }
   await assertCheckoutFrozen(session);
 }

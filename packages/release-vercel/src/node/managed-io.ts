@@ -119,11 +119,24 @@ const directoryScope = (paths: ManagedPaths, path: string) => path === paths.slo
     : within(paths.checkoutRoot, path) ? 'checkout-entry' : 'slot-entry';
 async function assertDirectoryIdentity(paths: ManagedPaths, path: string, before: { readonly dev: bigint; readonly ino: bigint }): Promise<void> {
   const after = await lstat(path, { bigint: true });
-  const change = after.isSymbolicLink() ? 'link' : !after.isDirectory() ? 'type' : await realpath(path) !== path ? 'namespace'
-    : !sameIdentity(before, after) ? 'identity' : undefined;
+  const scope = directoryScope(paths, path);
+  let change: 'link' | 'type' | 'namespace' | 'identity' | undefined;
+  if (after.isSymbolicLink()) change = 'link';
+  else if (!after.isDirectory()) change = 'type';
+  else {
+    const canonical = await realpath(path);
+    if (canonical !== path) {
+      // 目录在取规范路径时被移走，只在原入口确实消失时复用已有的 ENOENT 整扫重试。
+      // 可见的命名空间替换、跨检出边界和身份变化仍按原规则拒绝。
+      if (scope === 'checkout-entry' && directoryScope(paths, canonical) === 'checkout-entry' && sameIdentity(before, after)) {
+        await lstat(path, { bigint: true });
+      }
+      change = 'namespace';
+    } else if (!sameIdentity(before, after)) change = 'identity';
+  }
   if (change) {
     const entry = relative(paths.slotRoot, path) || '.', bounded = Array.from(entry).slice(0, 512).join('');
-    throw new ReleaseError('BUDGET_UNKNOWN', { reason: 'DIRECTORY_REPLACED', change, scope: directoryScope(paths, path),
+    throw new ReleaseError('BUDGET_UNKNOWN', { reason: 'DIRECTORY_REPLACED', change, scope,
       entry: bounded, entryTruncated: bounded !== entry,
       before: { dev: before.dev.toString(), ino: before.ino.toString() }, after: { dev: after.dev.toString(), ino: after.ino.toString() } });
   }
@@ -133,7 +146,7 @@ export async function readManagedDirectoryEntries(path: string, maxEntries: numb
   progress?: ManagedUsageProgress, inspectEntry?: () => void): Promise<ManagedDirectoryEntry[]> {
   if (!Number.isSafeInteger(maxEntries) || maxEntries < 0 || maxEntries > entryLimit) throw new ReleaseError('BUDGET_UNKNOWN', { reason: 'ENTRY_LIMIT' });
   const active = () => { if (signal?.aborted) throw new ReleaseError('BUDGET_UNKNOWN', { reason: 'OBSERVATION_DEADLINE' }); };
-  const directory = await opendir(path);
+  const directory = await opendir(path, process.platform === 'win32' ? { bufferSize: 128 } : undefined);
   if (signal?.aborted) { await directory.close(); active(); }
   if (progress) progress.phase = 'directory-read';
   const children: ManagedDirectoryEntry[] = [];
@@ -149,7 +162,9 @@ export async function readManagedDirectoryEntries(path: string, maxEntries: numb
 }
 export async function measureManagedUsageOnce(paths: ManagedPaths, signal?: AbortSignal, progress?: ManagedUsageProgress): Promise<{ bytes: number; freeBytes: number }> {
   let bytes = 0, entries = 0, pendingEntries = 0;
-  let availableBranches = 3, failed = false, failure: unknown, rescanBlockedBy: string | undefined;
+  // Windows 并行读取有界的目录元数据。每轮仍独立验证每个条目和目录身份。
+  let availableBranches = process.platform === 'win32' ? 15 : 3;
+  let failed = false, failure: unknown, rescanBlockedBy: string | undefined;
   const phase = (value: ManagedUsageProgress['phase']) => { if (progress) { progress.phase = value; progress.entriesVisited = entries; } };
   const fail = (error: unknown, path?: string, operation?: 'directory-validation') => {
     if (!canRescanUsage(error)) {

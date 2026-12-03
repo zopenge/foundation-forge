@@ -8,8 +8,9 @@ import { managedBudgetFixture } from './helpers/managed-budget-fixture.js';
 
 const checkpoint = vi.hoisted(() => {
   const afterStat: (path: string) => Promise<void> = async () => {};
+  const rewriteCanonical: (path: string) => string = value => value;
   return { path: '', expandDirectory: '', orderedDirectory: '', canonicalPath: '', queuedPrefix: '', nestedDirectory: '',
-    queued: Promise.resolve(), releaseQueued: () => {}, pause: async () => {}, canonicalPause: async () => {}, afterStat };
+    queued: Promise.resolve(), releaseQueued: () => {}, pause: async () => {}, canonicalPause: async () => {}, afterStat, rewriteCanonical };
 });
 vi.mock('node:fs/promises', async importOriginal => {
   const fs = await importOriginal<typeof import('node:fs/promises')>();
@@ -52,7 +53,7 @@ vi.mock('node:fs/promises', async importOriginal => {
     return value;
   }, realpath: async (...args: Parameters<typeof fs.realpath>) => {
     const value = await fs.realpath(...args);
-    if (args[0] === checkpoint.canonicalPath) await checkpoint.canonicalPause();
+    if (args[0] === checkpoint.canonicalPath) { await checkpoint.canonicalPause(); return checkpoint.rewriteCanonical(value); }
     return value;
   } };
 });
@@ -69,6 +70,7 @@ afterEach(async () => {
   const errors: unknown[] = settled.flatMap(result => result.status === 'rejected' ? [result.reason] : []);
   checkpoint.path = ''; checkpoint.expandDirectory = ''; checkpoint.pause = async () => {};
   checkpoint.orderedDirectory = ''; checkpoint.canonicalPath = ''; checkpoint.canonicalPause = async () => {}; checkpoint.afterStat = async () => {};
+  checkpoint.rewriteCanonical = value => value;
   checkpoint.releaseQueued(); checkpoint.queuedPrefix = ''; checkpoint.nestedDirectory = ''; checkpoint.queued = Promise.resolve(); checkpoint.releaseQueued = () => {};
   for (const fixture of fixtures.splice(0)) {
     try { await fixture.lock.release(); } catch (error) { errors.push(error); }
@@ -133,6 +135,28 @@ it('discards a replaced regular checkout subtree and counts only a fresh whole s
     attempts++; return measureManagedUsageOnce(...args);
   });
   expect(value.bytes).toBe(lockBytes + 16); expect(attempts).toBe(2);
+});
+
+it('restarts the whole scan when the original build directory vanished during canonicalization', async () => {
+  const fixture = await managedBudgetFixture(); fixtures.push(fixture);
+  const source = resolve(fixture.paths.checkoutRoot, '.vercel/output/functions');
+  const moved = resolve(fixture.paths.checkoutRoot, '.vercel/output/old-functions');
+  await mkdir(source, { recursive: true });
+  await writeFile(resolve(source, 'entry'), 'old');
+  const lockBytes = (await lstat(fixture.paths.lockPath)).size;
+  checkpoint.canonicalPath = source;
+  checkpoint.canonicalPause = async () => {
+    checkpoint.canonicalPath = '';
+    await rename(source, moved);
+    await writeFile(resolve(moved, 'entry'), 'fresh-owned-data');
+  };
+  checkpoint.rewriteCanonical = () => moved;
+  let attempts = 0;
+  const value = await measureManagedUsage(fixture.paths, undefined, async (...args) => {
+    attempts++; return measureManagedUsageOnce(...args);
+  });
+  expect(attempts).toBe(2);
+  expect(value.bytes).toBe(lockBytes + 16);
 });
 
 it('keeps repeated regular subtree replacement unknown after the original two retries', async () => {

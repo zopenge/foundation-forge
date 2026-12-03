@@ -38,7 +38,15 @@ it('reuses the normal entry slot at the same SHA and fast-forwards checkout with
   const second = await checkout(f);
   expect(second.report).toMatchObject({ slotId: first.report.slotId, executionRoot: first.root, candidateSha: f.sha });
   expect(git(second.root, 'rev-parse', 'HEAD')).toBe(f.sha);
-  await writeFile(resolve(f.cwd, 'source.txt'), 'next'); const sha = f.commit(), third = await checkout(f);
+  await writeFile(resolve(f.cwd, 'source.txt'), 'next');
+  git(f.cwd, 'config', '--local', 'core.quotePath', 'true');
+  git(f.cwd, 'config', '--local', 'merge.stat', 'true');
+  const names = Array.from({ length: 16 }, (_, index) => `module-${index}-${'发布配置'.repeat(7)}.txt`);
+  for (const name of names) await writeFile(resolve(f.cwd, name), 'fixture');
+  git(f.cwd, 'add', '--', ...names);
+  const sha = f.commit();
+  expect(Buffer.byteLength(git(f.cwd, 'diff', '--stat', '--summary', f.sha, sha))).toBeGreaterThan(f.config.limits.maxOutputBytes);
+  const third = await checkout(f);
   expect(third.report).toMatchObject({ slotId: first.report.slotId, executionRoot: first.root, candidateSha: sha });
   expect(git(third.root, 'rev-parse', 'HEAD')).toBe(sha);
   expect(await readFile(dependency, 'utf8')).toBe('keep'); expect(await readFile(resolve(third.root, 'pnpm-lock.yaml'))).toEqual(lock);
