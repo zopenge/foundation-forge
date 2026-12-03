@@ -1,14 +1,20 @@
 import { spawn } from 'node:child_process';
-import { existsSync, watch } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import process from 'node:process';
+import { clearInterval, setInterval } from 'node:timers';
 import { fileURLToPath } from 'node:url';
 
 const [mode, root] = process.argv.slice(2);
 const release = (name, done) => {
   const file = join(root, name);
-  const watcher = watch(root, () => { if (existsSync(file)) { watcher.close(); done(); } });
-  if (existsSync(file)) { watcher.close(); done(); }
+  const ready = () => {
+    if (!existsSync(file)) return;
+    clearInterval(timer);
+    done();
+  };
+  const timer = setInterval(ready, 25);
+  ready();
 };
 if (mode === 'descendant') {
   release('child-exit', () => process.exit(0));

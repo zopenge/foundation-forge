@@ -84,8 +84,9 @@ export function startSupervisor(input: OwnedProcessLaunchRequest, platform: 'win
     finalReason = reason;
     const startedClosing = performance.now();
     closingDeadline = startedClosing + request.terminationTimeoutMs;
-    // 沿用最多一秒的 Windows 收尾观察上限，并给强制清理与最终空集合证明保留至少一半预算。
-    const naturalDeadline = startedClosing + Math.min(1000, request.terminationTimeoutMs / 2);
+    // Windows Job 允许已退出根进程的后代自然结束，强制清理和空集合证明仍保留至少一半预算。
+    const naturalWindowMs = platform === 'win32' ? 5000 : 1000;
+    const naturalDeadline = startedClosing + Math.min(naturalWindowMs, request.terminationTimeoutMs / 2);
     finishing = (async () => {
       let empty: boolean | undefined;
       clearTimeout(startup);
