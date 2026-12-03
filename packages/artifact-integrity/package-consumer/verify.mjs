@@ -3,8 +3,13 @@ import { TextEncoder } from 'node:util';
 
 import { calculateBytesIntegrity, calculateCanonicalJsonIntegrity, verifyCanonicalJsonIntegrity } from '@openge/forge-artifact-integrity';
 import { calculateBytesIntegritySync, calculateCanonicalJsonIntegritySync, verifyCanonicalJsonIntegritySync } from '@openge/forge-artifact-integrity/node';
+import { createArtifactIntegrityAccumulator } from '@openge/forge-artifact-integrity/stream';
 
 const bytes = new TextEncoder().encode('abc');
+const accumulator = createArtifactIntegrityAccumulator(calculateBytesIntegritySync(bytes));
+accumulator.update(bytes.subarray(0, 1));
+accumulator.update(bytes.subarray(1));
+assert.deepEqual(accumulator.finish(), calculateBytesIntegritySync(bytes));
 if ((await calculateBytesIntegrity(bytes)).byteLength !== 3) {
   throw new Error('artifact integrity consumer smoke failed');
 }

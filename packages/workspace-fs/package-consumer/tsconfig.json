@@ -1,0 +1,7 @@
+{
+  "compilerOptions": {
+    "target": "ES2023", "module": "NodeNext", "moduleResolution": "NodeNext",
+    "lib": ["ES2023"], "types": [], "strict": true, "skipLibCheck": false, "noEmit": true
+  },
+  "files": ["types.mts"]
+}

@@ -6,6 +6,7 @@
 
 | 需求 | 使用 package |
 | --- | --- |
+| 在磁盘、浏览器持久存储或内存中访问虚拟目录和文件 | [异步工作区文件系统](workspace-fs.md) |
 | 已有包元数据，只需要构图、环检测、可达性和拓扑排序 | [`@openge/forge-workspace-graph`](workspace-graph.md) |
 | 从 `pnpm-workspace.yaml` 和 package manifests 读取中立图 | [`@openge/forge-workspace-pnpm`](workspace-pnpm.md) |
 | 对中立图执行可组合检查 | [`@openge/forge-workspace-checks`](workspace-checks.md) |

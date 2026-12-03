@@ -1,5 +1,14 @@
 # @openge/forge-artifact-publish
 
+## 0.4.2
+
+### Patch Changes
+
+- Updated dependencies [fff6df7]
+- Updated dependencies [fff6df7]
+  - @openge/forge-artifact-integrity@0.2.0
+  - @openge/forge-path-safety@0.2.0
+
 ## 0.4.1
 
 ### Patch Changes

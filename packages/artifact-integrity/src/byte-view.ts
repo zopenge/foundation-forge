@@ -11,3 +11,17 @@ export function assertByteView(value: unknown): asserts value is Uint8Array {
     throw new ArtifactIntegrityError(artifactIntegrityErrorCodes.invalidBytes);
   }
 }
+
+/** 返回当前 realm 的零复制视图。预算判断只信任 TypedArray 的内部边界。 */
+export function asArtifactByteView(value: unknown): Uint8Array {
+  assertByteView(value);
+  const prototype = Object.getPrototypeOf(Uint8Array.prototype);
+  const buffer: ArrayBufferLike = Reflect.get(prototype, 'buffer', value);
+  const offset: number = Reflect.get(prototype, 'byteOffset', value);
+  const length: number = Reflect.get(prototype, 'byteLength', value);
+  try {
+    return new Uint8Array(buffer, offset, length);
+  } catch {
+    throw new ArtifactIntegrityError(artifactIntegrityErrorCodes.invalidBytes);
+  }
+}

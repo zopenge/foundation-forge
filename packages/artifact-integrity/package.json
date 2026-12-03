@@ -1,13 +1,14 @@
 {
   "name": "@openge/forge-artifact-integrity",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Cross-runtime byte integrity and explicit Node.js file verification",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
-    "./node": { "types": "./dist/node.d.ts", "import": "./dist/node.js" }
+    "./node": { "types": "./dist/node.d.ts", "import": "./dist/node.js" },
+    "./stream": { "types": "./dist/stream.d.ts", "import": "./dist/stream.js" }
   },
   "files": ["dist", "README.md", "LICENSE", "NOTICE"],
   "scripts": {
@@ -29,6 +30,7 @@
   "homepage": "https://github.com/zopenge/foundation-forge#readme",
   "bugs": { "url": "https://github.com/zopenge/foundation-forge/issues" },
   "dependencies": {
-    "@openge/forge-deterministic-json": "workspace:0.1.0"
+    "@noble/hashes": "2.4.0",
+    "@openge/forge-deterministic-json": "workspace:0.2.0"
   }
 }

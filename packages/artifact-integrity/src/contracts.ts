@@ -8,6 +8,8 @@ export interface FileIntegrityOptions {
 }
 
 export const artifactIntegrityErrorCodes = {
+  accumulatorClosed: 'ACCUMULATOR_CLOSED',
+  byteLengthOverflow: 'BYTE_LENGTH_OVERFLOW',
   cryptoUnavailable: 'CRYPTO_UNAVAILABLE',
   fileIoFailed: 'FILE_IO_FAILED',
   integrityMismatch: 'INTEGRITY_MISMATCH',

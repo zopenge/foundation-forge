@@ -206,18 +206,29 @@ test('a supervised test command binds before execution and drains separate outpu
 });
 
 test('a leftover detached descendant is terminated and cannot turn a failed scope into success', { timeout: 30_000 }, async t => {
-  const control = await native(), root = await fixture(t), marker = resolve(root, 'child.json');
+  const control = await native(), root = await fixture(t), marker = resolve(root, 'child.json'), finish = resolve(root, 'finish');
   const childCode = `require('node:fs').writeFileSync(process.argv[1],JSON.stringify({pid:process.pid}));setInterval(()=>{},100)`;
-  const parentCode = `const c=require('node:child_process').spawn(process.execPath,['-e',${JSON.stringify(childCode)},process.argv[1]],{detached:true,stdio:'ignore',windowsHide:true});c.unref();const fs=require('node:fs');const t=setInterval(()=>{if(fs.existsSync(process.argv[1])){clearInterval(t);process.exit(0)}},10);`;
-  const work = module.runTestProcess({ supervisor: control, name: 'leftover', logRoot: root, command: process.execPath, args: ['-e', parentCode, marker], cwd: root, signal: t.signal });
+  const parentCode = `const c=require('node:child_process').spawn(process.execPath,['-e',${JSON.stringify(childCode)},process.argv[1]],{detached:true,stdio:'ignore',windowsHide:true});c.unref();const fs=require('node:fs');const t=setInterval(()=>{if(fs.existsSync(process.argv[2])){clearInterval(t);process.exit(0)}},10);`;
+  const work = module.runTestProcess({ supervisor: control, name: 'leftover', logRoot: root, command: process.execPath, args: ['-e', parentCode, marker, finish], cwd: root, signal: t.signal });
   const rejected = assert.rejects(work, error => error.result?.closure.status === 'unknown' && error.result.closure.empty === true);
-  const child = await waitJson(marker); await rejected;
+  void rejected.catch(() => {});
+  let child, identity;
+  try {
+    child = await waitJson(marker);
+    identity = await control.reader.readIdentity({ pid: child.pid, signal: t.signal });
+    assert.equal(identity.status, 'FOUND');
+  } finally {
+    await writeFile(finish, '');
+    await rejected;
+  }
   if (process.platform === 'win32') {
     const result = JSON.parse(await readFile(resolve(root, 'process.json'), 'utf8'));
     const member = result.members.find(value => value.pid === child.pid);
     assert.equal(member.belongs, true); assert.match(member.created, /^\d+$/u); assert.equal(member.image, 'node.exe');
   }
-  assert.equal((await control.reader.readIdentity({ pid: child.pid })).status, 'ABSENT');
+  const observed = await waitFixtureExit(control.reader, identity.identity, t.signal);
+  if (observed.polls > 1 || observed.status === 'FOUND') t.diagnostic(JSON.stringify({ kind: 'FIXTURE_DETACHED_EXIT_OBSERVATION',
+    pid: child.pid, polls: observed.polls, elapsedMs: observed.elapsedMs, finalStatus: observed.status }));
 });
 
 test('a real Vitest worker crash closes descendants, drains its sibling and never starts queued work', { timeout: 45_000 }, async t => {

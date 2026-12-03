@@ -1,5 +1,18 @@
 # 更新日志
 
+## 0.3.0
+
+### Minor Changes
+
+- b8eb5cf: 支持先将生成物写入私有暂存文件并封存，再独立提升为最终文件。暂存稿可在进程重启后按原身份重新打开，写入和提升遵守便携路径与持久化边界。
+
+## 0.2.1
+
+### Patch Changes
+
+- Updated dependencies [fff6df7]
+  - @openge/forge-path-safety@0.2.0
+
 ## 0.2.0
 
 ### Minor Changes

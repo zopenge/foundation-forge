@@ -17,11 +17,19 @@ if (action === 'write') {
   await io.publishBytes(root, 'state/private', Buffer.from('test-only-credential'), { mode: 'exclusive' });
   await io.publishBytes(root, 'state/receipt', Buffer.from('before'), { mode: 'exclusive' });
   await io.publishBytes(root, 'state/receipt', Buffer.from('after'), { mode: 'replace' });
+  const staged = await io.openStagedArtifact(root, 'incoming/stream', { mode: 'exclusive' });
+  await staged.write(content.subarray(0, 5));
+  await staged.write(content.subarray(5));
+  await assert.rejects(readFile(join(root, 'incoming/stream')), { code: 'ENOENT' });
+  await staged.seal();
 } else if (action === 'read') {
   await io.ensureDirectory(root, '');
   assert.deepEqual(await readFile(join(root, 'state/frozen/文件.bin')), content);
   assert.equal(await readFile(join(root, 'state/private'), 'utf8'), 'test-only-credential');
   assert.equal(await readFile(join(root, 'state/receipt'), 'utf8'), 'after');
+  await io.promoteStagedArtifact(root, 'incoming/stream', 'state/frozen/stream.bin', { mode: 'exclusive' });
+  assert.deepEqual(await readFile(join(root, 'state/frozen/stream.bin')), content);
+  assert.deepEqual(await readdir(join(root, 'incoming')), []);
   assert.deepEqual((await readdir(join(root, 'state'))).sort(), ['frozen', 'private', 'receipt']);
 } else if (action === 'race') {
   try { await io.publishBytes(root, 'state/winner', Buffer.from(value), { mode: 'exclusive' }); }

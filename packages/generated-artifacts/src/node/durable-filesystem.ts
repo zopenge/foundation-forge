@@ -1,16 +1,12 @@
-import { randomUUID } from 'node:crypto';
-import { link, lstat, mkdir, open, rename, unlink } from 'node:fs/promises';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { lstat, mkdir } from 'node:fs/promises';
+import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import { generatedArtifactErrorCodes as codes } from '../contracts.js';
 import { GeneratedArtifactError } from '../errors.js';
 import { validateArtifactPath } from '../plan.js';
-import type { DurableArtifactFilesystem } from './durable-contracts.js';
+import type { DurableArtifactPublicationOptions, DurableArtifactStagingFilesystem, DurableStagedArtifact } from './durable-contracts.js';
+import { failure, fileIdentity, installDurableFile, type DurableDirectoryBackend } from './durable-publication.js';
+import { copyArtifactBytes, openPendingFile, stagedWriter } from './durable-staging.js';
 import { assertSafePath, systemErrorCode, targetPath } from './safe-target.js';
-
-/** 平台适配只承担目录同步；文件 I/O 与发布顺序由共享实现维护。 */
-interface DurableDirectoryBackend {
-  syncDirectory(path: string): Promise<void>;
-}
 
 function rootAndTarget(rootDirectory: string, path: string, allowRoot = false): { root: string; target: string } {
   if (typeof rootDirectory !== 'string' || !isAbsolute(rootDirectory)) throw new GeneratedArtifactError(codes.rootNotAbsolute);
@@ -24,29 +20,13 @@ async function requireRoot(root: string, path: string): Promise<void> {
   if (!(await lstat(root)).isDirectory()) throw new GeneratedArtifactError(codes.readFailed, { path, stage: 'root-not-directory' });
 }
 
-function failure(cause: unknown, details: Readonly<Record<string, unknown>>, cleanupCause?: unknown): GeneratedArtifactError {
-  return new GeneratedArtifactError(cause instanceof GeneratedArtifactError ? cause.code : codes.durabilityUnknown, {
-    ...(cause instanceof GeneratedArtifactError ? cause.details : { systemCode: systemErrorCode(cause) }),
-    ...details,
-    ...(cleanupCause === undefined ? {} : { cleanupFailed: true, cleanupCode: systemErrorCode(cleanupCause) }),
-  }, cause);
+function publicationMode(options: DurableArtifactPublicationOptions, path: string): DurableArtifactPublicationOptions['mode'] {
+  const mode = options?.mode;
+  if (mode !== 'exclusive' && mode !== 'replace') throw new GeneratedArtifactError(codes.invalidOptions, { path });
+  return mode;
 }
 
-async function syncPublishedFile(path: string, identity: { dev: bigint; ino: bigint }): Promise<void> {
-  const handle = await open(path, 'r+');
-  let cause: unknown;
-  try {
-    const actual = await handle.stat({ bigint: true });
-    if (!actual.isFile() || actual.dev !== identity.dev || actual.ino !== identity.ino) {
-      throw new GeneratedArtifactError(codes.durabilityUnknown, { reason: 'published-identity-changed' });
-    }
-    await handle.sync();
-  } catch (error) { cause = error; }
-  try { await handle.close(); } catch (error) { cause = failure(cause ?? error, { closeFailed: true }); }
-  if (cause !== undefined) throw cause;
-}
-
-export function createDurableArtifactFilesystem(backend: DurableDirectoryBackend): DurableArtifactFilesystem {
+export function createDurableArtifactFilesystem(backend: DurableDirectoryBackend): DurableArtifactStagingFilesystem {
   const directories = async (root: string, target: string, logicalPath: string): Promise<void> => {
     await requireRoot(root, logicalPath);
     // 先确认持久根上的平台/权限能力，避免不支持的平台先创建一条未确认的目录链。
@@ -65,6 +45,17 @@ export function createDurableArtifactFilesystem(backend: DurableDirectoryBackend
       await backend.syncDirectory(dirname(directory));
     }
   };
+  const pendingFile = async (rootDirectory: string, path: string, mode: DurableArtifactPublicationOptions['mode'],
+    operation: string): Promise<DurableStagedArtifact> => {
+    let target: string;
+    try {
+      const location = rootAndTarget(rootDirectory, path);
+      target = location.target;
+      await directories(location.root, dirname(target), path);
+      await assertSafePath(target, path);
+    } catch (cause) { throw failure(cause, { path, operation, stage: 'prepare', publication: 'not-published', durability: 'unknown' }); }
+    return openPendingFile(backend, target, path, mode, operation);
+  };
   return {
     ensureDirectory: async (rootDirectory, path = '') => {
       try {
@@ -74,58 +65,29 @@ export function createDurableArtifactFilesystem(backend: DurableDirectoryBackend
     },
     publishBytes: async (rootDirectory, path, content, options) => {
       // 在第一个 await 前冻结输入和模式，调用方后续修改不能改变本次发布。
-      if (!(content instanceof Uint8Array)) throw new GeneratedArtifactError(codes.invalidContent, { path });
-      const snapshot = new Uint8Array(content), mode = options?.mode;
-      if (mode !== 'exclusive' && mode !== 'replace') throw new GeneratedArtifactError(codes.invalidOptions, { path });
-      let pending: string | undefined, owned = false, attempted = false, stage = 'prepare';
-      let handle: Awaited<ReturnType<typeof open>> | undefined;
-      let cause: unknown, cleanupCause: unknown;
+      const snapshot = copyArtifactBytes(content, path), mode = publicationMode(options, path);
+      const file = await pendingFile(rootDirectory, path, mode, 'publish-bytes');
+      await file.write(snapshot);
+      await file.seal();
+    },
+    openStagedArtifact: async (rootDirectory, path, options) => {
+      const mode = publicationMode(options, path);
+      return stagedWriter(await pendingFile(rootDirectory, path, mode, 'stage-artifact'), path);
+    },
+    promoteStagedArtifact: async (rootDirectory, stagedPath, path, options) => {
+      const mode = publicationMode(options, path);
+      const operation = 'promote-staged-artifact';
+      let installation;
       try {
-        const { root, target } = rootAndTarget(rootDirectory, path), parent = dirname(target);
-        await directories(root, parent, path);
-        await assertSafePath(target, path);
-        pending = join(parent, 'forge-publish-' + randomUUID() + '.tmp');
-        stage = 'write';
-        handle = await open(pending, 'wx', 0o600);
-        owned = true;
-        await handle.writeFile(snapshot);
-        stage = 'content-sync';
-        await handle.sync();
-        const identity = await handle.stat({ bigint: true });
-        stage = 'content-close';
-        const closing = handle; handle = undefined;
-        await closing.close();
-        await assertSafePath(target, path);
-        await assertSafePath(pending, path);
-        stage = 'publish'; attempted = true;
-        try {
-          if (mode === 'exclusive') await link(pending, target);
-          else { await rename(pending, target); owned = false; }
-        } catch (error) {
-          if (mode === 'exclusive' && systemErrorCode(error) === 'EEXIST') {
-            attempted = false;
-            throw new GeneratedArtifactError(codes.destinationOccupied, { path });
-          }
-          throw error;
-        }
-        stage = 'published-content-sync';
-        await assertSafePath(target, path);
-        await syncPublishedFile(target, identity);
-        if (owned) { stage = 'pending-remove'; await unlink(pending); owned = false; }
-        stage = 'published-directory-sync';
-        await backend.syncDirectory(parent);
-      } catch (error) { cause = error; }
-      if (handle) {
-        try { await handle.close(); } catch (error) { cleanupCause = error; }
-      }
-      if (owned && pending) {
-        try { await assertSafePath(pending, path); await unlink(pending); }
-        catch (error) { if (systemErrorCode(error) !== 'ENOENT') cleanupCause ??= error; }
-      }
-      if (cause !== undefined || cleanupCause !== undefined) {
-        throw failure(cause ?? cleanupCause, { path, operation: 'publish-bytes', stage,
-          publication: attempted ? 'unknown' : 'not-published', durability: 'unknown' }, cleanupCause);
-      }
+        const { root, target } = rootAndTarget(rootDirectory, path);
+        const { target: source } = rootAndTarget(rootDirectory, stagedPath);
+        if (relative(source, target) === '') throw new GeneratedArtifactError(codes.pathConflict, { reason: 'same-path' });
+        const identity = await fileIdentity(source, stagedPath);
+        await directories(root, dirname(target), path);
+        installation = { source, stagedPath, identity, target, path, mode };
+      } catch (cause) { throw failure(cause, { path, stagedPath, operation, stage: 'prepare', publication: 'not-published', durability: 'unknown' }); }
+      try { await installDurableFile(backend, installation); }
+      catch (cause) { throw failure(cause, { path, stagedPath, operation }); }
     },
   };
 }

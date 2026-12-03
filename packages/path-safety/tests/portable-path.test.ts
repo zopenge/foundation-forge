@@ -4,10 +4,18 @@ import {
   PathSafetyError,
   normalizePortableRelativePath,
   pathSafetyErrorCodes,
+  validatePortableFilePath,
   validatePortableRelativePath,
 } from '../src/index.js';
 
 describe('portable relative paths', () => {
+  test('validates file names for both Windows and POSIX without changing the logical path contract', () => {
+    for (const path of ['dir/COM¹.txt', 'AUX.json', 'x/lpt³', 'a:b', 'a/x.', 'dir/b ', 'dir/a|b', 'dir/a\u0002b']) {
+      expect(() => validatePortableFilePath(path)).toThrowError(expect.objectContaining({ code: pathSafetyErrorCodes.invalidRelativePath }));
+    }
+    expect(validatePortableFilePath('资料/😀.bin')).toBe('资料/😀.bin');
+    expect(validatePortableRelativePath('dir/COM¹.txt')).toBe('dir/COM¹.txt');
+  });
   test.each([
     'file.txt',
     'directory/file.txt',

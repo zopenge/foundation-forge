@@ -1,5 +1,13 @@
 # @openge/forge-release-vercel
 
+## 0.13.7
+
+### Patch Changes
+
+- Updated dependencies [fff6df7]
+- Updated dependencies [fff6df7]
+  - @openge/forge-artifact-integrity@0.2.0
+
 ## 0.13.6
 
 ### Patch Changes

@@ -44,13 +44,13 @@ importers:
   packages/archive-safety:
     dependencies:
       '@openge/forge-path-safety':
-        specifier: workspace:0.1.1
+        specifier: workspace:0.2.0
         version: link:../path-safety
 
   packages/archive-zip:
     dependencies:
       '@openge/forge-archive-safety':
-        specifier: workspace:0.1.1
+        specifier: workspace:0.1.2
         version: link:../archive-safety
       fflate:
         specifier: 0.8.3
@@ -58,20 +58,23 @@ importers:
 
   packages/artifact-integrity:
     dependencies:
+      '@noble/hashes':
+        specifier: 2.4.0
+        version: 2.4.0
       '@openge/forge-deterministic-json':
-        specifier: workspace:0.1.0
+        specifier: workspace:0.2.0
         version: link:../deterministic-json
 
   packages/artifact-publish:
     dependencies:
       '@openge/forge-artifact-integrity':
-        specifier: workspace:0.1.0
+        specifier: workspace:0.2.0
         version: link:../artifact-integrity
       '@openge/forge-command-runner':
         specifier: workspace:0.2.0
         version: link:../command-runner
       '@openge/forge-path-safety':
-        specifier: workspace:0.1.1
+        specifier: workspace:0.2.0
         version: link:../path-safety
     devDependencies:
       esbuild:
@@ -84,10 +87,10 @@ importers:
   packages/artifact-publish-cos:
     dependencies:
       '@openge/forge-artifact-publish':
-        specifier: workspace:0.4.1
+        specifier: workspace:0.4.2
         version: link:../artifact-publish
       '@openge/forge-path-safety':
-        specifier: workspace:0.1.1
+        specifier: workspace:0.2.0
         version: link:../path-safety
       cos-fast-xml-parser:
         specifier: 1.0.0
@@ -95,6 +98,18 @@ importers:
       cos-nodejs-sdk-v5:
         specifier: 3.0.0
         version: 3.0.0
+
+  packages/artifact-transfer:
+    dependencies:
+      '@openge/forge-artifact-integrity':
+        specifier: workspace:0.2.0
+        version: link:../artifact-integrity
+      '@openge/forge-generated-artifacts':
+        specifier: workspace:0.3.0
+        version: link:../generated-artifacts
+      '@openge/forge-path-safety':
+        specifier: workspace:0.2.0
+        version: link:../path-safety
 
   packages/command-runner:
     dependencies:
@@ -105,19 +120,19 @@ importers:
   packages/config-bundle:
     dependencies:
       '@openge/forge-archive-safety':
-        specifier: workspace:0.1.1
+        specifier: workspace:0.1.2
         version: link:../archive-safety
       '@openge/forge-archive-zip':
-        specifier: workspace:0.1.1
+        specifier: workspace:0.1.2
         version: link:../archive-zip
       '@openge/forge-artifact-integrity':
-        specifier: workspace:0.1.0
+        specifier: workspace:0.2.0
         version: link:../artifact-integrity
       '@openge/forge-deterministic-json':
-        specifier: workspace:0.1.0
+        specifier: workspace:0.2.0
         version: link:../deterministic-json
       '@openge/forge-path-safety':
-        specifier: workspace:0.1.1
+        specifier: workspace:0.2.0
         version: link:../path-safety
 
   packages/deterministic-json:
@@ -129,7 +144,7 @@ importers:
   packages/generated-artifacts:
     dependencies:
       '@openge/forge-path-safety':
-        specifier: workspace:0.1.1
+        specifier: workspace:0.2.0
         version: link:../path-safety
       koffi:
         specifier: 3.3.3
@@ -247,10 +262,10 @@ importers:
   packages/repository-context:
     dependencies:
       '@openge/forge-generated-artifacts':
-        specifier: workspace:0.2.0
+        specifier: workspace:0.3.0
         version: link:../generated-artifacts
       '@openge/forge-source-snapshot':
-        specifier: workspace:0.3.2
+        specifier: workspace:0.3.4
         version: link:../source-snapshot
       typescript:
         specifier: 6.0.3
@@ -267,7 +282,7 @@ importers:
         specifier: workspace:*
         version: link:../deterministic-json
       '@openge/forge-path-safety':
-        specifier: workspace:0.1.1
+        specifier: workspace:0.2.0
         version: link:../path-safety
       jsonc-parser:
         specifier: 3.3.1
@@ -278,16 +293,16 @@ importers:
   packages/source-snapshot:
     dependencies:
       '@openge/forge-artifact-integrity':
-        specifier: workspace:0.1.0
+        specifier: workspace:0.2.0
         version: link:../artifact-integrity
       '@openge/forge-deterministic-json':
-        specifier: workspace:0.1.0
+        specifier: workspace:0.2.0
         version: link:../deterministic-json
       '@openge/forge-generated-artifacts':
-        specifier: workspace:0.2.0
+        specifier: workspace:0.3.0
         version: link:../generated-artifacts
       '@openge/forge-path-safety':
-        specifier: workspace:0.1.1
+        specifier: workspace:0.2.0
         version: link:../path-safety
       '@openge/forge-repository-files':
         specifier: workspace:0.1.1
@@ -333,6 +348,34 @@ importers:
       '@openge/forge-workspace-pnpm':
         specifier: workspace:^
         version: link:../workspace-pnpm
+
+  packages/workspace-fs:
+    dependencies:
+      '@openge/forge-path-safety':
+        specifier: workspace:0.2.0
+        version: link:../path-safety
+
+  packages/workspace-fs-browser:
+    dependencies:
+      '@openge/forge-artifact-integrity':
+        specifier: workspace:0.2.0
+        version: link:../artifact-integrity
+      '@openge/forge-workspace-fs':
+        specifier: workspace:1.0.0
+        version: link:../workspace-fs
+    devDependencies:
+      fake-indexeddb:
+        specifier: 6.2.5
+        version: 6.2.5
+
+  packages/workspace-fs-node:
+    dependencies:
+      '@openge/forge-path-safety':
+        specifier: workspace:0.2.0
+        version: link:../path-safety
+      '@openge/forge-workspace-fs':
+        specifier: workspace:1.0.0
+        version: link:../workspace-fs
 
   packages/workspace-graph: {}
 
@@ -2380,6 +2423,10 @@ packages:
   extsprintf@1.3.0:
     resolution: {integrity: sha512-11Ndz7Nv+mvAC1j0ktTa7fAb0vLyGGX+rMHNBYQviQDGU0Hw7lhctJANqbPhu9nV9/izT/IntTgZ7Im/9LJs9g==}
     engines: {'0': node >=0.6.0}
+
+  fake-indexeddb@6.2.5:
+    resolution: {integrity: sha512-CGnyrvbhPlWYMngksqrSSUT1BAVP49dZocrHuK0SvtR0D5TMs5wP0o3j7jexDJW01KSadjBp1M/71o/KR3nD1w==}
+    engines: {node: '>=18'}
 
   fast-deep-equal@3.1.3:
     resolution: {integrity: sha512-f3qQ9oQy9j2AhBe/H9VC91wLmKBCCU/gDOnKNAYG5hswO7BLKj09Hc5HYNz9cGI++xlpDCIgDaitVs03ATR84Q==}
@@ -6099,6 +6146,8 @@ snapshots:
   extend@3.0.2: {}
 
   extsprintf@1.3.0: {}
+
+  fake-indexeddb@6.2.5: {}
 
   fast-deep-equal@3.1.3: {}
 

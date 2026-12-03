@@ -1,5 +1,11 @@
 # @openge/forge-archive-zip
 
+## 0.1.2
+
+### Patch Changes
+
+- @openge/forge-archive-safety@0.1.2
+
 ## 0.1.1
 
 ### Patch Changes
