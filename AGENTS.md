@@ -24,6 +24,7 @@
 
 ## Dependencies and releases
 
+- Vercel 发布工具使用官方 CLI 和构建适配器的受支持接口。兼容问题通过本仓库的编排、受支持的配置、CI 运行环境或上游发布解决。禁止修改 Vercel 依赖源码、在安装后改写 `node_modules`、提交依赖补丁或维护供发布使用的 Vercel 源码副本。
 - Repository automation must be metadata- and convention-driven. Central scripts must not duplicate package names, public entries, dependency mappings, release order, versions, or repository coordinates when they can be derived from authoritative manifests, workspace configuration, Git metadata, or workflow configuration. Irreducible package-specific verification must live with the package and be discovered by convention.
 - Pin dependencies to exact versions. Public packages declare only the direct dependencies required at runtime.
 - Do not commit npm tokens, authenticated `.npmrc` files, lockfiles from other package managers, or locally packed artifacts.
