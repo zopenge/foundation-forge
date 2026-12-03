@@ -1,5 +1,14 @@
 # @openge/forge-release-vercel
 
+## 0.13.8
+
+### Patch Changes
+
+- 106c29c: 减少冻结 checkout 核验中重复的磁盘预算扫描。固定的只读 Git 命令共享批次级预算监控，每条命令仍须分别核验授权、进程身份和关闭证明。
+- 59933ba: 受管 Git 快进保留退出码和错误输出，关闭超长差异统计。Windows 文件观察使用有界并行读取，保留全量计数和路径校验。已确认消失的普通构建子目录走既有整扫重试，仍拒绝可见的命名空间和身份替换。
+- Updated dependencies [a4dff49]
+  - @openge/forge-process-control-node@0.7.2
+
 ## 0.13.7
 
 ### Patch Changes
