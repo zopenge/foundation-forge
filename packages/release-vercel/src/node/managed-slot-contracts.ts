@@ -23,5 +23,6 @@ export interface ManagedSlot {
   readonly runId: string; readonly coordinator: RecordedIdentity;
   readonly coordinatorLease?: LocalDirectoryLease & { readonly host: RetirementHost };
   readonly drainedAcceptance?: { readonly history: readonly ManagedHistoryReference[]; readonly verificationCheckout?: FileIdentity };
-  readonly completionResume?: { readonly prebuilt: PrebuiltReleaseState; readonly completion: ReleaseCompletionState; readonly input: CompletionInputBinding };
+  readonly completionResume?: { readonly prebuilt: PrebuiltReleaseState; readonly completion: ReleaseCompletionState;
+    readonly input: CompletionInputBinding; readonly acceptedCheckout?: FileIdentity };
 }

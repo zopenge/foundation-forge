@@ -44,7 +44,7 @@ import { observedCompletionState, parseCompletionState } from './completion-stat
 import { readCompletionSnapshots } from './completion-history.js';
 import { acquireManagedCoordinatorLease, readRetirementHost } from './retirement-host.js';
 import { assertMetadataFile, inspectMetadataFile, terminalLimit } from './managed-metadata.js';
-import { drainedAcceptanceCandidate, isDrainedRetirementSnapshot } from './drained-retirement.js';
+import { drainedAcceptanceCandidate, drainedCompletionVerification, isDrainedRetirementSnapshot } from './drained-retirement.js';
 import type { RetirementSnapshot } from './retirement-contracts.js';
 import { observeWindowsPidReplacement } from './windows-drained-identity.js';
 import { assertRecordedPrebuiltArtifact } from './prebuilt-artifact.js';
@@ -145,7 +145,8 @@ async function recoverManagedPublication(options: RunReleaseOptions): Promise<Re
       const retired = await observeDrainedRetirement(paths, state, options.signal);
       if (retired) return receiptReport(options, { startedAt, stage: 'complete', source, location, runId: state.runId, effects,
         steps: [], kind: state.command === 'check' ? 'check' : 'publish', reportExists: true, observation: retired,
-        refs: { ...retired, observedAt: new Date().toISOString() }, next: drainedAcceptanceCandidate(state) ? 'status' : 'publish' });
+        refs: { ...retired, observedAt: new Date().toISOString() },
+        next: drainedCompletionVerification(state) ? `verify --sha ${source.sha} --retry-completion` : drainedAcceptanceCandidate(state) ? 'status' : 'publish' });
     }
     const observeRecovery = async (allowReleasedLock: boolean, heldLease?: Pick<OwnedLock, 'assertOwned'>) => {
       const restored = await restoreManagedTerminal(paths, original, { allowReleasedLock, ...(options.signal ? { signal: options.signal } : {}) });
@@ -258,7 +259,8 @@ async function runManagedVerification(options: RunReleaseOptions, candidateMarke
     ...(!session && selected?.receipt.report.completion ? { completion: selected.receipt.report.completion,
       ...(selected.receipt.report.prebuilt ? { prebuilt: selected.receipt.report.prebuilt } : {}) } : {}),
     ...(deployment ? { deployment } : {}), ...(failure ? { failure } : {}),
-    next: closed && !retained ? session?.state.completion && session.state.completion.status !== 'completed' ? 'verify --retry-completion' : 'verify' : 'recover' });
+    next: closed && !retained ? session?.state.completion && session.state.completion.status !== 'completed'
+      ? `verify --sha ${session.state.source.sha} --retry-completion` : 'verify' : 'recover' });
   try {
     if (options.config !== undefined) throw new ReleaseError('SOURCE_UNSUPPORTED', { reason: 'COMMITTED_CONFIG_REQUIRED' });
     selected = await loadManagedPublication(options.cwd, options.configPath ?? 'release.config.json', options.sha, options.signal);
@@ -272,14 +274,19 @@ async function runManagedVerification(options: RunReleaseOptions, candidateMarke
     await settleManagedSlot(options);
     slot = await openManagedSlot(source, original, 'verify', binding ? { binding, verification: selected } : undefined);
     const { paths } = slot, drainedCheckout = slot.drainedAcceptance?.verificationCheckout;
-    const assertDrainedCheckout = async () => {
-      if (!drainedCheckout) return;
+    const prior = slot.completionResume;
+    const acceptedCheckout = options.retryCompletion && binding && prior?.completion.status !== 'completed'
+      && prior?.completion.publicationRunId === binding.runId && isDeepStrictEqual(prior.prebuilt, prebuilt)
+      ? prior.acceptedCheckout : undefined;
+    const checkout = acceptedCheckout ?? drainedCheckout;
+    const assertBoundCheckout = async () => {
+      if (!checkout) return;
       await assertPathChain(paths.slotRoot, paths.checkoutRoot);
-      if (!sameIdentity(drainedCheckout, await fileIdentity(paths.checkoutRoot)))
+      if (!sameIdentity(checkout, await fileIdentity(paths.checkoutRoot)))
         throw new ReleaseError('ARTIFACT_CHANGED', { reason: 'PREBUILT_RESUME_CHECKOUT' });
     };
     if (drainedCheckout && prebuilt) {
-      await assertDrainedCheckout();
+      await assertBoundCheckout();
       await assertRecordedPrebuiltArtifact(paths.checkoutRoot, source.config, prebuilt, options.signal);
     }
     session = await createManagedSession(slot, 'verify', options.signal);
@@ -289,14 +296,18 @@ async function runManagedVerification(options: RunReleaseOptions, candidateMarke
       session.state.effects.deploymentCreate = session.state.prebuilt.createEffect;
       session.state.effects.deploymentPromote = session.state.prebuilt.promoteEffect;
       if (session.state.prebuilt.versionAlias) session.state.effects.versionAliasAssign = session.state.prebuilt.versionAlias.effect;
-      if (drainedCheckout) session.state.checkoutIdentity = drainedCheckout;
+      if (checkout) session.state.checkoutIdentity = checkout;
       await session.persist();
     }
     const assertFrozen = async () => {
-      await assertDrainedCheckout(); await assertHistoricalSource(source, options.signal); await assertCheckoutFrozen(current);
+      await assertBoundCheckout(); await assertHistoricalSource(source, options.signal); await assertCheckoutFrozen(current);
     };
     await assertFrozen();
-    deployment = await publishCandidate({ execution: session.execution, config: source.config, sha: source.sha, signal: options.signal, transport: options.transport, buildInfoHttp: options.buildInfoHttp,
+    if (acceptedCheckout) {
+      const transport = createPrebuiltTransport(session.execution, source.config, false, options.buildInfoHttp,
+        options.transport, candidateMarkerHeaders, options.vercelApiHttp);
+      deployment = (await observePrebuiltCandidate(source.config, prebuilt, transport, options.signal)).deployment;
+    } else deployment = await publishCandidate({ execution: session.execution, config: source.config, sha: source.sha, signal: options.signal, transport: options.transport, buildInfoHttp: options.buildInfoHttp,
       effects: session.state.effects, prebuilt: managedPrebuiltContext(session), assertFrozen, candidateMarkerHeaders, vercelApiHttp: options.vercelApiHttp,
       mutationGuard: async () => { throw new ReleaseError('SOURCE_UNSUPPORTED'); },
       stage: async stage => { current.state.stage = stage; await current.persist(); }, checkpoint: async () => { throw new ReleaseError('SOURCE_UNSUPPORTED'); } }, 'verify');
@@ -348,7 +359,8 @@ export async function runManagedReceiptCommand(options: RunReleaseOptions, candi
     await assertManagedHistory(location.paths, state);
     const restored = await restoreManagedTerminal(location.paths, state, { allowReleasedLock: !await pathExists(location.paths.lockPath), ...(options.signal ? { signal: options.signal } : {}) });
     const selectedRun = receipt.report.runId;
-    let retired = state.runId === selectedRun && drainedAcceptanceCandidate(state)
+    const verificationRetirement = selectedRun !== undefined && drainedCompletionVerification(state)?.publicationRunId === selectedRun;
+    let retired = (state.runId === selectedRun && drainedAcceptanceCandidate(state)) || verificationRetirement
       ? await observeDrainedRetirement(location.paths, state, options.signal) : undefined;
     observation = retired ?? await inspectManagedRecovery(restored.state, location.paths, options.signal);
     if (selectedRun && selectedRun !== state.runId && observation.owner === 'inactive' && observation.processes === 'closed'
@@ -366,7 +378,7 @@ export async function runManagedReceiptCommand(options: RunReleaseOptions, candi
     }
     if (retired && selectedRun) {
       retirement = { status: 'retired', historicalVerification: 'unknown', origin: 'recorded-run-host',
-        cessation: 'recorded-empty-drained-scope', archivePath: retirementArchivePath(location.paths, selectedRun) };
+        cessation: 'recorded-empty-drained-scope', archivePath: retirementArchivePath(location.paths, verificationRetirement ? state.runId : selectedRun) };
       prebuilt = receipt.report.prebuilt;
     }
     if (source.config.completion) {
@@ -435,7 +447,7 @@ export async function runManagedReceiptCommand(options: RunReleaseOptions, candi
       ...(selected.receipt.report.runId ? { runId: selected.receipt.report.runId } : {}),
       recovery: { candidateSha: source.sha, reportPath: resolve(selected.location.paths.slotRoot, 'latest-publish.json'),
         nextCommand: recoveryCommand(needsRecovery ? 'recover'
-          : retirement ? 'status' : completion && completion.status !== 'completed' ? 'verify --retry-completion' : 'verify', source),
+          : completion && completion.status !== 'completed' ? `verify --sha ${source.sha} --retry-completion` : retirement ? 'status' : 'verify', source),
         ...(retirement || !selected.reportExists ? { reportExists: selected.reportExists } : {}),
         ...(refs ? { observation: refs } : {}) } } : {}),
     ...(observation ? { processes: { status: observation.processes, knownCount: observation.knownCount } } : {}),

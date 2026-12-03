@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { drainedAcceptanceCandidate } from './drained-retirement.js';
+import { drainedAcceptanceCandidate, drainedCompletionVerification, isDrainedRetirementSnapshot } from './drained-retirement.js';
 import { record, ReleaseError } from './errors.js';
 import { readManagedDisposition, type ManagedDisposition } from './managed-disposition.js';
 import { readBoundedJson, sameIdentity } from './managed-io.js';
@@ -17,6 +17,10 @@ export async function readDrainedAcceptance(paths: ManagedPaths, slotId: string,
   const input: unknown = JSON.parse(evidence.snapshot.state);
   if (record(input).stage !== 'acceptance') return;
   const state = parseManagedState(input, record(input).source as FrozenSource, slotId);
+  if (drainedCompletionVerification(state) && state.runId === runId && evidence.slotId === slotId
+    && state.source.root === paths.sourceRoot && state.source.config.source.mode === 'managed-commit'
+    && resolve(paths.sourceRoot, state.source.config.source.slotPath) === paths.slotRoot
+    && isDrainedRetirementSnapshot(state, evidence.snapshot)) return;
   const candidate = drainedAcceptanceCandidate(state);
   if (!candidate || state.runId !== runId || evidence.slotId !== slotId || state.source.root !== paths.sourceRoot
     || state.source.config.source.mode !== 'managed-commit' || resolve(paths.sourceRoot, state.source.config.source.slotPath) !== paths.slotRoot)

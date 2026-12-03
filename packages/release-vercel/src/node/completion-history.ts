@@ -99,6 +99,19 @@ export function assertCompletionRetryStopped(snapshot: CompletionSnapshot): void
   }
 }
 
+export function hasClosedPublicationAcceptance(state: ManagedState): boolean {
+  const candidate = state.prebuilt;
+  if (state.command !== 'publish' || state.status !== 'closed' || !state.checkoutIdentity
+    || !candidate?.acceptanceVerified || !candidate.promotionVerified || candidate.promoteEffect !== 'accepted'
+    || !state.processes.every(hasVerifiedManagedStop)) return false;
+  return state.source.config.acceptance.every((_job, index) => {
+    const commands = state.processes.filter(command => command.name === `acceptance:${index}`);
+    const [command] = commands;
+    return commands.length === 1 && !!command && hasVerifiedManagedClosure(command)
+      && command.closure?.exitCode === 0 && /^[a-f0-9]{64}$/u.test(command.terminalSha256 ?? '');
+  });
+}
+
 export async function readCompletionSnapshots(paths: ManagedPaths, slotId: string, active?: ManagedState, signal?: AbortSignal): Promise<readonly CompletionSnapshot[]> {
   assertActive(signal);
   if (active) await assertManagedHistory(paths, active);
@@ -153,6 +166,8 @@ export async function admitCompletionSlot(paths: ManagedPaths, slotId: string, s
   const snapshot = selected[0];
   if (!snapshot) return;
   if (!snapshot.current.prebuilt || !snapshot.current.completionInput) return invalid('COMPLETION_BINDING');
+  const checkout = snapshot.origin.checkoutIdentity;
   return { prebuilt: structuredClone(snapshot.current.prebuilt), completion: { ...structuredClone(snapshot.completion),
-    ...(snapshot.completion.status === 'running' ? { status: 'unknown' as const } : {}) }, input: structuredClone(snapshot.current.completionInput) };
+    ...(snapshot.completion.status === 'running' ? { status: 'unknown' as const } : {}) }, input: structuredClone(snapshot.current.completionInput),
+    ...(checkout && hasClosedPublicationAcceptance(snapshot.origin) ? { acceptedCheckout: checkout } : {}) };
 }

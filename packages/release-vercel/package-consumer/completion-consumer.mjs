@@ -116,6 +116,7 @@ export async function verifyCompletionConsumer({ cwd, config, git, binary }) {
     const readsBeforeRetry = server.nativeReads;
     const resumed = await run('cli-verify-retry'), completed = resumed.report;
     if (resumed.code !== 0 || !completed.ok || completed.candidateSha !== sha || completed.completion?.status !== 'completed'
+      || completed.steps.some(step => step.name.startsWith('acceptance:'))
       || completed.completion?.attempts.length !== 2 || JSON.stringify(completed.completion.attempts[0]) !== JSON.stringify(published.report.completion.attempts[0])
       || !(await readFile(receiptPath)).equals(receipt) || promotions !== 1 || Number(await readFile(counter, 'utf8')) !== 1 || server.nativeReads <= readsBeforeRetry)
       throw new Error(`tarball CLI completion retry contract: ${JSON.stringify({ error: completed.error, stage: completed.stage,

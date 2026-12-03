@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { delimiter, dirname, resolve, win32 } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createNodeCommandRunner } from '@openge/forge-command-runner/node';
 import type { ProcessIdentityReader } from '@openge/forge-process-control';
 import { createPosixProcessControl, createPosixProcessIdentityReader, createWindowsNativeProcessIdentityReader, createWindowsProcessControl } from '@openge/forge-process-control-node';
@@ -14,11 +15,15 @@ import { ExecutionIdentityReady } from './execution-identity-ready.js';
 // 自动维护也属于本次 Git 命令；通过单次配置保持前台，不修改宿主或仓库设置。
 export const foregroundGitArguments = ['-c', 'maintenance.autoDetach=false', '-c', 'gc.autoDetach=false'];
 
+function windowsPnpmInvocation(cli: string, args: readonly string[]) {
+  return { command: process.execPath, args: [fileURLToPath(new URL('./windows-pnpm.js', import.meta.url)), cli, ...args] };
+}
+
 export function resolveInvocation(command: string, args: readonly string[]): { command: string; args: readonly string[] } {
   if (command === 'node') return { command: process.execPath, args };
   if (process.platform !== 'win32' || !['pnpm', 'npm'].includes(command)) return { command, args };
   if (command === 'pnpm' && process.env.npm_execpath?.endsWith('pnpm.cjs') && existsSync(process.env.npm_execpath)) {
-    return { command: process.execPath, args: [process.env.npm_execpath, ...args] };
+    return windowsPnpmInvocation(process.env.npm_execpath, args);
   }
   for (const directory of (process.env.PATH ?? '').split(delimiter).filter(Boolean)) {
     if (command === 'npm') {
@@ -29,7 +34,7 @@ export function resolveInvocation(command: string, args: readonly string[]): { c
       if (!existsSync(shim)) continue;
       const match = /%~dp0([^"\r\n]*?pnpm\.cjs)/iu.exec(readFileSync(shim, 'utf8'));
       const path = match?.[1] === undefined ? undefined : win32.join(dirname(shim), match[1]);
-      if (path && existsSync(path)) return { command: process.execPath, args: [path, ...args] };
+      if (path && existsSync(path)) return windowsPnpmInvocation(path, args);
     }
   }
   throw new ReleaseError('COMMAND_FAILED', { executable: command, reason: 'JS_CLI_UNAVAILABLE' });
@@ -77,7 +82,7 @@ export class Execution {
         }
         return control.listProcesses(request);
       } },
-      terminationPolicy: { mode: 'force' }, terminationTimeoutMs: 5000,
+      terminationPolicy: { mode: 'force' }, terminationTimeoutMs: process.platform === 'win32' && lifecycle ? 10_000 : 5000,
       // 管理检查同样需要宿主身份观测；统一启动预算，但不得超过原有总命令时限。
       identityAcquisition: { timeoutMs: Math.min(10_000, config.limits.commandMs), pollIntervalMs: 20 } });
   }

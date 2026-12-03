@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
+import { resolve } from 'node:path';
 import { expect, it } from 'vitest';
 import type { PrebuiltReleaseState, ReleaseCompletionAttempt, ReleaseCompletionState } from '../src/contracts.js';
 import type { FrozenSource, ManagedCommand, ManagedState } from '../src/node/managed-state-contracts.js';
 import { createCompletionState } from '../src/node/completion-state.js';
-import { assertCompletionRetryStopped, selectCompletionSnapshots } from '../src/node/completion-history.js';
+import { assertCompletionRetryStopped, hasClosedPublicationAcceptance, selectCompletionSnapshots } from '../src/node/completion-history.js';
+import { isDrainedRetirementSnapshot } from '../src/node/drained-retirement.js';
 import { configDigest } from '../src/node/source.js';
 import { prebuiltConfiguration } from './helpers/prebuilt-configuration.js';
 import { retirementDigest, sealRetirementRecord } from '../src/node/retirement-record.js';
@@ -42,6 +44,49 @@ async function history() {
     completion: { ...completion, status: 'completed', attempts: [failed, succeeded] } };
   return { original, retry, completion, failed, succeeded, failedCommand, completedCommand };
 }
+it('requires a unique proven acceptance for each configured job before reusing acceptance', async () => {
+  const { original } = await history();
+  const checkoutIdentity = { dev: '1', ino: '1' };
+  const accepted = { ...command(original.runId, 0), name: 'acceptance:0' };
+  const state = { ...original, checkoutIdentity, processes: [...original.processes, accepted] };
+  expect(hasClosedPublicationAcceptance(state)).toBe(true);
+  const incomplete = { ...accepted };
+  delete incomplete.terminalSha256;
+  for (const processes of [[...state.processes, accepted], original.processes,
+    [...original.processes, incomplete]]) {
+    expect(hasClosedPublicationAcceptance({ ...state, processes })).toBe(false);
+  }
+});
+
+it('binds a drained retry to its original promoted publication receipt', async () => {
+  const { original, completion } = await history();
+  const source = original.source;
+  if (source.config.source.mode !== 'managed-commit') throw new Error('managed fixture required');
+  const runId = randomUUID(), accepted = command(runId, 0), closed = accepted.closure?.ownedScope;
+  if (!closed || !accepted.identity) throw new Error('scope fixture required');
+  delete accepted.terminalSha256;
+  const state: ManagedState = { ...original, runId, command: 'verify', status: 'unknown', stage: 'acceptance',
+    coordinatorLease: 'native-directory', host: { ...original.host, platform: 'win32' },
+    processes: [{ ...accepted, name: 'acceptance:0', pid: accepted.identity.pid, status: 'unknown',
+      observationComplete: false, closure: { observedAt: now, exitCode: 0,
+        termination: 'termination-failure', ownedScope: { ...closed, status: 'unknown', reason: 'descendants-remained' } } }] };
+  const slotPath = resolve(source.root, source.config.source.slotPath);
+  const metadata = { schemaVersion: 2, slotId: state.slotId, sourceRoot: source.root, configPath: source.configPath };
+  const report = { ...metadata, candidateSha: source.sha, configSha256: source.configSha256, executionRoot: resolve(slotPath, 'checkout'),
+    command: 'publish', runId: original.runId, ok: false, stage: 'completion', steps: [], startedAt: now, finishedAt: now,
+    processes: { status: 'closed' }, prebuilt: original.prebuilt, effects: original.effects, completion };
+  const receipt = { schemaVersion: 2, slotId: state.slotId, source, report };
+  const identity = { dev: '1', ino: '1' };
+  const snapshot = { state: JSON.stringify(state), publish: JSON.stringify(receipt), check: null,
+    identities: { state: identity, lock: identity, anchor: identity, owner: identity },
+    anchor: JSON.stringify({ ...metadata, slotPath, latestPublish: { runId: original.runId, sha: source.sha, configSha256: source.configSha256 } }),
+    owner: JSON.stringify({ ...metadata, repository: source.config.git.repository }),
+    lock: JSON.stringify({ runId, pid: state.coordinator.pid, coordinatorLease: state.coordinatorLease,
+      identity: state.coordinator, token: randomUUID() }) };
+  expect(isDrainedRetirementSnapshot(state, snapshot)).toBe(true);
+  expect(isDrainedRetirementSnapshot(state, { ...snapshot, publish: JSON.stringify({ ...receipt,
+    report: { ...report, runId } }) })).toBe(false);
+});
 it('selects a proved appended completion without rewriting the original failed publication', async () => {
   const value = await history(), saved = JSON.stringify(value.original);
   const snapshots = selectCompletionSnapshots([value.retry, value.original]);
