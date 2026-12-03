@@ -54,14 +54,21 @@ export async function runManagedRelease(options: RunReleaseOptions, candidateMar
     const entry = await readConfig(resolve(options.cwd, options.configPath ?? 'release.config.json'));
     const original = createManagedExecution(options.cwd, entry, options.signal, []);
     source = await freezeManagedSource(options.cwd, options.configPath ?? 'release.config.json', original);
+    if (options.stagePrebuilt && options.sha !== undefined && source.sha !== options.sha)
+      throw new ReleaseError('CANDIDATE_CHANGED', { reason: 'STAGED_SOURCE_CHANGED' });
     await inspectCommitTree(source, original);
     stage = 'admission'; await settleManagedSlot(options);
     slot = await openManagedSlot(source, original, options.command === 'publish' ? 'publish' : 'check',
       options.resumePrebuilt ? { binding: options.resumePrebuilt } : undefined);
     const selected = options.resumePrebuilt ? await loadManagedPublication(source.root, source.configPath, undefined, options.signal) : undefined;
-    const previous = selected?.receipt ?? (source.config.delivery && options.command === 'publish' ? await slot.store.readReceipt('publish') : undefined);
+    const publication = selected?.receipt ?? (source.config.delivery ? await slot.store.readReceipt('publish') : undefined);
+    if (!options.resumePrebuilt && publication?.report.prebuilt?.stagedPredecessorId && publication.report.prebuilt.deploymentId
+      && publication.report.prebuilt.promoteEffect === 'not-attempted'
+      && (options.command === 'check' || publication.source.sha === source.sha && publication.source.configSha256 === source.configSha256))
+      throw new ReleaseError('RECOVERY_REQUIRED', { reason: 'STAGED_RESUME_BINDING_REQUIRED' });
+    const previous = options.command === 'publish' ? publication : undefined;
     const continuation = options.resumePrebuilt ? await selectPrebuiltContinuation(slot, options.resumePrebuilt, previous, options.signal, selected?.reportExists) : undefined;
-    session = await createManagedSession(slot, options.command === 'publish' ? 'publish' : 'check', options.signal);
+    session = await createManagedSession(slot, options.command === 'publish' ? 'publish' : 'check', options.signal, options.stagePrebuilt);
     const currentSession = session, frozen = source;
     if (previous?.source.sha === source.sha && previous.source.configSha256 === source.configSha256 && previous.report.prebuilt
       && (continuation || !await canResealPrebuilt(session, previous))) {
@@ -89,6 +96,7 @@ export async function runManagedRelease(options: RunReleaseOptions, candidateMar
     if (continuation) await assertFrozen();
     result = await publishCandidate({ execution: session.execution, config: source.config, sha: source.sha, signal: options.signal, transport: options.transport, buildInfoHttp: options.buildInfoHttp,
       effects: session.state.effects, assertFrozen, candidateMarkerHeaders, vercelApiHttp: options.vercelApiHttp, resumePrebuilt: continuation !== undefined,
+      ...(options.stagePrebuilt && { stagePrebuilt: true }),
       prebuilt: managedPrebuiltContext(session),
       mutationGuard: async effect => { await assertFrozen(); await currentSession.assertClosed(); await currentSession.budget.sample(); await currentSession.slot.lock.assertOwned();
         return assertManagedRemoteSettled(currentSession.slot.paths, currentSession.execution, effect ? { effect, source: frozen } : undefined, options.transport,
@@ -100,7 +108,7 @@ export async function runManagedRelease(options: RunReleaseOptions, candidateMar
           }, options.buildInfoHttp, candidateMarkerHeaders, options.vercelApiHttp); },
       stage: async value => { currentSession.state.stage = value; await currentSession.persist(); },
       checkpoint: async pending => { if (pending) currentSession.state.pendingPush = pending; else delete currentSession.state.pendingPush; await currentSession.persist(); } }, options.command === 'publish' ? 'publish' : 'check');
-    await runCompletion(session, options, assertFrozen, candidateMarkerHeaders);
+    if (!options.stagePrebuilt) await runCompletion(session, options, assertFrozen, candidateMarkerHeaders);
     await assertFrozen(); await session.assertClosed(); await session.budget.sample(); session.state.stage = 'complete';
   } catch (error) { failure = diagnostic(error); }
   expired = failure?.code === 'BUDGET_UNKNOWN' && failure.details.reason === 'OBSERVATION_DEADLINE';

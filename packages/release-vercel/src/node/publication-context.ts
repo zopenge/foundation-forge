@@ -8,6 +8,7 @@ export interface ExecutionContext {
   readonly signal: AbortSignal | undefined; readonly transport: ReleaseTransport | undefined;
   readonly buildInfoHttp?: NodeHttpTransportOptions | undefined;
   readonly vercelApiHttp?: NodeHttpTransportOptions | undefined;
+  readonly stagePrebuilt?: boolean;
   readonly resumePrebuilt?: boolean;
   readonly candidateMarkerHeaders?: CandidateMarkerHeaders | undefined;
   readonly effects: ReleaseReport['effects'];

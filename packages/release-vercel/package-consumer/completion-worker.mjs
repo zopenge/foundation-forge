@@ -6,8 +6,8 @@ import process from 'node:process';
 import { mock } from 'node:test';
 import { completionRpcTransport } from './completion-rpc.mjs';
 
-const [apiUrl, cwd, endpoint, counter, mode, binary] = process.argv.slice(2);
-if (!apiUrl?.startsWith('file:') || !cwd || !endpoint || !counter || !['publish', 'crash-publish-receipt', 'verify-retry', 'cli-verify-retry', 'cli-status'].includes(mode))
+const [apiUrl, cwd, endpoint, counter, mode, binary, binding] = process.argv.slice(2);
+if (!apiUrl?.startsWith('file:') || !cwd || !endpoint || !counter || !['stage', 'publish', 'crash-publish-receipt', 'verify-retry', 'cli-verify-retry', 'cli-status'].includes(mode))
   throw new Error('completion fixture arguments');
 const transport = completionRpcTransport(endpoint, (code, details) => new ReleaseError(code, details));
 const cli = mode === 'cli-verify-retry' || mode === 'cli-status';
@@ -31,7 +31,7 @@ if (cli) {
     }),
   } });
 }
-const { runRelease, ReleaseError } = await import(apiUrl);
+const { preparePrebuiltRelease, runRelease, ReleaseError } = await import(apiUrl);
 const { Execution } = await import(new URL('./node/execution.js', apiUrl));
 const execute = Execution.prototype.run;
 const createScript = `
@@ -70,7 +70,8 @@ if (cli) {
   process.argv = [process.execPath, binary, ...(mode === 'cli-status' ? ['status', '--cwd', cwd] : ['verify', '--cwd', cwd, '--retry-completion'])];
   await import(pathToFileURL(binary).href);
 } else {
-  const report = await runRelease({ command: mode === 'verify-retry' ? 'verify' : 'publish', cwd, transport,
-    ...(mode === 'verify-retry' ? { retryCompletion: true } : {}) });
+  const report = mode === 'stage' ? await preparePrebuiltRelease({ cwd, transport, sha: binding })
+    : await runRelease({ command: mode === 'verify-retry' ? 'verify' : 'publish', cwd, transport,
+      ...(mode === 'verify-retry' ? { retryCompletion: true } : {}), ...(binding ? { resumePrebuilt: JSON.parse(binding) } : {}) });
   process.stdout.write(JSON.stringify(report)); process.exitCode = report.ok ? 0 : 1;
 }

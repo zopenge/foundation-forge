@@ -293,7 +293,13 @@ await runRelease({
 });
 ```
 
-The SDK reads existing schema 2 receipts and archived stop evidence. It checks the exact checkout and sealed artifact, then observes readiness, finishes any version-alias admission and assignment, runs acceptance, promotion admission and promotion, and runs configured completion. The command environment remains `publish`. Existing `version-alias`, `promote` and completion phase semantics apply. `status` can confirm staged readiness and the candidate marker before version-alias assignment has been attempted. An accepted or uncertain promotion is only observed. If completion is pending, use the existing `status` and explicit completion retry flow.
+The SDK reads existing schema 2 receipts and archived stop evidence. It checks the exact checkout and sealed artifact, observes readiness, finishes any version-alias admission and assignment, runs acceptance, promotion admission and promotion, and runs configured completion. The command environment remains `publish`. `status` can confirm staged readiness and the candidate marker before version-alias assignment has been attempted. An accepted or uncertain promotion is only observed. If completion is pending, use the existing `status` and explicit completion retry flow.
+
+### Prepare a protected production candidate
+
+Call `preparePrebuiltRelease({ cwd, candidateMarkerAuth })` from `@openge/forge-release-vercel/node` for managed prebuilt delivery to a project with Vercel Authentication protecting generated production deployment URLs. The project must already have a production alias. The SDK builds, checks and uploads the candidate with `--skip-domain`, then verifies its deployment binding, readiness and artifact marker. It records the current production deployment and returns before version-alias assignment, acceptance, promotion or completion.
+
+Jobs receive `FORGE_RELEASE_PREBUILT_MODE=stage` during preparation. Consumers use that value to keep preflight and configured checks read-only outside their local build and preparation. Keep external project serialization during preparation and reacquire it before promotion. Use `status` to recover the archived preparation binding. `preparedPrebuilt: true` identifies an archived successful stage. Pass its original run ID, source SHA, configuration digest, artifact digest and deployment ID to `resumePrebuilt`. The SDK reuses the same checkout and artifact. A different production deployment blocks cutover before acceptance and is checked again before promotion.
 
 The caller keeps external target serialization and can reuse its original writer identity. A rejected identity or damaged input leaves `latest-publish` in place. A started continuation has its own run ID and its next persisted receipt becomes `latest-publish`. The prior receipts remain archived. If an interruption prevents a new receipt, recover the stopped run and use the exact archived identity exposed by `status`.
 

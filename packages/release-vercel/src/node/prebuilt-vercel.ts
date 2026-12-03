@@ -234,13 +234,23 @@ export class PrebuiltVerification {
     return job.toDeploymentId === state.deploymentId && job.type === 'promote' && ['succeeded', 'failed'].includes(String(job.jobStatus))
       ? job.jobStatus as 'succeeded' | 'failed' : 'pending';
   }
+  private async productionAlias(deadline?: number): Promise<Record<string, unknown>> {
+    const host = new URL(this.config.vercel.productionUrl).hostname;
+    const alias = record(await this.api(`/v4/aliases/${encodeURIComponent(host)}`, deadline));
+    if (alias.alias !== host || alias.projectId !== this.config.vercel.projectId) throw new ReleaseError('ALIAS_MISMATCH');
+    return alias;
+  }
+  async stagedPredecessor(): Promise<string> {
+    const project = await this.project();
+    if (record(project.ssoProtection).deploymentType !== 'all_except_custom_domains')
+      throw new ReleaseError('AUTH_REQUIRED', { reason: 'STAGED_CANDIDATE_PROTECTION' });
+    return candidateId((await this.productionAlias()).deploymentId);
+  }
   async alias(state: PrebuiltReleaseState, deadline?: number): Promise<void> {
     const promotion = await this.promotion(state, deadline);
     if (promotion === 'failed') throw new ReleaseError('DEPLOYMENT_FAILED', { reason: 'PROMOTION_FAILED' });
     if (promotion !== 'succeeded') throw new ReleaseError('ALIAS_MISMATCH', { reason: 'PROMOTION_NOT_COMPLETE' });
-    const host = new URL(this.config.vercel.productionUrl).hostname;
-    const value = record(await this.api(`/v4/aliases/${encodeURIComponent(host)}`, deadline));
-    if (value.alias !== host || value.projectId !== this.config.vercel.projectId || value.deploymentId !== state.deploymentId) throw new ReleaseError('ALIAS_MISMATCH');
+    if ((await this.productionAlias(deadline)).deploymentId !== state.deploymentId) throw new ReleaseError('ALIAS_MISMATCH');
     await this.marker(state, this.config.vercel.productionUrl, deadline);
     const url = new URL(this.config.buildInfo.path, this.config.vercel.productionUrl); url.searchParams.set('revision', state.sourceSha);
     const info = record(await request(signal => this.transport.buildInfo(url.href, signal), this.requestMs(deadline), this.signal));

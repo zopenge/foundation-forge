@@ -56,6 +56,11 @@ export function parsePrebuiltState(value: unknown, source: FrozenSource, effects
     || (item.acceptanceVerified && item.createEffect !== 'accepted')
     || (item.promoteEffect !== 'not-attempted' && (!item.acceptanceVerified || item.createEffect !== 'accepted'))
     || (item.promotionVerified && item.promoteEffect !== 'accepted')) fail();
+  if (item.stagedPredecessorId !== undefined) {
+    try {
+      if (candidateId(item.stagedPredecessorId) === item.deploymentId) fail();
+    } catch { fail(); }
+  }
   if (config?.versionAlias) {
     const alias = record(item.versionAlias);
     let hostname: string | undefined;

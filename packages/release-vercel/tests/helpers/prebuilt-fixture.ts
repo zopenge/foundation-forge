@@ -22,6 +22,7 @@ export async function prebuiltFixture({ sha = 'a'.repeat(40), config = prebuiltC
     run?: (name: string, values?: Readonly<Record<string, string>>) => void | Promise<void>;
     frozen?: () => void | Promise<void>;
     api?: (path: string, response: Record<string, unknown>) => unknown;
+    productionPredecessor?: string;
     marker?: (value: unknown) => unknown;
     promote?: (signal: AbortSignal) => void | Promise<void>;
     save?: () => void | Promise<void>;
@@ -69,8 +70,8 @@ export async function prebuiltFixture({ sha = 'a'.repeat(40), config = prebuiltC
       else if (path.startsWith('/v13/deployments/')) response = { id: 'dpl_candidate', projectId: 'prj_fixture', ownerId: 'team_fixture',
         target: 'production', readyState: 'READY', source: 'cli', url: 'candidate.vercel.app', meta: { githubCommitSha: 'b'.repeat(40) } };
       else if (path.startsWith('/v4/aliases/')) {
-        if (!aliased) throw new ReleaseError('ALIAS_MISMATCH');
-        response = { alias: 'fixture.example.invalid', projectId: 'prj_fixture', deploymentId: 'dpl_candidate' };
+        if (!aliased && !hooks.productionPredecessor) throw new ReleaseError('ALIAS_MISMATCH');
+        response = { alias: 'fixture.example.invalid', projectId: 'prj_fixture', deploymentId: aliased ? 'dpl_candidate' : hooks.productionPredecessor };
       } else throw new Error(`unexpected API path: ${path}`);
       return hooks.api ? hooks.api(path, response) : response;
     },

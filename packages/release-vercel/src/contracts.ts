@@ -87,6 +87,7 @@ export interface PrebuiltReleaseState {
   deploymentUrl?: string;
   acceptanceVerified: boolean;
   promotionVerified: boolean;
+  readonly stagedPredecessorId?: string;
   versionAlias?: PrebuiltVersionAliasState;
 }
 export const releaseStages = ['source', 'admission', 'checkout', 'install', 'prepare', 'checks', 'artifact', 'version-alias',
@@ -154,6 +155,8 @@ export interface ReleaseReport {
   readonly effects: { developmentPush: ReleasePushEffect; releasePush: ReleasePushEffect;
     deploymentCreate?: ReleaseCloudEffect; deploymentPromote?: ReleaseCloudEffect; versionAliasAssign?: ReleaseCloudEffect };
   readonly prebuilt?: PrebuiltReleaseState;
+  /** Status found a successful, archived preparation for this candidate. */
+  readonly preparedPrebuilt?: true;
   readonly completion?: ReleaseCompletionState;
   readonly candidateContext?: PrebuiltCandidateContext;
   readonly deployment?: ReleaseDeployment;
@@ -208,6 +211,8 @@ export interface RunReleaseOptions {
   readonly transport?: ReleaseTransport;
   readonly buildInfoHttp?: NodeHttpTransportOptions;
   readonly vercelApiHttp?: NodeHttpTransportOptions;
+  /** Upload and verify a protected candidate without accepting or promoting it. */
+  readonly stagePrebuilt?: boolean;
   readonly resumePrebuilt?: PrebuiltResumeBinding;
   readonly candidateMarkerAuth?: ResolveCandidateMarkerAuth;
   readonly onLoginOutput?: (text: string) => void;

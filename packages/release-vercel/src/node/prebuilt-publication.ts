@@ -74,6 +74,11 @@ export async function publishPrebuiltCandidate(context: ExecutionContext, comman
     else await assertRecordedPrebuiltArtifact(execution.cwd, config, sealed, signal);
     await context.mutationGuard(); await verify.project();
   };
+  const assertStagedPredecessor = async (candidate: PrebuiltReleaseState) => {
+    if (candidate.stagedPredecessorId && (await verify.stagedPredecessor() !== candidate.stagedPredecessorId
+      || candidate.deploymentId === candidate.stagedPredecessorId))
+      throw new ReleaseError('RECOVERY_REQUIRED', { reason: 'STAGED_PRODUCTION_CHANGED' });
+  };
   const admission = async (phase: 'create' | 'version-alias' | 'promote') => {
     await context.stage('admission');
     for (const [index, check] of delivery.admission.entries()) await execution.run(`admission:${phase}:${index}`, check, 'ADMISSION_FAILED',
@@ -89,6 +94,7 @@ export async function publishPrebuiltCandidate(context: ExecutionContext, comman
       await assertVersionAliasAvailable(verify, state.versionAlias.hostname);
     }
     await admission('create'); await guard(); await context.stage('deployment');
+    if (context.stagePrebuilt) state = await save({ ...state, stagedPredecessorId: await verify.stagedPredecessor() });
     const cli = await createPrebuiltCliContext(execution.cwd, config.vercel.teamId, signal);
     let creationError: unknown, creationFailed = false;
     try {
@@ -110,6 +116,8 @@ export async function publishPrebuiltCandidate(context: ExecutionContext, comman
     if (creationFailed) throw creationError;
   }
   const candidate = await verify.ready(state);
+  if (state.promoteEffect === 'not-attempted') await assertStagedPredecessor(state);
+  if (context.stagePrebuilt) return candidate;
   if (context.resumePrebuilt) {
     await context.assertFrozen();
     await assertRecordedPrebuiltArtifact(execution.cwd, config, sealed, signal);
@@ -131,7 +139,7 @@ export async function publishPrebuiltCandidate(context: ExecutionContext, comman
     { ...values, FORGE_RELEASE_URL: versionOrigin ?? candidate.url, FORGE_RELEASE_DEPLOYMENT_ID: candidate.id,
       FORGE_RELEASE_ARTIFACT_SHA256: sealed.artifactSha256, ...versionAliasCandidateEnvironment(config, state) });
   state = await save({ ...state, acceptanceVerified: true });
-  await admission('promote'); await guard(); await verify.ready(state); await context.stage('promote');
+  await admission('promote'); await guard(); await verify.ready(state); await assertStagedPredecessor(state); await context.stage('promote');
   await observeVersionAlias(verify, state);
   state = await save({ ...state, promoteEffect: 'unknown' });
   // 不调用会自动重试 POST 的 CLI promote；公开 transport 必须仅提交一次提升请求。

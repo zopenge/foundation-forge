@@ -26,6 +26,7 @@ export async function verifyCompletionConsumer({ cwd, config, git, binary }) {
       requests.push({ operation: 'api', path, at: Date.now() });
       if (requests.length > 20) requests.shift();
       if (path.startsWith('/v9/projects/')) return { id: 'prj_fixture', accountId: 'team_fixture', link: null,
+        ssoProtection: { deploymentType: 'all_except_custom_domains' },
         ...(promoted ? { lastAliasRequest: { type: 'promote', jobStatus: 'succeeded', toDeploymentId: promoted } } : {}) };
       if (path.startsWith('/v13/deployments/')) {
         marker ??= JSON.parse(await readFile(resolve(cwd, 'state/release-slot/checkout/state/forge-vercel-release/prebuilt/.vercel/output/static/.well-known/forge-prebuilt.json'), 'utf8'));
@@ -33,7 +34,7 @@ export async function verifyCompletionConsumer({ cwd, config, git, binary }) {
         return { id: 'dpl_candidate', ownerId: 'team_fixture', projectId: 'prj_fixture', target: 'production', source: 'cli', url: 'candidate.vercel.app',
           ...(blocked ? { readyState: 'BLOCKED', seatBlock: { blockCode: 'TEAM_ACCESS_REQUIRED' } } : { readyState: 'READY' }) };
       }
-      if (path.startsWith('/v4/aliases/') && promoted) return { alias: 'fixture.example.invalid', projectId: 'prj_fixture', deploymentId: promoted };
+      if (path.startsWith('/v4/aliases/')) return { alias: 'fixture.example.invalid', projectId: 'prj_fixture', deploymentId: promoted ?? 'dpl_previous' };
       throw new Error(`unexpected fixture API ${path}`);
     },
     buildInfo: async url => {
@@ -56,10 +57,10 @@ export async function verifyCompletionConsumer({ cwd, config, git, binary }) {
     } catch (error) { return { diagnosticCode: error.code ?? 'STATE_UNREADABLE' }; }
   };
   const server = await serveCompletionTransport(transport);
-  const run = mode => new Promise((accept, reject) => {
+  const run = (mode, binding) => new Promise((accept, reject) => {
     const started = Date.now();
     const child = spawn(process.execPath, ['--experimental-test-module-mocks', resolve(import.meta.dirname, 'completion-worker.mjs'),
-      import.meta.resolve('@openge/forge-release-vercel/node'), cwd, server.endpoint, counter, mode, binary],
+      import.meta.resolve('@openge/forge-release-vercel/node'), cwd, server.endpoint, counter, mode, binary, ...(binding ? [binding] : [])],
     { cwd, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], signal: globalThis.AbortSignal.timeout(240_000),
       env: { ...process.env, VERCEL_TOKEN: completionFixtureToken } });
     let stdout = '', stderr = '', failure;
@@ -74,9 +75,22 @@ export async function verifyCompletionConsumer({ cwd, config, git, binary }) {
     });
   });
   try {
-    const published = await run('publish');
+    const staged = await run('stage', sha);
+    const prepared = staged.report, prebuilt = prepared.prebuilt;
+    if (staged.code !== 0 || !prepared.ok || prepared.candidateSha !== sha || prepared.processes?.status !== 'closed'
+      || prebuilt?.stagedPredecessorId !== 'dpl_previous' || prebuilt.deploymentId !== 'dpl_candidate'
+      || prebuilt.acceptanceVerified || prebuilt.promotionVerified || prepared.completion || promotions !== 0)
+      throw new Error(`tarball candidate preparation contract: ${JSON.stringify({ error: prepared.error, stage: prepared.stage,
+        elapsedMs: staged.elapsedMs, requests, progress: await progress() })}`);
+    const stagedStatus = await run('cli-status');
+    if (stagedStatus.code !== 0 || stagedStatus.report.preparedPrebuilt !== true || stagedStatus.report.runId !== prepared.runId
+      || stagedStatus.report.deployment?.id !== prebuilt.deploymentId)
+      throw new Error(`tarball candidate status contract: ${JSON.stringify({ error: stagedStatus.report.error, elapsedMs: stagedStatus.elapsedMs })}`);
+    const published = await run('publish', JSON.stringify({ runId: prepared.runId, sha, configSha256: prepared.configSha256,
+      artifactSha256: prebuilt.artifactSha256, deploymentId: prebuilt.deploymentId }));
     if (published.code !== 1 || published.report.error?.code !== 'COMPLETION_FAILED' || published.report.completion?.status !== 'failed'
-      || !published.report.prebuilt?.promotionVerified || published.report.processes?.status !== 'closed')
+      || !published.report.prebuilt?.promotionVerified || published.report.processes?.status !== 'closed'
+      || published.report.steps.some(step => /^(?:install$|prepare:|check:)/u.test(step.name)))
       throw new Error(`tarball completion failure contract: ${JSON.stringify({ error: published.report.error,
         elapsedMs: published.elapsedMs, stderr: published.stderr, requests, progress: await progress() })}`);
     const receiptPath = resolve(cwd, 'state/release-slot/latest-publish.json'), receipt = await readFile(receiptPath);

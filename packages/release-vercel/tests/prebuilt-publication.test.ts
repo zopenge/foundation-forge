@@ -11,6 +11,46 @@ afterEach(async () => { for (const item of owned.splice(0)) await item.dispose()
 async function fixture() { const value = await prebuiltFixture(); owned.push(value); return value; }
 
 describe('prebuilt publication through the existing release engine', () => {
+  it('prepares one candidate without acceptance or promotion and later promotes the same ID', async () => {
+    const value = await fixture();
+    value.hooks.productionPredecessor = 'dpl_current';
+    value.hooks.api = (path, response) => path.startsWith('/v9/projects/')
+      ? { ...response, ssoProtection: { deploymentType: 'all_except_custom_domains' } }
+      : response;
+    await expect(publishCandidate({ ...value.context, stagePrebuilt: true }, 'publish'))
+      .resolves.toMatchObject({ id: 'dpl_candidate', state: 'READY' });
+    expect(value.counts()).toEqual({ creates: 1, promotions: 0 });
+    expect(value.prebuilt.state).toMatchObject({
+      stagedPredecessorId: 'dpl_current', acceptanceVerified: false, promotionVerified: false,
+    });
+    expect(value.trace.some(item => item.startsWith('run:acceptance:'))).toBe(false);
+    value.trace.length = 0;
+    await expect(publishCandidate({ ...value.context, resumePrebuilt: true }, 'publish'))
+      .resolves.toMatchObject({ id: 'dpl_candidate' });
+    expect(value.counts()).toEqual({ creates: 1, promotions: 1 });
+    expect(value.trace).toContain('run:acceptance:0');
+    expect(value.trace).not.toContain('run:check:0');
+  });
+  it('refuses to stage when the production deployment URL is not protected', async () => {
+    const value = await fixture();
+    await expect(publishCandidate({ ...value.context, stagePrebuilt: true }, 'publish'))
+      .rejects.toMatchObject({ code: 'AUTH_REQUIRED', details: { reason: 'STAGED_CANDIDATE_PROTECTION' } });
+    expect(value.counts()).toEqual({ creates: 0, promotions: 0 });
+  });
+  it('refuses to run cutover or promote if production changed after staging', async () => {
+    const value = await fixture();
+    value.hooks.productionPredecessor = 'dpl_current';
+    value.hooks.api = (path, response) => path.startsWith('/v9/projects/')
+      ? { ...response, ssoProtection: { deploymentType: 'all_except_custom_domains' } }
+      : response;
+    await publishCandidate({ ...value.context, stagePrebuilt: true }, 'publish');
+    value.trace.length = 0;
+    value.hooks.productionPredecessor = 'dpl_newer';
+    await expect(publishCandidate({ ...value.context, resumePrebuilt: true }, 'publish'))
+      .rejects.toMatchObject({ code: 'RECOVERY_REQUIRED', details: { reason: 'STAGED_PRODUCTION_CHANGED' } });
+    expect(value.counts()).toEqual({ creates: 1, promotions: 0 });
+    expect(value.trace.some(item => item.startsWith('run:acceptance:'))).toBe(false);
+  });
   it('stages an unlinked production candidate, accepts that ID, then promotes and verifies its alias', async () => {
     const value = await fixture();
     value.hooks.run = (name, values) => {

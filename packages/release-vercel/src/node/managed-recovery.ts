@@ -331,6 +331,7 @@ export async function runManagedReceiptCommand(options: RunReleaseOptions, candi
   let refs: ReleaseRecoveryObservation | undefined;
   let effects: ReleaseReport['effects'] = { developmentPush: 'not-attempted', releasePush: 'not-attempted' };
   let prebuilt: PrebuiltReleaseState | undefined;
+  let preparedPrebuilt = false;
   let completion: ReleaseCompletionState | undefined;
   try {
     assertActive(options.signal);
@@ -405,6 +406,12 @@ export async function runManagedReceiptCommand(options: RunReleaseOptions, candi
     if (completion && completion.status !== 'completed') {
       stage = 'completion'; throw new ReleaseError('RECOVERY_REQUIRED', { reason: 'COMPLETION_PENDING' });
     }
+    preparedPrebuilt = selected.reportExists && receipt.report.ok && receipt.report.stage === 'complete'
+      && receipt.report.processes?.status === 'closed' && !!prebuilt?.stagedPredecessorId
+      && prebuilt.promoteEffect === 'not-attempted' && !prebuilt.acceptanceVerified
+      && published?.outcome?.ok === true && published.stopped.stage === 'complete'
+      && isDeepStrictEqual(published.stopped.prebuilt, receipt.report.prebuilt)
+      && isDeepStrictEqual(JSON.parse(published.snapshot.publish ?? 'null'), receipt);
     stage = 'complete';
   } catch (error) {
     failure = diagnostic(error);
@@ -420,7 +427,7 @@ export async function runManagedReceiptCommand(options: RunReleaseOptions, candi
   const source = selected?.receipt.source;
   const candidateContext = source ? prebuiltCandidateContext(source.config, prebuilt) : undefined;
   return { schemaVersion: 2, command: options.command, ok: failure === undefined, startedAt, finishedAt: new Date().toISOString(), steps: [], stage,
-    effects, ...(prebuilt ? { prebuilt } : {}),
+    effects, ...(prebuilt ? { prebuilt } : {}), ...(preparedPrebuilt ? { preparedPrebuilt: true } : {}),
     ...(completion ? { completion } : {}),
     ...(candidateContext ? { candidateContext } : {}), ...(retirement ? { retirement } : {}),
     ...(source && selected ? { sourceRoot: source.root, executionRoot: selected.location.paths.checkoutRoot, configPath: source.configPath,

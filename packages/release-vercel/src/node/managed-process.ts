@@ -62,7 +62,7 @@ class ManagedProcess implements ExecutionLifecycle {
   private startingObservation = false;
   private requestActive = false;
   private commandStarts = 0;
-  constructor(readonly slot: ManagedSlot, readonly state: ManagedState, readonly budget: BudgetMonitor) {}
+  constructor(readonly slot: ManagedSlot, readonly state: ManagedState, readonly budget: BudgetMonitor, readonly stagePrebuilt: boolean) {}
   async persist(): Promise<void> {
     await this.terminal?.assertOwned();
     await this.slot.store.writeState(this.state, async prepared => { await this.terminal?.prepareState(prepared); });
@@ -209,6 +209,7 @@ class ManagedProcess implements ExecutionLifecycle {
             ...versionAliasBuildEnvironment(this.slot.source.config, this.slot.source.sha, this.slot.source.configSha256),
             ...(this.state.prebuilt ? versionAliasCandidateEnvironment(this.slot.source.config, this.state.prebuilt) : {}),
             ...protectedCompletionEnvironment(this.slot.source, this.state.prebuilt, this.state.completion, name),
+            FORGE_RELEASE_PREBUILT_MODE: this.stagePrebuilt ? 'stage' : 'publish',
             FORGE_RELEASE_COMMAND: this.state.command, FORGE_RELEASE_SHA: this.slot.source.sha } } }, event => {
           observer?.(event);
           if (event.type === 'termination-requested' && (event.reason === 'abort' || event.reason === 'timeout')) { requestedTermination = event.reason; timing.stopped(); }
@@ -296,7 +297,7 @@ class ManagedProcess implements ExecutionLifecycle {
     } finally { if (batch) batch.executing = false; }
   }
 }
-export async function createManagedSession(slot: ManagedSlot, command: 'check' | 'publish' | 'verify', signal?: AbortSignal): Promise<ManagedSession> {
+export async function createManagedSession(slot: ManagedSlot, command: 'check' | 'publish' | 'verify', signal?: AbortSignal, stagePrebuilt = false): Promise<ManagedSession> {
   if (slot.source.config.source.mode !== 'managed-commit') throw new ReleaseError('SOURCE_UNSUPPORTED');
   const resumed = command === 'check' ? undefined : slot.completionResume;
   const history = await captureManagedHistory(slot.paths);
@@ -311,7 +312,7 @@ export async function createManagedSession(slot: ManagedSlot, command: 'check' |
     ...(resumed ? { prebuilt: structuredClone(resumed.prebuilt), completion: structuredClone(resumed.completion), completionInput: structuredClone(resumed.input) } : {}),
     effects: { developmentPush: 'not-attempted', releasePush: 'not-attempted', ...(resumed ? { deploymentCreate: resumed.prebuilt.createEffect,
       deploymentPromote: resumed.prebuilt.promoteEffect, ...(resumed.prebuilt.versionAlias ? { versionAliasAssign: resumed.prebuilt.versionAlias.effect } : {}) } : {}) } };
-  const budget = new BudgetMonitor(slot.paths, slot.source.config.source, undefined, metadataReserveBytes), lifecycle = new ManagedProcess(slot, state, budget), steps: ReleaseStep[] = [];
+  const budget = new BudgetMonitor(slot.paths, slot.source.config.source, undefined, metadataReserveBytes), lifecycle = new ManagedProcess(slot, state, budget, stagePrebuilt), steps: ReleaseStep[] = [];
   await lifecycle.persist();
   return { slot, command, state, budget, steps, execution: createManagedExecution(slot.paths.checkoutRoot, slot.source.config, signal, steps, lifecycle),
     persist: () => lifecycle.persist(), assertClosed: () => lifecycle.assertClosed(), assertStopped: () => lifecycle.assertStopped(),
