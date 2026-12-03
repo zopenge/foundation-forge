@@ -24,12 +24,15 @@ test.runIf(process.platform === 'win32')('force interrupts an already-started no
   } finally { release(); await scope.dispose(); }
 }, 10000);
 
-test.runIf(process.platform === 'win32')('normal close and final Job verification share one monotonic deadline', async () => {
+test.runIf(process.platform === 'win32').each([
+  { terminationTimeoutMs: 5_000, expectedDeadlines: [3_500, 6_000] },
+  { terminationTimeoutMs: 14_000, expectedDeadlines: [6_000, 15_000] },
+])('normal close and final Job verification share the $terminationTimeoutMs ms monotonic deadline', async ({ terminationTimeoutMs, expectedDeadlines }) => {
   let now = 1000;
   const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
   const deadlines: number[] = [];
   const scope = startSupervisor({ command: process.execPath, args: ['-e', 'process.exit(0)'],
-    environment: process.env, binding: 'shared-deadline', startupTimeoutMs: 5000, terminationTimeoutMs: 5000 },
+    environment: process.env, binding: 'shared-deadline', startupTimeoutMs: 5000, terminationTimeoutMs },
   'win32', async () => ({ attach: async () => {}, bind: async () => {},
     empty: async (rootExited, budget) => { deadlines.push(budget.deadline); if (!rootExited) now = 1500; return true; },
     force: async () => {}, dispose: async () => {},
@@ -38,6 +41,6 @@ test.runIf(process.platform === 'win32')('normal close and final Job verificatio
     await scope.bind({ pid: await scope.rootPid, startToken: 'controlled-backend' });
     await scope.authorize();
     expect((await scope.completion).closure.status).toBe('closed');
-    expect(deadlines).toEqual([2000, 6000]);
+    expect(deadlines).toEqual(expectedDeadlines);
   } finally { await scope.dispose(); clock.mockRestore(); }
 }, 10000);
