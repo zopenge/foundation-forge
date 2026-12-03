@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { get } from 'node:http';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const { process, URL, setTimeout, clearTimeout, fetch, AbortSignal } = globalThis;
+const { process, URL, setTimeout, clearTimeout, AbortSignal } = globalThis;
 
 const tooling = createRequire(join(process.env.PACKAGE_CONSUMER_TOOLING_ROOT, 'package.json'));
 const { build, stop: stopBuild } = tooling('esbuild');
@@ -49,9 +51,14 @@ async function start(root, onCreated) {
   })();
   let endpoint;
   const runtime = { stop, get closed() { return didClose; }, async call(path, id = 'normal') {
-    const response = await fetch(endpoint + path + '?id=' + id, { signal: AbortSignal.timeout(15_000) });
-    assert.equal(response.status, 200, diagnostic);
-    return response.json();
+    // workerd 仅监听测试私有的回环地址，端口由系统分配。使用 Node HTTP 客户端访问该动态端口。
+    const response = await new Promise((accept, reject) => {
+      get(endpoint + path + '?id=' + id, { signal: AbortSignal.timeout(15_000) }, accept).once('error', reject);
+    });
+    const body = [];
+    for await (const chunk of response) body.push(chunk);
+    assert.equal(response.statusCode, 200, diagnostic);
+    return JSON.parse(Buffer.concat(body).toString('utf8'));
   } };
   onCreated(runtime);
   try {
