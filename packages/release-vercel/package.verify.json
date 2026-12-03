@@ -1,6 +1,8 @@
 { "browserExports": ["."], "coverageWorkers": 8,
   "quickTests": ["tests/config.test.ts", "tests/git.test.ts", "tests/retirement-cli.test.ts"],
+  "windowsSerialCoverageTests": ["tests/managed-drained-retirement.test.ts"],
   "coverageShardWeights": {
+    "tests/managed-drained-retirement.test.ts": 85,
     "tests/managed-prebuilt-publication-alias.test.ts": 126,
     "tests/managed-prebuilt-publication.test.ts": 135,
     "tests/managed-completion.test.ts": 164,

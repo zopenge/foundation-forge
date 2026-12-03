@@ -1,6 +1,6 @@
 import { isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { defaultInclude } from 'vitest/config';
+import { defaultExclude, defaultInclude } from 'vitest/config';
 import { createHiddenVitestPool } from './hidden-vitest-pool.mjs';
 import { testWorkerLimit } from './test-worker-budget.mjs';
 import { createVitestBudgetConfig } from './vitest-budget-config.mjs';
@@ -13,14 +13,14 @@ const allowedTest = new Set(['pool', 'maxWorkers', 'fileParallelism', 'bail', 's
 
 /** 单项目复用转换图；只接受能逐项保持语义的包配置，不作隐式回退。 */
 export async function createUnifiedVitestBudgetConfig({ packages, repositoryRoot, jobRoot, workers,
-  configEnv, env = process.env, load = createVitestBudgetConfig }) {
+  configEnv, env = process.env, platform = process.platform, load = createVitestBudgetConfig }) {
   testWorkerLimit(workers);
   if (!packages.length || !jobRoot || packages.some(value => !inside(repositoryRoot, value.packageRoot))) throw unsupported();
   for (const [index, value] of packages.entries()) for (const other of packages.slice(index + 1)) {
     if (!relative(value.packageRoot, other.packageRoot) || inside(value.packageRoot, other.packageRoot) || inside(other.packageRoot, value.packageRoot)) throw unsupported();
   }
   if (env.VITEST_MAX_WORKERS !== undefined && (!Reflect.deleteProperty(env, 'VITEST_MAX_WORKERS') || env.VITEST_MAX_WORKERS !== undefined)) throw unsupported();
-  const settings = [], include = [], coverageInclude = [];
+  const settings = [], include = [], coverageInclude = [], serialFiles = [];
   for (const [index, value] of packages.entries()) {
     if (Math.min(workers, value.verification?.coverageWorkers ?? workers) !== workers) throw unsupported();
     const base = await load({ packageRoot: value.packageRoot, jobRoot: resolve(jobRoot, 'packages', String(index)), workers, configEnv });
@@ -38,17 +38,27 @@ export async function createUnifiedVitestBudgetConfig({ packages, repositoryRoot
     const prefix = relative(repositoryRoot, value.packageRoot).replaceAll('\\', '/');
     include.push(...defaultInclude.map(pattern => `${prefix}/${pattern}`));
     coverageInclude.push(`${prefix}/src/**/*.ts`);
+    serialFiles.push(...(value.verification?.windowsSerialCoverageTests ?? []).map(path => `${prefix}/${path}`));
   }
   const shardMode = env.FORGE_CHECK_COVERAGE_SHARD === '1';
   const fullOrder = env.FORGE_CHECK_COVERAGE_FULL_ORDER === '1';
   const sequencer = shardMode || fullOrder ? (await import('./vitest-shard-sequencer.mjs')).default : undefined;
   const weights = Object.fromEntries(packages.flatMap(value => Object.entries(value.verification?.coverageShardWeights ?? {})
     .map(([path, weight]) => [resolve(value.packageRoot, path), weight])));
+  const provide = { forgePackageSettings: settings, ...(shardMode || fullOrder ? { forgeCoverageShardWeights: weights } : {}),
+    ...(fullOrder ? { forgeCoverageFullOrder: true } : {}) };
+  const shared = { pool: createHiddenVitestPool({ workers }), isolate: true, bail: 1, provide,
+    setupFiles: [fileURLToPath(new URL('./vitest-package-setup.mjs', import.meta.url))] };
+  const parallel = { ...shared, include, maxWorkers: workers, fileParallelism: workers > 1 };
+  // 同一个覆盖率进程先排空普通文件，再用一个 worker 运行依赖原生 Windows 进程的场景。
+  const projects = platform === 'win32' && workers > 1 && !shardMode && serialFiles.length
+    ? [{ root: repositoryRoot, cacheDir: resolve(jobRoot, 'cache', 'parallel'), test: { ...parallel, name: 'workspace',
+        exclude: [...defaultExclude, ...serialFiles], sequence: { groupOrder: 0 } } },
+      { root: repositoryRoot, cacheDir: resolve(jobRoot, 'cache', 'windows-serial'), test: { ...shared, name: 'windows-serial',
+        include: serialFiles, maxWorkers: 1, fileParallelism: false, sequence: { groupOrder: 1 } } }]
+    : undefined;
   return { root: repositoryRoot, cacheDir: resolve(jobRoot, 'cache'), test: {
-    pool: createHiddenVitestPool({ workers }), maxWorkers: workers, fileParallelism: workers > 1, isolate: true, bail: 1,
-    include, setupFiles: [fileURLToPath(new URL('./vitest-package-setup.mjs', import.meta.url))],
-    provide: { forgePackageSettings: settings, ...(shardMode || fullOrder ? { forgeCoverageShardWeights: weights } : {}),
-      ...(fullOrder ? { forgeCoverageFullOrder: true } : {}) },
+    ...parallel, ...(projects ? { projects } : {}),
     ...(sequencer ? { sequence: { sequencer } } : {}),
     reporters: ['default', 'json'], outputFile: { json: resolve(jobRoot, 'results.json') },
     coverage: { provider: 'v8', reporter: ['json'], reportsDirectory: resolve(jobRoot, 'coverage'), include: coverageInclude },

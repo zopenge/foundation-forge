@@ -46,6 +46,23 @@ test('explicit fast full ordering uses the same package-owned hints without enab
   assert.equal(value.test.include.length, 1); assert.equal(value.test.isolate, true); assert.equal(value.test.bail, 1);
 });
 
+test('Windows local coverage assigns selected files to a single-worker group after parallel tests', async () => {
+  const serialFile = 'tests/native.test.ts';
+  const configured = [{ ...packages[0], verification: { coverageWorkers: 8, windowsSerialCoverageTests: [serialFile] } }, packages[1]];
+  const value = await create({ ...options, packages: configured, platform: 'win32', env: {} });
+  const [ordinary, native] = value.test.projects;
+  assert.ok(ordinary.test.exclude.includes(`one/${serialFile}`));
+  assert.deepEqual(native.test.include, [`one/${serialFile}`]);
+  assert.ok(ordinary.test.sequence.groupOrder < native.test.sequence.groupOrder);
+  assert.equal(ordinary.test.maxWorkers, 8);
+  assert.equal(native.test.maxWorkers, 1);
+  assert.equal(native.test.pool, ordinary.test.pool);
+  for (const selection of [{ platform: 'linux' }, { workers: 1 }, { env: { FORGE_CHECK_COVERAGE_SHARD: '1' } }]) {
+    const unsplit = await create({ ...options, packages: configured, platform: 'win32', ...selection });
+    assert.equal(unsplit.test.projects, undefined);
+  }
+});
+
 test('unified execution refuses a lower package limit or configuration it cannot preserve', async () => {
   await assert.rejects(create({ ...options, packages: [{ ...packages[0], verification: { coverageWorkers: 1 } }] }), /WORKSPACE_UNIFIED_CONFIG_UNSUPPORTED/u);
   for (const extra of [{ setupFiles: ['setup.ts'] }, { environment: 'jsdom' }, { coverage: { provider: 'v8', thresholds: { lines: 100 } } }]) {

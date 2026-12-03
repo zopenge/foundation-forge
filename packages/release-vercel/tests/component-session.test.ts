@@ -1,33 +1,39 @@
 import { expect, it, vi } from 'vitest';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import { Execution } from '../src/node/execution.js';
 import { freezeManagedSource } from '../src/node/source.js';
-import { openManagedSlot } from '../src/node/managed-paths.js';
+import { assertManagementUntracked, openManagedSlot } from '../src/node/managed-paths.js';
 import { createManagedSession } from '../src/node/managed-process.js';
-import { managedFixture } from './helpers/managed-fixture.js';
+import { git, managedFixture } from './helpers/managed-fixture.js';
 import { publicationComponentSession } from './helpers/component-session.js';
 import { installReadQueryComponentExecution } from './helpers/component-command-runtime.mjs';
 
-it.each(['session', 'worker'])('keeps mutations, unknown Git commands and application commands managed in the %s component boundary', async mode => {
+it.each(['session', 'worker', 'worker with read-only checkout status'])('keeps mutations, unknown Git commands and application commands managed in the %s component boundary', async mode => {
   const f = await managedFixture(); let release: (() => Promise<void>) | undefined;
   let restoreComponent: (() => void) | undefined;
   try {
     const source = await freezeManagedSource(f.cwd, 'release.config.json', f.execution), slot = await openManagedSlot(source, f.execution);
     release = slot.lock.release;
     const session = await createManagedSession(slot, 'publish'), calls: { kind: string; managed: boolean }[] = [];
+    const checkoutStatus = ['status', '--porcelain=v2', '--branch', '--no-ahead-behind', '-z', '--untracked-files=all'];
+    const inspectReadOnlyStatus = mode === 'worker with read-only checkout status';
     vi.spyOn(Execution.prototype, 'git').mockImplementation(async function (this: Execution, args) {
       calls.push({ kind: args[0] ?? '', managed: this === session.execution }); return 'fixture';
     });
     vi.spyOn(Execution.prototype, 'streamGit').mockImplementation(async function (this: Execution, args) {
-      calls.push({ kind: args[0] ?? '', managed: this === session.execution });
+      calls.push({ kind: args.join(' '), managed: this === session.execution });
     });
     const run = vi.spyOn(session.execution, 'run').mockResolvedValue('fixture');
     const component = mode === 'session' ? publicationComponentSession(session) : session;
-    if (mode === 'worker') restoreComponent = installReadQueryComponentExecution(Execution);
+    if (mode !== 'session') restoreComponent = installReadQueryComponentExecution(Execution, { readOnlyCheckoutStatus: inspectReadOnlyStatus });
     await component.execution.observeCheckout(async () => {
       for (const args of [['rev-parse', 'HEAD'], ['config', '--get', 'remote.origin.url'], ['push'], ['fetch'], ['config', 'user.name', 'fixture'], ['future-command']]) {
         await component.execution.git(args);
       }
       await component.execution.streamGit(['ls-tree', '-z', 'HEAD'], () => {});
+      await component.execution.streamGit(checkoutStatus, () => {});
+      await component.execution.streamGit(['status', '--porcelain'], () => {});
       await component.execution.streamGit(['future-stream'], () => {});
       await component.execution.run('check', { command: 'node' }, 'CHECK_FAILED');
     });
@@ -35,8 +41,31 @@ it.each(['session', 'worker'])('keeps mutations, unknown Git commands and applic
       { kind: 'rev-parse', managed: false }, { kind: 'config', managed: false },
       { kind: 'push', managed: true }, { kind: 'fetch', managed: true },
       { kind: 'config', managed: true }, { kind: 'future-command', managed: true },
-      { kind: 'ls-tree', managed: false }, { kind: 'future-stream', managed: true },
+      { kind: 'ls-tree -z HEAD', managed: false },
+      { kind: [...(inspectReadOnlyStatus ? ['--no-optional-locks'] : []), ...checkoutStatus].join(' '), managed: !inspectReadOnlyStatus },
+      { kind: 'status --porcelain', managed: true }, { kind: 'future-stream', managed: true },
     ]);
     expect(run).toHaveBeenCalledOnce();
   } finally { restoreComponent?.(); vi.restoreAllMocks(); try { await release?.(); } finally { await f.dispose(); } }
+});
+
+it.runIf(process.platform === 'win32')('rechecks a fixture management path when the real Git index changes', async () => {
+  const f = await managedFixture();
+  let restore: (() => void) | undefined;
+  try {
+    const source = await freezeManagedSource(f.cwd, 'release.config.json', f.execution);
+    const stream = vi.spyOn(Execution.prototype, 'streamGit');
+    restore = installReadQueryComponentExecution(Execution, { fixtureManagementRoot: f.cwd });
+    await assertManagementUntracked(source, f.execution);
+    await assertManagementUntracked(source, f.execution);
+    expect(stream).toHaveBeenCalledTimes(1);
+    const owned = resolve(f.cwd, 'state/release-slot');
+    await mkdir(owned, { recursive: true });
+    await writeFile(resolve(owned, 'tracked.txt'), 'fixture');
+    git(f.cwd, 'add', '-f', '--', 'state/release-slot/tracked.txt');
+    await expect(assertManagementUntracked(source, f.execution)).rejects.toMatchObject({
+      code: 'SLOT_PATH', details: { reason: 'TRACKED_MANAGEMENT_PATH' },
+    });
+    expect(stream).toHaveBeenCalledTimes(2);
+  } finally { restore?.(); vi.restoreAllMocks(); await f.dispose(); }
 });

@@ -49,11 +49,12 @@ test('a late lint failure cancels active tests and joins them before finalizatio
   assert.equal(calls.at(-1), 'finalize');
 });
 
-test('post-build scripts overlap packing and static checks wait for scripts before overlapping coverage', async t => {
+test('Linux post-build scripts overlap packing and static checks wait for scripts before overlapping coverage', async t => {
   serialEnvironment(t);
   const calls = [], lint = gate(), build = gate(), packing = gate(), scripts = gate(), coverage = gate(), types = gate();
   const context = fixture(4, calls);
   const work = runFullCheck({
+    platform: 'linux',
     run: async name => { calls.push(name); if (name === 'lint') await lint.promise; if (name === 'typecheck:built') await types.promise; },
     verify: async ({ onBuilt, onConsumerReady }) => { calls.push('build'); await build.promise; assert.equal(await onBuilt({ packages: [] }), context); await onConsumerReady(); calls.push('packing'); await packing.promise; },
     createContext: async () => context,
@@ -90,7 +91,9 @@ test('a background failure cancels workers immediately and still joins packing a
   const calls = [], packing = gate(), cleanup = gate(), failure = new Error('scripts failed');
   const context = fixture(4, calls, async () => { await cleanup.promise; });
   const work = runFullCheck({ run: async () => {}, createContext: async () => context,
-    verify: async ({ onBuilt }) => { await onBuilt({ packages: [] }); await packing.promise; calls.push('packing-closed'); },
+    verify: async ({ onBuilt, onConsumerReady }) => {
+      await onBuilt({ packages: [] }); await onConsumerReady(); await packing.promise; calls.push('packing-closed');
+    },
     scriptTests: async () => { throw failure; }, coverage: async () => { calls.push('coverage'); } });
   const rejected = assert.rejects(work, error => error === failure);
   try {
@@ -117,13 +120,13 @@ test('packing failure drains already running coverage and preserves both errors'
   assert.equal(calls.at(-1), 'finalize');
 });
 
-for (const limit of [4, 6]) test(`${limit} slots wait for both scripts and consumer installation before coverage`, async () => {
+for (const limit of [4, 6]) test(`Linux ${limit} slots wait for both scripts and consumer installation before coverage`, async () => {
   const original = process.env.FORGE_CHECK_TEST_WORKERS;
   process.env.FORGE_CHECK_TEST_WORKERS = String(limit);
   try {
     for (const first of ['scripts', 'installation']) {
       const calls = [], scripts = gate(), installation = gate(), packing = gate(), context = fixture(limit, calls);
-      const work = runFullCheck({ run: async () => {}, createContext: async () => context,
+      const work = runFullCheck({ platform: 'linux', run: async () => {}, createContext: async () => context,
         verify: async ({ onBuilt, onConsumerReady }) => {
           await onBuilt({ packages: [] }); await installation.promise; await onConsumerReady(); await packing.promise;
         }, scriptTests: async () => { calls.push('scripts'); await scripts.promise; },
@@ -152,11 +155,11 @@ test('missing consumer readiness fails before the real pre-cleanup drain can wai
   assert.equal(calls.filter(call => call === 'finalize').length, 1);
 });
 
-test('installation failure rejects the readiness wait and joins scripts and cancellation before finalize', async t => {
+test('Linux installation failure rejects the readiness wait and joins scripts and cancellation before finalize', async t => {
   serialEnvironment(t);
   const calls = [], installation = gate(), scripts = gate(), cleanup = gate(), failure = new Error('installation failed');
   const context = fixture(4, calls, async () => { await cleanup.promise; });
-  const work = runFullCheck({ run: async () => {}, createContext: async () => context,
+  const work = runFullCheck({ platform: 'linux', run: async () => {}, createContext: async () => context,
     verify: async ({ onBuilt }) => { await onBuilt({ packages: [] }); await installation.promise; throw failure; },
     scriptTests: async () => { await scripts.promise; }, coverage: async () => { calls.push('coverage'); } });
   const rejected = assert.rejects(work, error => error === failure);

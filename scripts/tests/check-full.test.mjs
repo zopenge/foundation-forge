@@ -25,6 +25,25 @@ test('explicit CI gates retain all non-coverage stages and finalization for seri
   }
 });
 
+test('Windows pipelined coverage waits for the clean consumer install before starting script tests', async () => {
+  const calls = [], started = pending();
+  const context = { budget: createTestWorkerBudget({ limit: 4 }), finalize: async () => {} };
+  await runFullCheck({ platform: 'win32', run: async () => {}, createContext: async () => context,
+    verify: async ({ onBuilt, onConsumerReady, onBeforeCleanup }) => {
+      await onBuilt({ packages: [] });
+      await turn();
+      assert.deepEqual(calls, []);
+      calls.push('installed');
+      onConsumerReady();
+      await started.promise;
+      await onBeforeCleanup();
+    },
+    scriptTests: async () => { calls.push('scripts'); started.resolve(); },
+    coverage: async () => { calls.push('coverage'); },
+  });
+  assert.deepEqual(calls, ['installed', 'scripts', 'coverage']);
+});
+
 test('full heavy stages wait for lint, packing and consumers before types, scripts and coverage', async () => {
   const phases = ['lint', 'build', 'packing', 'consumers', 'typecheck:built', 'packages:check-cycles:built', 'test:scripts', 'test:coverage'];
   const gates = Object.fromEntries(phases.map(name => [name, pending()])), calls = [];

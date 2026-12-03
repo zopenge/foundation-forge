@@ -1,7 +1,7 @@
 import { fixture } from './helpers/prebuilt-publication-fixture.js';
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { ProcessControlError, processControlErrorCodes, type ProcessIdentityReader } from '@openge/forge-process-control';
 import type { ReleaseConfig } from '../src/contracts.js';
 import { runRelease } from '../src/node.js';
@@ -17,11 +17,15 @@ import type { RetirementRecord } from '../src/node/retirement-contracts.js';
 import { installReadQueryComponentExecution } from './helpers/component-command-runtime.mjs';
 
 let restoreExecution: (() => void) | undefined;
-beforeEach(() => { restoreExecution = installReadQueryComponentExecution(Execution); });
-afterEach(() => { restoreExecution?.(); });
+afterEach(() => { restoreExecution?.(); restoreExecution = undefined; });
+async function drainFixture() {
+  const value = await fixture();
+  restoreExecution = installReadQueryComponentExecution(Execution, { readOnlyCheckoutStatus: true, fixtureManagementRoot: value.cwd });
+  return value;
+}
 
 it.runIf(process.platform === 'win32' && process.arch === 'x64')('retires a failed real Windows check after native cleanup proved the Job empty', async () => {
-  const value = await fixture();
+  const value = await drainFixture();
   const configPath = resolve(value.cwd, 'release.config.json'), marker = resolve(value.root, 'descendant-writes.txt');
   const config = JSON.parse(await readFile(configPath, 'utf8')) as ReleaseConfig;
   const writer = 'setInterval(()=>require("node:fs").appendFileSync(process.argv[1],"x"),100)';
@@ -118,7 +122,7 @@ it.runIf(process.platform === 'win32' && process.arch === 'x64')('retires a fail
 }, 120_000);
 
 it.runIf(process.platform === 'win32' && process.arch === 'x64')('releases drained acceptance locally and resumes only the original prebuilt candidate', async () => {
-  const value = await fixture();
+  const value = await drainFixture();
   const configPath = resolve(value.cwd, 'release.config.json'), marker = resolve(value.root, 'acceptance-started.txt');
   const config = JSON.parse(await readFile(configPath, 'utf8')) as ReleaseConfig;
   const writer = 'setInterval(()=>require("node:fs").appendFileSync(process.argv[1],"x"),100)';

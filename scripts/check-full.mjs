@@ -27,12 +27,14 @@ const runPnpmScript = (name, { signal } = {}) => new Promise((resolvePromise, re
 });
 
 export const runFullCheck = async ({ run = runPnpmScript, verify = verifyLocalPackages,
-  createContext = createTestRunContext, scriptTests = runScriptTestSuite, coverage = runWorkspaceCoverage, signal, label = 'check:full' } = {}) => {
+  createContext = createTestRunContext, scriptTests = runScriptTestSuite, coverage = runWorkspaceCoverage,
+  signal, label = 'check:full', platform = process.platform } = {}) => {
   const started = performance.now();
   let testRun, workspace;
   const failures = [], background = [], cancellation = new globalThis.AbortController();
   const lateLint = testWorkerLimit() >= 4;
   const overlapConsumers = testWorkerLimit() === 8 && coverage !== false;
+  const waitForConsumerInstall = coverage !== false && (platform === 'win32' || overlapConsumers);
   const activeSignal = signal ? globalThis.AbortSignal.any([signal, cancellation.signal]) : cancellation.signal;
   const consumerReadiness = Promise.withResolvers();
   // 安装失败或取消也会拒绝门闩；未启用coverage时仍接收该拒绝。
@@ -99,7 +101,7 @@ export const runFullCheck = async ({ run = runPnpmScript, verify = verifyLocalPa
     activeSignal.throwIfAborted();
     if (overlapConsumers && testRun.budget.limit !== 8) throw new Error('FULL_CHECK_WORKER_LIMIT');
     pipelined = testRun.budget.limit >= 4;
-    if (!overlapConsumers) startBuiltChecks();
+    if (!pipelined || !waitForConsumerInstall) startBuiltChecks();
     return testRun;
   };
   const onConsumerReady = () => {
@@ -108,9 +110,9 @@ export const runFullCheck = async ({ run = runPnpmScript, verify = verifyLocalPa
     if (consumerReady) throw new Error('CONSUMER_READY_DUPLICATE');
     consumerReady = true;
     consumerReadiness.resolve();
+    // Windows 安装会占用本地文件系统。安装结束后才开始受短时限约束的原生脚本测试。
+    if (pipelined && waitForConsumerInstall) startBuiltChecks();
     if (!overlapConsumers) return;
-    // 原生脚本启动也会读取大量元数据；八槽模式先独占完成消费者安装。
-    startBuiltChecks();
     // 安装和脚本完成后才让六槽覆盖率与一个消费者重叠，余量仍受同一根审计。
     start(async () => {
       await scriptCompletion;

@@ -1,3 +1,8 @@
+import { Buffer } from 'node:buffer';
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+
 /** 组件测试仍实时读取 Git；变更与未知指令不得绕过受管执行。 */
 export function readOnlyGit(args) {
   const command = args[0];
@@ -6,12 +11,42 @@ export function readOnlyGit(args) {
     || command === 'config' && ['--get', '--get-regexp'].includes(args[1] ?? '');
 }
 
+const checkoutStatus = 'status\0--porcelain=v2\0--branch\0--no-ahead-behind\0-z\0--untracked-files=all';
+const fixtureManagementFiles = 'ls-files\0--cached\0--with-tree=HEAD\0-z\0--\0:(icase,literal)state';
+
+async function readFixtureIndex(root) {
+  // 仅支持 managedFixture 生成的普通索引和 dev 松散引用，其他形态仍执行原查询。
+  const input = await Promise.all(['HEAD', 'refs/heads/dev', 'index', 'config']
+    .map(path => readFile(resolve(root, '.git', path)))).catch(() => undefined);
+  if (input?.[0].toString('utf8').trim() === 'ref: refs/heads/dev') return input;
+}
+
 /** 仅在测试子进程内安装；真实公共入口不变，push/fetch/应用命令保留原执行器。 */
-export function installReadQueryComponentExecution(Execution) {
+export function installReadQueryComponentExecution(Execution, { readOnlyCheckoutStatus = false, fixtureManagementRoot } = {}) {
   const git = Execution.prototype.git, streamGit = Execution.prototype.streamGit, observeCheckout = Execution.prototype.observeCheckout;
   const receiver = value => new Execution(value.cwd, value.config, value.signal, []);
+  let previousIndex;
   Execution.prototype.git = function (args) { return git.call(readOnlyGit(args) ? receiver(this) : this, args); };
-  Execution.prototype.streamGit = function (args, consume, exitCodes) {
+  Execution.prototype.streamGit = async function (args, consume, exitCodes) {
+    const invocation = args.join('\0');
+    if (this.cwd === fixtureManagementRoot && invocation === fixtureManagementFiles && exitCodes === undefined) {
+      const input = await readFixtureIndex(this.cwd);
+      if (input && !this.signal?.aborted) {
+        if (previousIndex && isDeepStrictEqual(previousIndex.input, input)) {
+          for (const chunk of previousIndex.output) consume(chunk);
+          return;
+        }
+        previousIndex = undefined;
+        const output = [];
+        await streamGit.call(receiver(this), args, chunk => { output.push(Buffer.from(chunk)); consume(chunk); });
+        if (isDeepStrictEqual(input, await readFixtureIndex(this.cwd))) previousIndex = { input, output };
+        return;
+      }
+    }
+    // 指定的状态查询保留实际读取和结果解析，禁止可选的 Git 索引刷新写入。
+    if (readOnlyCheckoutStatus && invocation === checkoutStatus) {
+      return streamGit.call(receiver(this), ['--no-optional-locks', ...args], consume, exitCodes);
+    }
     return streamGit.call(readOnlyGit(args) ? receiver(this) : this, args, consume, exitCodes);
   };
   // 组件只接入部分查询；其余查询仍逐命令受管，不声明完整生产批次。

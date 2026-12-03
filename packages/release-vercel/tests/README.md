@@ -55,6 +55,10 @@ Windows崩溃夹具通过[windows-fixture-ancestry.ts](helpers/windows-fixture-a
 
 worker 组件适配器只替换部分查询，因此同时替换并恢复测试范围内的 `observeCheckout`，避免把部分受管的组件操作误记为完整批次；`status` 仍通过原受管执行器。组件反例也在观察回调内执行原变更、未知指令和应用命令断言。
 
+Windows 原生退役恢复用例显式启用只读工作区状态查询。它按原参数执行真实的 `git status`，通过 `--no-optional-locks` 禁止可选索引刷新，保留工作区、分支、HEAD 的观察和解析。出现后代的命令、候选验收、恢复及任务关闭仍由生产协调器执行，其他组件默认保留受管 `status`。
+
+同一夹具的管理路径查询每次重读源码仓库的 HEAD、分支引用、索引和配置。只有这些测试输入与上次逐字节相同，才复用该只读查询的输出。索引变更立即刷新真实 Git 查询，仍拒绝已跟踪的管理路径。此优化只在上述测试的独立源码夹具中启用。
+
 固定批次矩阵中，真实查询scope关闭、查询间来源索引变化、批次外写config/应用命令仍由 managed-checkout-observation 的3个集成场景承担，5个真实协调器崩溃窗口全部保留。取消、证明提交失败、state rename失败、旧证明拒绝、完整argv拒绝、首错和跨await迟到查询迁入 [managed-observation-protocol.test.ts](managed-observation-protocol.test.ts)：真实文件、目录身份、锁、状态与原子重命名不替换；命令边界只接收严格脚本的合成身份和关闭输入，不能当作真实OS停止证据。[scripted-command-runner.test.ts](scripted-command-runner.test.ts) 验证未知/乱序/非manual调用拒绝、授权前无输出或结果、取消和显式timeout模拟。真实进程取消及停止由 managed-process、managed-terminal 和真实崩溃测试继续验证。
 
 managed-process、managed-terminal 使用直接准备的 session 协议夹具，来源准入由专门集成测试与 tarball 承担。managed-recovery 的集成测试仍通过 [committed-fixture-source.ts](helpers/committed-fixture-source.ts) 每次读取真实提交、配置 blob 与 remote；首次执行原 `openManagedSlot` 后，纯回执/状态准备使用协议 slot，并由正式 session 生成带宿主和历史绑定的 schema3。来源、remote、anchor、配置切换、真实 ancestry、worker退出/停止凭证和真实远端后果保留完整准入；公开恢复入口不替换。另11项回执选择、身份判定、缺失checkout、已停止归档与陈旧观察决策迁入 [managed-recovery-protocol.test.ts](managed-recovery-protocol.test.ts)：直接准备独立真实目录与锁，通过生产session生成当前schema3，保留真实状态/回执/归档和PID查询；Git来源及远端是严格组件输入，未知命令拒绝，不把空命令集合当作真实子进程停止证明。[committed-fixture-source.test.ts](committed-fixture-source.test.ts) 对照原冻结结果并检查新提交不会复用旧配置。
