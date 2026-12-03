@@ -1,7 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { delimiter, dirname, resolve, win32 } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { createNodeCommandRunner } from '@openge/forge-command-runner/node';
 import type { ProcessIdentityReader } from '@openge/forge-process-control';
 import { createPosixProcessControl, createPosixProcessIdentityReader, createWindowsNativeProcessIdentityReader, createWindowsProcessControl } from '@openge/forge-process-control-node';
@@ -16,7 +15,23 @@ import { ExecutionIdentityReady } from './execution-identity-ready.js';
 export const foregroundGitArguments = ['-c', 'maintenance.autoDetach=false', '-c', 'gc.autoDetach=false'];
 
 function windowsPnpmInvocation(cli: string, args: readonly string[]) {
-  return { command: process.execPath, args: [fileURLToPath(new URL('./windows-pnpm.js', import.meta.url)), cli, ...args] };
+  // Give pnpm a hidden console that lifecycle shells inherit inside the same owned Job.
+  const launcher = `
+    const { spawn } = require('node:child_process');
+    const child = spawn(process.execPath, process.argv.slice(1), {
+      windowsHide: true,
+      shell: false,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    child.stdout.pipe(process.stdout, { end: false });
+    child.stderr.pipe(process.stderr, { end: false });
+    child.once('error', () => { process.exitCode = 1; });
+    child.once('close', (code, signal) => {
+      if (signal) process.kill(process.pid, signal);
+      else process.exitCode = code !== null && code >= 0 ? code : 1;
+    });
+  `;
+  return { command: process.execPath, args: ['--input-type=commonjs', '-e', launcher, '--', cli, ...args] };
 }
 
 export function resolveInvocation(command: string, args: readonly string[]): { command: string; args: readonly string[] } {
