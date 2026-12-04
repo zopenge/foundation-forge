@@ -1,5 +1,11 @@
 # @openge/forge-release-vercel
 
+## 0.15.4
+
+### Patch Changes
+
+- ededd19: Let staged production promotion briefly wait for the observed previous artifact to leave the public edge while still requiring exact production verification before running completion jobs.
+
 ## 0.15.3
 
 ### Patch Changes
