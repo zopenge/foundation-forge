@@ -105,7 +105,8 @@ class ManagedProcess implements ExecutionLifecycle {
       this.observation = batch;
     } finally { this.startingObservation = false; }
     let value: T | undefined, failed = false, failure: unknown, budgetFailure: ReleaseError | undefined;
-    const closeObservation = async () => { try {
+    let closureAttempted = false;
+    const closeObservation = async (measure?: MeasureManagedUsage) => { try {
       const deadline = isObservationDeadline(budgetFailure) ? budgetFailure : undefined;
       const observations = command.observations ?? [];
       command.status = observations.length === command.plan?.length && observations.every(hasVerifiedManagedClosure) ? 'closed' : 'stopped';
@@ -116,7 +117,7 @@ class ManagedProcess implements ExecutionLifecycle {
       await terminal.assertOwned();
       command.terminalSha256 = await terminal.write(command);
       // 截止仍令操作失败。原记录可与独立停止回执归并，无须等待再次扫描整个槽。
-      if (!deadline) await this.persist();
+      if (!deadline) await this.persist(measure);
     } catch (error) {
       if (!command.terminalSha256) {
         command.status = 'unknown'; command.observationComplete = false;
@@ -127,7 +128,7 @@ class ManagedProcess implements ExecutionLifecycle {
     } };
     try {
       try {
-        await this.budget.run(async monitoredSignal => {
+        await this.budget.run(async (monitoredSignal, boundary) => {
           batch.signal = monitoredSignal;
           try {
             assertActive(monitoredSignal);
@@ -135,6 +136,10 @@ class ManagedProcess implements ExecutionLifecycle {
             if (command.observations?.length !== command.plan?.length) throw new ReleaseError('PROCESS_STATE_UNKNOWN', { reason: 'OBSERVATION_INCOMPLETE' });
           } catch (error) { failed = true; failure = error; throw error; }
           finally { batch.closing = true; }
+          if (shareBoundary) await boundary.finish(async measure => {
+            closureAttempted = true;
+            await closeObservation(measure);
+          });
         }, signal, shareBoundary ? { begin: async measure => {
           await this.persist(measure);
           intentPersisted = true;
@@ -144,7 +149,7 @@ class ManagedProcess implements ExecutionLifecycle {
         if (!failed || batch.signal?.aborted && budgetFailure) { failed = true; failure = error; }
       }
       batch.closing = true;
-      if (intentPersisted) await closeObservation();
+      if (intentPersisted && !closureAttempted) await closeObservation();
       if (failed) throw failure;
       if (isObservationDeadline(budgetFailure)) throw budgetFailure;
       return value as T;

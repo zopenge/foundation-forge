@@ -1,6 +1,5 @@
 import { spawn } from 'node:child_process';
-import { lstatSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
-import { link, lstat, mkdir, opendir, readFile, readlink, realpath, statfs, symlink, writeFile } from 'node:fs/promises';
+import { link, lstat, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { performance } from 'node:perf_hooks';
@@ -8,7 +7,7 @@ import { BudgetMonitor, observeBudget } from '../src/node/managed-budget.js';
 import { managedBudgetFixture } from './helpers/managed-budget-fixture.js';
 import type { ManagedSourceConfig } from '../src/contracts.js';
 import { ReleaseError } from '../src/node/errors.js';
-import { atomicJson, measureManagedUsage, measureManagedUsageOnce, scanManagedUsage } from '../src/node/managed-io.js';
+import { atomicJson, measureManagedUsage, measureManagedUsageOnce } from '../src/node/managed-io.js';
 
 const fixtures: Awaited<ReturnType<typeof managedBudgetFixture>>[] = [];
 afterEach(async () => { for (const f of fixtures.splice(0)) await f.dispose(); });
@@ -22,42 +21,6 @@ it('counts hardlink entries conservatively and includes anchor metadata', async 
   await writeFile(f.paths.anchorPath, 'x'.repeat(77));
   const after = await observeBudget(f.paths, f.limits);
   expect(after.bytes - before.bytes).toBe(2077); await f.lock.release();
-});
-it('reads each hinted file afresh without using identity metadata for ordinary files', async () => {
-  const f = await fixture(), sample = resolve(f.paths.slotRoot, 'one-file');
-  await writeFile(sample, '12345');
-  const readFileHint = vi.fn((path: string) => { const info = lstatSync(path); return info.isFile() ? info.size : info; });
-  const filesystem = { lstat, opendir, readlink, realpath, statfs, readFileHint };
-  const before = await scanManagedUsage(f.paths, undefined, undefined, filesystem);
-  expect(readFileHint).toHaveBeenCalledWith(sample);
-  expect(before.bytes).toBe((await scanManagedUsage(f.paths)).bytes);
-  await writeFile(sample, '12');
-  expect((await scanManagedUsage(f.paths, undefined, undefined, filesystem)).bytes).toBe(before.bytes - 3);
-});
-
-it.skipIf(process.platform !== 'linux')('checks link containment when a directory entry that was a file changes before its fresh read', async () => {
-  const f = await fixture(), sample = resolve(f.paths.slotRoot, 'switched-file');
-  await writeFile(sample, '12345');
-  const filesystem = { lstat, opendir, readlink, realpath, statfs, readFileHint(path: string) {
-    if (path === sample) { unlinkSync(path); symlinkSync(f.root, path, 'junction'); }
-    const info = lstatSync(path); return info.isFile() ? info.size : info;
-  } };
-  await expect(scanManagedUsage(f.paths, undefined, undefined, filesystem)).rejects.toMatchObject({
-    code: 'BUDGET_UNKNOWN', details: { reason: 'EXTERNAL_LINK' },
-  });
-});
-it('rejects a link that becomes a file again between two fresh reads', async () => {
-  const f = await fixture(), sample = resolve(f.paths.slotRoot, 'replaced-link');
-  await writeFile(sample, 'original');
-  const filesystem = { lstat, opendir, readlink, realpath, statfs, readFileHint(path: string) {
-    if (path === sample) { unlinkSync(path); symlinkSync(f.root, path, 'junction'); }
-    const info = lstatSync(path);
-    if (path === sample) { unlinkSync(path); writeFileSync(path, 'replacement'); }
-    return info.isFile() ? info.size : info;
-  } };
-  await expect(scanManagedUsage(f.paths, undefined, undefined, filesystem)).rejects.toMatchObject({
-    code: 'BUDGET_UNKNOWN', details: { reason: 'LINK_REPLACED' },
-  });
 });
 it.each(['size', 'free'])('rejects the initial %s budget before starting work', async mode => {
   const f = await fixture(); const observed = await observeBudget(f.paths, f.limits);

@@ -142,7 +142,7 @@ async function assertDirectoryIdentity(paths: ManagedPaths, path: string, before
       before: { dev: before.dev.toString(), ino: before.ino.toString() }, after: { dev: after.dev.toString(), ino: after.ino.toString() } });
   }
 }
-interface ManagedDirectoryEntry { readonly name: string; readonly kind: 'file' | 'directory' | 'other' }
+interface ManagedDirectoryEntry { readonly name: string; readonly ordinary: boolean }
 export async function readManagedDirectoryEntries(path: string, maxEntries: number, signal?: AbortSignal,
   progress?: ManagedUsageProgress, inspectEntry?: () => void, files = asyncFilesystem): Promise<ManagedDirectoryEntry[]> {
   if (!Number.isSafeInteger(maxEntries) || maxEntries < 0 || maxEntries > entryLimit) throw new ReleaseError('BUDGET_UNKNOWN', { reason: 'ENTRY_LIMIT' });
@@ -156,8 +156,8 @@ export async function readManagedDirectoryEntries(path: string, maxEntries: numb
     active();
     if (children.length >= maxEntries) throw new ReleaseError('BUDGET_UNKNOWN', { reason: 'ENTRY_LIMIT' });
     inspectEntry?.();
-    // 枚举类型只选择观察方式与重扫资格，文件计数仍依赖新鲜的 lstat。
-    children.push({ name: entry.name, kind: entry.isFile() ? 'file' : entry.isDirectory() ? 'directory' : 'other' });
+    // 类型仅用于首次 lstat 消失时的退避资格，正常遍历仍以新鲜元数据为准。
+    children.push({ name: entry.name, ordinary: entry.isFile() || entry.isDirectory() });
   };
   if (Symbol.iterator in directory) for (const entry of directory) remember(entry);
   else for await (const entry of directory) remember(entry);
@@ -191,27 +191,14 @@ export async function scanManagedUsage(paths: ManagedPaths, signal?: AbortSignal
     if (entries + pendingEntries >= entryLimit) throw new ReleaseError('BUDGET_UNKNOWN', { reason: 'ENTRY_LIMIT' });
     pendingEntries++;
   };
-  const visit = async (path: string, hint: ManagedDirectoryEntry['kind'] = 'other'): Promise<void> => {
+  const visit = async (path: string, ordinary = false): Promise<void> => {
     const branches = new Set<Promise<void>>();
     let directoryBefore: { readonly dev: bigint; readonly ino: bigint } | undefined, directoryChecked = false;
-    let ordinary = hint !== 'other';
     try {
     active();
     if (++entries > entryLimit) throw new ReleaseError('BUDGET_UNKNOWN', { reason: 'ENTRY_LIMIT' });
     phase('entry');
-    const first = hint === 'file' ? files.readFileHint?.(path) : undefined;
-    if (typeof first === 'number') {
-      if (!Number.isSafeInteger(first) || first < 0 || !Number.isSafeInteger(bytes + first))
-        throw new ReleaseError('BUDGET_UNKNOWN', { reason: 'SIZE_OVERFLOW' });
-      bytes += first;
-      return;
-    }
-    if (first && !first.isDirectory() && !first.isSymbolicLink()) throw new ReleaseError('BUDGET_UNKNOWN', { reason: 'FILE_TYPE' });
     const stat = await files.lstat(path, { bigint: true });
-    if (first && (first.isDirectory() !== stat.isDirectory() || first.isSymbolicLink() !== stat.isSymbolicLink()
-      || !Number.isSafeInteger(first.dev) || !Number.isSafeInteger(first.ino)
-      || BigInt(first.dev) !== stat.dev || BigInt(first.ino) !== stat.ino))
-      throw new ReleaseError('BUDGET_UNKNOWN', { reason: first.isSymbolicLink() ? 'LINK_REPLACED' : 'DIRECTORY_REPLACED' });
     const isDirectory = stat.isDirectory(), isFile = stat.isFile();
     ordinary = isDirectory || isFile;
     if (stat.isSymbolicLink()) {
@@ -229,10 +216,10 @@ export async function scanManagedUsage(paths: ManagedPaths, signal?: AbortSignal
         // 不等待分支许可；没有空位时沿当前分支前进，避免递归持有许可后互相等待。
         // 文件和目录共用原有分支额度；每项仍重新读取元数据，不复用枚举类型。
         const childPath = resolve(path, child.name);
-        if (availableBranches === 0 || index === children.length - 1) await visit(childPath, child.kind);
+        if (availableBranches === 0 || index === children.length - 1) await visit(childPath, child.ordinary);
         else {
           availableBranches--;
-          const branch: Promise<void> = visit(childPath, child.kind).catch(error => { fail(error); })
+          const branch: Promise<void> = visit(childPath, child.ordinary).catch(error => { fail(error); })
             .finally(() => { availableBranches++; branches.delete(branch); });
           branches.add(branch);
         }
