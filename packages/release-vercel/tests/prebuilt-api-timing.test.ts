@@ -367,13 +367,15 @@ describe('default prebuilt API request ownership', () => {
       if (requests.length === 2) offset = 2000;
     };
     const access = createPrebuiltTransport(new Execution(process.cwd(), config, stop.signal, []), config, false);
-    access.transport.buildInfo = async url => new URL(url).pathname === '/.well-known/forge-prebuilt.json'
-      ? { schemaVersion: 1, sourceSha: sha, configSha256: 'b'.repeat(64), artifactSha256: 'c'.repeat(64) } : { revision: sha };
+    const buildInfo = vi.fn(async (url: string) => new URL(url).pathname === '/.well-known/forge-prebuilt.json'
+      ? { schemaVersion: 1, sourceSha: sha, configSha256: 'b'.repeat(64), artifactSha256: 'c'.repeat(64) } : { revision: sha });
+    access.transport.buildInfo = buildInfo;
     const verify = new PrebuiltVerification(config, access, stop.signal);
     await expect(track(observeVersionAlias(verify, { sourceSha: sha, configSha256: 'b'.repeat(64), artifactSha256: 'c'.repeat(64), fileCount: 1, byteLength: 1,
       deploymentId: 'dpl_candidate', deploymentUrl: 'https://candidate.vercel.app', createEffect: 'accepted', promoteEffect: 'not-attempted',
       acceptanceVerified: false, promotionVerified: false, versionAlias: { hostname, effect: 'accepted', verified: false } })))
       .rejects.toMatchObject({ code: 'RECOVERY_REQUIRED', details: { reason: 'VERSION_ALIAS_UNCONFIRMED' } });
+    expect(buildInfo).toHaveBeenCalledTimes(2);
     expect(requests).toHaveLength(2); await expect.poll(() => sockets.size).toBe(0);
   });
 

@@ -125,6 +125,7 @@ async function readCandidateMarker(config: ReleaseConfig, url: string, candidate
 }
 async function readNativeBuildInfo(config: ReleaseConfig, url: string, signal: AbortSignal | undefined, requestMs: number,
   http: NodeHttpTransportOptions | undefined, headers?: Headers): Promise<unknown> {
+  assertActive(signal);
   const requestDeadline = performance.now() + requestMs;
   const timeout = AbortSignal.timeout(requestMs);
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
@@ -225,7 +226,7 @@ export class PrebuiltVerification {
     return deployment;
   }
   async marker(state: PrebuiltReleaseState, origin: string, deadline?: number): Promise<void> {
-    await this.assertMarker(state, origin, url => this.readPublicBuildInfo(url, this.requestMs(deadline)));
+    await this.assertMarker(state, origin, url => request(signal => this.transport.buildInfo(url, signal), this.requestMs(deadline), this.signal));
   }
   private readPublicBuildInfo(url: string, timeoutMs: number): Promise<unknown> {
     return this.access.publicBuildInfo?.(url, this.signal, timeoutMs)
@@ -312,14 +313,16 @@ export class PrebuiltVerification {
     if (promotion === 'failed') throw new ReleaseError('DEPLOYMENT_FAILED', { reason: 'PROMOTION_FAILED' });
     if (promotion !== 'succeeded') throw new ReleaseError('ALIAS_MISMATCH', { reason: 'PROMOTION_NOT_COMPLETE' });
     if ((await this.productionAlias(deadline)).deploymentId !== state.deploymentId) throw new ReleaseError('ALIAS_MISMATCH');
-    const marker = await this.readPublicBuildInfo(this.markerUrl(state, this.config.vercel.productionUrl), this.requestMs(deadline));
+    const read = (url: string) => previous ? this.readPublicBuildInfo(url, this.requestMs(deadline))
+      : request(signal => this.transport.buildInfo(url, signal), this.requestMs(deadline), this.signal);
+    const marker = await read(this.markerUrl(state, this.config.vercel.productionUrl));
     if (!matchesPrebuiltMarker(marker, state)) {
       const changed = new ReleaseError('ARTIFACT_CHANGED', { reason: 'REMOTE_MARKER' });
       if (previous && matchesPrebuiltMarker(marker, previous)) return changed;
       throw changed;
     }
     const url = new URL(this.config.buildInfo.path, this.config.vercel.productionUrl); url.searchParams.set('revision', state.sourceSha);
-    const revision = record(await this.readPublicBuildInfo(url.href, this.requestMs(deadline)))[this.config.buildInfo.revisionField];
+    const revision = record(await read(url.href))[this.config.buildInfo.revisionField];
     if (revision !== state.sourceSha) {
       const mismatch = new ReleaseError('BUILD_REVISION');
       if (previous && revision === previous.sourceSha) return mismatch;
