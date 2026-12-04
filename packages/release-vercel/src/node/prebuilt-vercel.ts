@@ -180,9 +180,13 @@ export class PrebuiltStatusFailure extends ReleaseError {
 export class PrebuiltVerification {
   constructor(readonly config: ReleaseConfig, private readonly access: PrebuiltAccess, readonly signal?: AbortSignal) {}
   get transport(): ReleaseTransport { return this.access.transport; }
-  private observe<T>(deadline: number, operation: (read: PrebuiltVerification) => Promise<T>): Promise<T> {
+  private observe<T>(deadline: number | undefined, operation: (read: PrebuiltVerification) => Promise<T>): Promise<T> {
     if (!this.access.observe) return operation(this);
     return this.access.observe(this.signal, deadline, (access, signal) => operation(new PrebuiltVerification(this.config, access, signal)));
+  }
+  // 连续的只读核验共用本地关闭与预算边界，各次远端读取仍按原有期限执行。
+  observeReads<T>(operation: (read: PrebuiltVerification) => Promise<T>): Promise<T> {
+    return this.observe(undefined, operation);
   }
   private requestMs(deadline?: number): number {
     return requestLimit(this.config, deadline);
@@ -248,9 +252,12 @@ export class PrebuiltVerification {
     const candidate = { deploymentId: deployment.id, origin, projectId: this.config.vercel.projectId, teamId: this.config.vercel.teamId };
     await this.assertMarker(state, origin, url => read(url, candidate, this.signal, deadline));
   }
-  async ready(state: PrebuiltReleaseState, purpose?: 'status'): Promise<ReleaseDeployment> {
-    const deadline = Date.now() + this.config.limits.deploymentMs;
-    return this.observe(deadline, read => read.pollReady(state, deadline, purpose));
+  async ready(state: PrebuiltReleaseState, purpose?: 'status', deadline = Date.now() + this.config.limits.deploymentMs): Promise<ReleaseDeployment> {
+    return this.observe(deadline, async read => {
+      const result = await read.pollReady(state, deadline, purpose);
+      deploymentTimeRemaining(deadline);
+      return result;
+    });
   }
   private async pollReady(state: PrebuiltReleaseState, deadline: number, purpose?: 'status'): Promise<ReleaseDeployment> {
     do {
@@ -290,7 +297,9 @@ export class PrebuiltVerification {
     return this.observe(deadline, async read => {
       if (await read.readStagedPredecessor(deadline) !== predecessor || state.deploymentId === predecessor)
         throw new ReleaseError('RECOVERY_REQUIRED', { reason: 'STAGED_PRODUCTION_CHANGED' });
-      if (captureMarker) return read.capturePredecessorMarker(state, predecessor, deadline);
+      const marker = captureMarker ? await read.capturePredecessorMarker(state, predecessor, deadline) : undefined;
+      deploymentTimeRemaining(deadline);
+      return marker;
     });
   }
   private async capturePredecessorMarker(state: PrebuiltReleaseState, predecessor: string, deadline: number): Promise<PrebuiltMarkerIdentity | undefined> {
@@ -306,7 +315,10 @@ export class PrebuiltVerification {
     }
   }
   async alias(state: PrebuiltReleaseState, deadline = Date.now() + this.config.limits.deploymentMs): Promise<void> {
-    await this.observe(deadline, read => read.confirmAlias(state, deadline));
+    await this.observe(deadline, async read => {
+      await read.confirmAlias(state, deadline);
+      deploymentTimeRemaining(deadline);
+    });
   }
   private async confirmAlias(state: PrebuiltReleaseState, deadline: number, previous?: PrebuiltMarkerIdentity): Promise<ReleaseError | undefined> {
     const promotion = await this.promotion(state, deadline);

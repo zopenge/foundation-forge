@@ -21,10 +21,14 @@ async function readArtifact(root: string, config: ReleaseConfig, signal: AbortSi
   destination?: string, generatedDirectories?: ReadonlySet<string>): Promise<ArtifactInventory> {
   if (!config.delivery) return artifactInvalid('DELIVERY_REQUIRED');
   const limits = config.delivery, files: ArtifactFile[] = [], directories: ArtifactDirectory[] = [], links: ArtifactLinkInput[] = [];
-  const names = new Set<string>(); let byteLength = 0;
+  const names = new Set<string>(), buffer = Buffer.alloc(65_536); let byteLength = 0;
   const guard = () => artifactGuard(signal, deadline);
+  // 原生解析一次检查完整父路径；仍对每个条目作新鲜检查，不复用目录命名空间结论。
+  async function assertCanonicalDirectory(directory: string): Promise<void> {
+    if (await realpath(directory) !== directory) artifactInvalid('ARTIFACT_READ');
+  }
   async function visit(directory: string, prefix: string): Promise<void> {
-    guard(); await assertPathChain(root, directory);
+    guard(); await assertCanonicalDirectory(directory);
     const before = await lstat(directory, { bigint: true });
     if (!before.isDirectory() || before.isSymbolicLink()) return artifactInvalid('LINK_OR_DIRECTORY');
     if (prefix && !generatedDirectories?.has(prefix.slice(0, -1))) directories.push({ path: prefix.slice(0, -1), mode: Number(before.mode & 0o777n) });
@@ -40,7 +44,7 @@ async function readArtifact(root: string, config: ReleaseConfig, signal: AbortSi
       guard(); const path = `${prefix}${entry}`; artifactPath(path);
       if (path === artifactMarkerFile) { if (generatedDirectories) continue; return artifactInvalid('RESERVED_MARKER'); }
       const key = path.normalize('NFC').toLowerCase(); if (names.has(key)) return artifactInvalid('CASE_COLLISION'); names.add(key);
-      const absolute = resolve(root, path); await assertPathChain(root, dirname(absolute));
+      const absolute = resolve(root, path); await assertCanonicalDirectory(directory);
       const stat = await lstat(absolute, { bigint: true });
       if (stat.isSymbolicLink()) {
         const raw = await readlink(absolute), target = artifactLinkTarget(raw), after = await lstat(absolute, { bigint: true });
@@ -60,7 +64,6 @@ async function readArtifact(root: string, config: ReleaseConfig, signal: AbortSi
           const target = resolve(destination, path); await assertPathChain(destination, dirname(target));
           await mkdir(dirname(target), { recursive: true }); output = await open(target, 'wx', Number(stat.mode & 0o777n));
         }
-        const buffer = Buffer.alloc(65_536);
         while (true) {
           guard(); const part = await handle.read(buffer); if (part.bytesRead === 0) break;
           length += part.bytesRead; if (length > Number(stat.size)) return artifactInvalid('FILE_CHANGED');

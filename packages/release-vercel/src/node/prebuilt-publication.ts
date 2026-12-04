@@ -112,8 +112,12 @@ export async function publishPrebuiltCandidate(context: ExecutionContext, comman
     }
     if (creationFailed) throw creationError;
   }
-  const candidate = await verify.ready(state);
-  if (state.promoteEffect === 'not-attempted') await verify.assertStagedPredecessor(state);
+  const readinessDeadline = Date.now() + config.limits.deploymentMs;
+  const candidate = await verify.observeReads(async read => {
+    const ready = await read.ready(state, undefined, readinessDeadline);
+    if (state.promoteEffect === 'not-attempted') await read.assertStagedPredecessor(state);
+    return ready;
+  });
   if (context.stagePrebuilt) return candidate;
   if (context.resumePrebuilt) {
     await context.assertFrozen();
@@ -136,8 +140,11 @@ export async function publishPrebuiltCandidate(context: ExecutionContext, comman
     { ...values, FORGE_RELEASE_URL: versionOrigin ?? candidate.url, FORGE_RELEASE_DEPLOYMENT_ID: candidate.id,
       FORGE_RELEASE_ARTIFACT_SHA256: sealed.artifactSha256, ...versionAliasCandidateEnvironment(config, state) });
   state = await save({ ...state, acceptanceVerified: true });
-  await admission('promote'); await guard(); await verify.ready(state);
-  const previous = await verify.assertStagedPredecessor(state, true);
+  await admission('promote'); await assertMutationInputs();
+  const previous = await verify.observeReads(async read => {
+    await read.project(); await read.ready(state);
+    return read.assertStagedPredecessor(state, true);
+  });
   await context.stage('promote');
   await observeVersionAlias(verify, state);
   state = await save({ ...state, promoteEffect: 'unknown' });

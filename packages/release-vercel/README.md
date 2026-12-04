@@ -176,6 +176,8 @@ Managed prebuilt `status` stops waiting when the bound candidate reports `BLOCKE
 
 The source and upload copies are checked again before writes. Artifact-copy growth is admitted against the existing slot budget and free-space floor; account for dependencies, the original output and its upload copy. Temporary output is owned by the normal fixed slot and can be regenerated; it is not a prerequisite for a fresh checkout. Recovery of an interrupted run still requires that run's original durable local evidence.
 
+Artifact inventory reads resolve each complete parent path using the native filesystem and check file, directory and link identities independently. Adjacent provider reads during staged cutover share the local budget and process-closure observation. Each provider read still checks the required remote evidence under its own deadline. The publisher rechecks the sealed inputs before each remote mutation.
+
 ### Optional post-promotion completion
 
 Managed prebuilt delivery can opt into a finite list of consumer-owned, idempotent jobs:

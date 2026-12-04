@@ -195,6 +195,7 @@ it('waits for the staged predecessor to leave the public edge before completing 
     configSha256: prebuilt.configSha256, artifactSha256: prebuilt.artifactSha256, deploymentId: prebuilt.deploymentId } });
   expect(report, JSON.stringify({ error: report.error, publicReads })).toMatchObject({ ok: true,
     prebuilt: { promotionVerified: true }, completion: { status: 'completed' }, processes: { status: 'closed' } });
+  expect(report.timing).toMatchObject({ provider: { observations: 6 }, artifact: { observations: 12 } });
   expect(publicReads.slice(0, 5)).toEqual(['predecessor-marker', 'target-marker', 'predecessor-revision', 'target-marker', 'target-revision']);
   expect(await value.creates()).toBe(1);
   expect(networkFixture.providerRequests.filter(request => request.method === 'POST')).toHaveLength(1);

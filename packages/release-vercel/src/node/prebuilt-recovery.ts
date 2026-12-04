@@ -12,16 +12,18 @@ export async function observePrebuiltCandidate(config: ReleaseConfig, state: Pre
   transport: PrebuiltAccess, signal?: AbortSignal, purpose?: 'status') {
   if (!state?.deploymentId) throw new ReleaseError('RECOVERY_REQUIRED', { reason: 'PREBUILT_CANDIDATE_ID_MISSING' });
   const verify = new PrebuiltVerification(config, transport, signal);
-  await verify.project(undefined, true); const deployment = await verify.ready(state, purpose);
-  const observed: PrebuiltReleaseState = { ...state, createEffect: 'accepted' };
-  if (state.versionAlias && (purpose !== 'status' || state.versionAlias.effect !== 'not-attempted')) {
-    await observeVersionAlias(verify, state);
-    observed.versionAlias = { ...state.versionAlias, effect: 'accepted', verified: true };
-  }
-  if (state.promoteEffect !== 'not-attempted') {
-    await verify.alias(state); observed.promoteEffect = 'accepted'; observed.promotionVerified = true;
-  }
-  return { deployment, observed };
+  return verify.observeReads(async read => {
+    await read.project(undefined, true); const deployment = await read.ready(state, purpose);
+    const observed: PrebuiltReleaseState = { ...state, createEffect: 'accepted' };
+    if (state.versionAlias && (purpose !== 'status' || state.versionAlias.effect !== 'not-attempted')) {
+      await observeVersionAlias(read, state);
+      observed.versionAlias = { ...state.versionAlias, effect: 'accepted', verified: true };
+    }
+    if (state.promoteEffect !== 'not-attempted') {
+      await read.alias(state); observed.promoteEffect = 'accepted'; observed.promotionVerified = true;
+    }
+    return { deployment, observed };
+  });
 }
 export function hasUnresolvedPrebuiltEffect(state: ManagedState): boolean {
   const candidate = state.prebuilt;

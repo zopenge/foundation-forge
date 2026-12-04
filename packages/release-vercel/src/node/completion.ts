@@ -1,4 +1,5 @@
 import { performance } from 'node:perf_hooks';
+import { isDeepStrictEqual } from 'node:util';
 import type { ReleaseCompletionAttempt, ReleaseCompletionJobResult, ReleaseCompletionState, RunReleaseOptions } from '../contracts.js';
 import type { CandidateMarkerHeaders } from './candidate-marker-auth.js';
 import type { ManagedSession } from './managed-session-contracts.js';
@@ -42,7 +43,8 @@ export async function runCompletion(session: ManagedSession, options: Pick<RunRe
     await assertRecordedPrebuiltArtifact(session.execution.cwd, config, candidate, session.execution.signal);
     const found = await observePrebuiltCandidate(config, candidate, transport, session.execution.signal);
     if (!found.observed.promotionVerified) throw new ReleaseError('RECOVERY_REQUIRED', { reason: 'COMPLETION_PRODUCTION_UNPROVEN' });
-    await prebuiltContext.save(found.observed); await session.slot.lock.assertOwned();
+    if (!isDeepStrictEqual(candidate, found.observed)) await prebuiltContext.save(found.observed);
+    await session.slot.lock.assertOwned();
   };
   const save = async (value: ReleaseCompletionState) => {
     parseCompletionState(value, source, session.state.prebuilt); session.state.completion = value; await session.persist();
@@ -73,7 +75,7 @@ export async function runCompletion(session: ManagedSession, options: Pick<RunRe
         finishedAt: new Date().toISOString(), durationMs: performance.now() - jobStart }] };
       jobStart = undefined; await update();
     }
-    await guard();
+    // 最后一个作业已关闭并复核，随后只有同一锁内的持久日志更新。
     attempt = { ...attempt, status: 'completed', finishedAt: new Date().toISOString(), durationMs: performance.now() - started };
     await update();
   } catch (error) {

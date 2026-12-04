@@ -5,6 +5,7 @@ import { promisify } from 'node:util';
 import { resolve } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { assertPrebuiltArtifact, freezePrebuiltArtifact } from '../src/node/prebuilt-artifact.js';
+import { inspectArtifact } from '../src/node/prebuilt-scan.js';
 import { prebuiltFixture } from './helpers/prebuilt-fixture.js';
 import { linkedFunction, putArtifactFile as put } from './helpers/prebuilt-linked-output.js';
 import { fixtureExec as execute } from './helpers/fixture-exec.js';
@@ -18,6 +19,25 @@ async function load(path: string, signal: AbortSignal): Promise<string> {
     { signal, timeout: 5000, windowsHide: true, encoding: 'utf8' });
   return result.stdout;
 }
+
+it('reads a nested artifact without walking every parent prefix separately for each entry', async context => {
+  const f = await fixture();
+  await put(resolve(f.output, 'functions/main.func/dependencies/pkg/module.cjs'), 'module.exports="module"');
+  await put(resolve(f.output, 'functions/main.func/dependencies/pkg/package.json'), '{}');
+  const prefixes = vi.spyOn(managedIo, 'assertPathChain');
+  const result = await inspectArtifact(f.output, f.config, context.signal, Date.now() + f.config.limits.commandMs);
+  expect(result.files.map(file => file.path)).toEqual(['config.json', 'functions/main.func/dependencies/pkg/module.cjs',
+    'functions/main.func/dependencies/pkg/package.json', 'static/index.html']);
+  expect(prefixes).not.toHaveBeenCalled();
+});
+
+it('rejects an artifact whose ordinary root resolves through a linked ancestor', async context => {
+  const f = await fixture(), container = resolve(f.output, '..'), moved = `${container}-previous`;
+  await rename(container, moved);
+  await symlink(moved, container, 'junction');
+  await expect(inspectArtifact(f.output, f.config, context.signal, Date.now() + f.config.limits.commandMs))
+    .rejects.toMatchObject({ code: 'ARTIFACT_INVALID', details: { reason: 'ARTIFACT_READ' } });
+});
 
 it('preserves two-level pnpm resolution and function aliases after moving the sealed copy and removing original output', async context => {
   const f = await fixture(); await linkedFunction(f.output);

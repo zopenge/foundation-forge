@@ -1,11 +1,11 @@
 import { execFile } from 'node:child_process';
-import { mkdir, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, realpath, symlink, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
-import { measureManagedUsageOnce } from '../src/node/managed-io.js';
+import { assertPathChain, measureManagedUsageOnce } from '../src/node/managed-io.js';
 import { LinuxManagedScanner } from '../src/node/managed-scan-client.js';
 import { managedBudgetFixture } from './helpers/managed-budget-fixture.js';
 
@@ -79,5 +79,26 @@ describe.skipIf(process.platform !== 'linux')('Linux managed scan', () => {
       try { await scanner.finish(); }
       finally { await fixture.lock.release(); await fixture.dispose(); }
     }
+  });
+
+  it.skipIf(process.env.FORGE_LINUX_SCAN_BENCHMARK !== '1')('compares both parent-path checks on the same nested artifact tree', { timeout: 120_000 }, async () => {
+    const fixture = await managedBudgetFixture();
+    try {
+      const { checkoutRoot } = fixture.paths;
+      const directories = Array.from({ length: 128 }, (_, index) =>
+        resolve(checkoutRoot, `function-${index}/node_modules/.pnpm/package/node_modules/package/library/runtime`));
+      for (const directory of directories) await mkdir(directory, { recursive: true });
+      const paths = directories.flatMap(directory => Array.from({ length: 16 }, () => directory));
+      const samples = [];
+      for (const mode of ['prefixes', 'native', 'native', 'prefixes', 'prefixes', 'native', 'native', 'prefixes'] as const) {
+        const started = performance.now();
+        for (const path of paths) {
+          if (mode === 'prefixes') await assertPathChain(checkoutRoot, path);
+          else if (await realpath(path) !== path) throw new Error('fixture directory is not canonical');
+        }
+        samples.push({ mode, ms: Math.round(performance.now() - started) });
+      }
+      console.log(JSON.stringify({ parentChecks: paths.length, platform: process.platform, node: process.version, samples }));
+    } finally { await fixture.lock.release(); await fixture.dispose(); }
   });
 });
