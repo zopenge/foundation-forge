@@ -1,5 +1,11 @@
 # @openge/forge-release-vercel
 
+## 0.15.5
+
+### Patch Changes
+
+- 7f4ed49: Reduce prebuilt artifact verification and staged cutover overhead while keeping fresh input, provider and process-closure checks at publication boundaries.
+
 ## 0.15.4
 
 ### Patch Changes
