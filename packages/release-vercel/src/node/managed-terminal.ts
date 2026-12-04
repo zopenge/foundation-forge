@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
-import { unlink } from 'node:fs/promises';
-import type { ManagedCommand, ManagedPaths, ManagedState } from './managed-state-contracts.js';
+import { lstat, statfs, unlink } from 'node:fs/promises';
+import type { ManagedCommand, ManagedPaths, ManagedState, MeasureManagedUsage } from './managed-state-contracts.js';
 import type { ManagedSlot } from './managed-slot-contracts.js';
 import { record, ReleaseError } from './errors.js';
 import { assertMetadataFile, assertMetadataPaths, inspectMetadataFile, metadataDigest, sameMetadataFile, terminalLimit, writeReservedMetadata, type MetadataFile } from './managed-metadata.js';
@@ -40,6 +40,30 @@ export interface TerminalWriter {
   prepareState(prepared: MetadataFile): Promise<void>;
   acceptState(state: ManagedState): Promise<void>;
   write(command: ManagedCommand): Promise<string>;
+}
+
+/** 完整预算采样后只允许运行受管回执写入；后续日志准入计入回执增量与新鲜卷余量。 */
+export async function measureAfterTerminalWrite(paths: ManagedPaths, measure: MeasureManagedUsage): Promise<MeasureManagedUsage> {
+  const path = resolve(paths.slotRoot, 'terminal.json');
+  const size = async (allowMissing: boolean) => {
+    const entry = await lstat(path, { bigint: true }).catch((error: unknown) => {
+      if (allowMissing && record(error).code === 'ENOENT') return undefined;
+      throw error;
+    });
+    if (entry === undefined) return 0;
+    if (!entry.isFile() || entry.size < 0n || entry.size > BigInt(terminalLimit)) throw new ReleaseError('BUDGET_UNKNOWN', { reason: 'FILE_TYPE' });
+    return Number(entry.size);
+  };
+  const before = await size(true);
+  return async () => {
+    const observed = await measure();
+    const [after, volume] = await Promise.all([size(false), statfs(paths.slotRoot, { bigint: true })]);
+    const bytes = observed.bytes + after - before;
+    if (!Number.isSafeInteger(bytes) || bytes < 0) throw new ReleaseError('BUDGET_UNKNOWN', { reason: 'SIZE_OVERFLOW' });
+    const free = volume.bavail * volume.bsize;
+    if (free < 0n || free > BigInt(Number.MAX_SAFE_INTEGER)) throw new ReleaseError('BUDGET_UNKNOWN', { reason: 'VOLUME_SIZE' });
+    return { bytes, freeBytes: Number(free) };
+  };
 }
 /** 仅在停止事实已归档且持有恢复互斥时，丢弃尚未提交的精确 state 暂存文件。 */
 export async function discardPreparedState(paths: ManagedPaths, terminal: ManagedTerminal | undefined, guard: () => Promise<void>): Promise<void> {

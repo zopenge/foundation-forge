@@ -11,7 +11,7 @@ import { ScanFailureWitness } from './managed-scan-witness.js';
 type JournalBoundary = (measure: MeasureManagedUsage) => Promise<void>;
 interface BudgetRunOptions { readonly begin?: JournalBoundary }
 export interface BudgetRunBoundary {
-  finish(write: JournalBoundary, seal?: () => Promise<void>): Promise<void>;
+  finish(write: JournalBoundary): Promise<void>;
 }
 interface ScanAttemptRecord {
   readonly witness: ScanFailureWitness;
@@ -183,11 +183,10 @@ export class BudgetMonitor {
         }
       })();
     };
-    const finish = async (write: JournalBoundary, seal?: () => Promise<void>) => {
+    const finish = async (write: JournalBoundary) => {
       if (stopped) throw new ReleaseError('BUDGET_UNKNOWN', { reason: 'OVERLAPPING_OPERATION' });
       await stop();
       if (failure !== undefined) throw failure;
-      await seal?.();
       try { await this.admitJournal(write); finalObserved = true; }
       catch (error) {
         if (error instanceof ReleaseError && ['BUDGET_UNKNOWN', 'BUDGET_EXCEEDED'].includes(error.code)) {
