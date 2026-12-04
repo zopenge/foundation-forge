@@ -5,6 +5,7 @@ import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { FileIdentity, ManagedPaths, MeasureManagedUsage, MetadataFile } from './managed-state-contracts.js';
 import { record, ReleaseError } from './errors.js';
+import type { Dirent } from 'node:fs';
 import type { ManagedScanFilesystem, ManagedUsageProgress } from './managed-scan-channel.js';
 import { timeManagedObservation } from './managed-timing.js';
 import { currentManagedScanner } from './managed-scan-client.js';
@@ -119,7 +120,6 @@ const directoryScope = (paths: ManagedPaths, path: string) => path === paths.slo
 async function assertDirectoryIdentity(paths: ManagedPaths, path: string, before: { readonly dev: bigint; readonly ino: bigint },
   files = asyncFilesystem): Promise<void> {
   const after = await files.lstat(path, { bigint: true });
-  const scope = directoryScope(paths, path);
   let change: 'link' | 'type' | 'namespace' | 'identity' | undefined;
   if (after.isSymbolicLink()) change = 'link';
   else if (!after.isDirectory()) change = 'type';
@@ -128,15 +128,16 @@ async function assertDirectoryIdentity(paths: ManagedPaths, path: string, before
     if (canonical !== path) {
       // 目录在取规范路径时被移走，只在原入口确实消失时复用已有的 ENOENT 整扫重试。
       // 可见的命名空间替换、跨检出边界和身份变化仍按原规则拒绝。
-      if (scope === 'checkout-entry' && directoryScope(paths, canonical) === 'checkout-entry' && sameIdentity(before, after)) {
+      if (directoryScope(paths, path) === 'checkout-entry' && directoryScope(paths, canonical) === 'checkout-entry'
+        && before.dev === after.dev && before.ino === after.ino) {
         await files.lstat(path, { bigint: true });
       }
       change = 'namespace';
-    } else if (!sameIdentity(before, after)) change = 'identity';
+    } else if (before.dev !== after.dev || before.ino !== after.ino) change = 'identity';
   }
   if (change) {
     const entry = relative(paths.slotRoot, path) || '.', bounded = Array.from(entry).slice(0, 512).join('');
-    throw new ReleaseError('BUDGET_UNKNOWN', { reason: 'DIRECTORY_REPLACED', change, scope,
+    throw new ReleaseError('BUDGET_UNKNOWN', { reason: 'DIRECTORY_REPLACED', change, scope: directoryScope(paths, path),
       entry: bounded, entryTruncated: bounded !== entry,
       before: { dev: before.dev.toString(), ino: before.ino.toString() }, after: { dev: after.dev.toString(), ino: after.ino.toString() } });
   }
@@ -151,13 +152,15 @@ export async function readManagedDirectoryEntries(path: string, maxEntries: numb
   if (progress) progress.phase = 'directory-read';
   const children: ManagedDirectoryEntry[] = [];
   // Windows 搜索句柄会阻止安装器重命名子树；先关闭一层枚举，再逐项读取新鲜元数据。
-  for await (const entry of directory) {
+  const remember = (entry: Dirent) => {
     active();
     if (children.length >= maxEntries) throw new ReleaseError('BUDGET_UNKNOWN', { reason: 'ENTRY_LIMIT' });
     inspectEntry?.();
     // 类型仅用于首次 lstat 消失时的退避资格，正常遍历仍以新鲜元数据为准。
     children.push({ name: entry.name, ordinary: entry.isFile() || entry.isDirectory() });
-  }
+  };
+  if (Symbol.iterator in directory) for (const entry of directory) remember(entry);
+  else for await (const entry of directory) remember(entry);
   return children;
 }
 export function measureManagedUsageOnce(paths: ManagedPaths, signal?: AbortSignal, progress?: ManagedUsageProgress): Promise<{ bytes: number; freeBytes: number }> {

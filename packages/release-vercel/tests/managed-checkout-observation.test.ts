@@ -53,7 +53,7 @@ it('persists one checkout observation batch while proving all five real query sc
   });
   expect(monitor).toHaveBeenCalledTimes(1);
   expect(timing.journal.observations).toBe(2);
-  expect(timing.disk.observations - (session.budget.summary().sampleCount - samples)).toBe(process.platform === 'linux' ? 1 : 2);
+  expect(timing.disk.observations - (session.budget.summary().sampleCount - samples)).toBe(process.platform === 'linux' ? 0 : 2);
   const records = session.state.processes.slice(before);
   expect(records).toHaveLength(1);
   expect(records[0]).toMatchObject({ kind: 'checkout-observation', name: 'checkout-frozen', status: 'closed', observationComplete: true });

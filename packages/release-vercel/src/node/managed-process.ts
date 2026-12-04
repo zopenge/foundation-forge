@@ -16,7 +16,7 @@ import { assertNoGitContext, isolatedGitEnvironment } from './git-context.js';
 import { hasObservationStopWitness, hasVerifiedManagedClosure, hasVerifiedManagedStop } from './managed-closure.js';
 import { checkoutObservationPlan } from './managed-observation.js';
 import { readRetirementHost } from './retirement-host.js';
-import { createTerminalWriter, restoreManagedTerminal, type TerminalWriter } from './managed-terminal.js';
+import { createTerminalWriter, measureAfterTerminalWrite, restoreManagedTerminal, type TerminalWriter } from './managed-terminal.js';
 import { metadataReserveBytes, sameMetadataFile } from './managed-metadata.js';
 import { assertManagedHistory, captureManagedHistory } from './managed-history.js';
 import { versionAliasBuildEnvironment, versionAliasCandidateEnvironment } from './version-alias.js';
@@ -105,7 +105,8 @@ class ManagedProcess implements ExecutionLifecycle {
       this.observation = batch;
     } finally { this.startingObservation = false; }
     let value: T | undefined, failed = false, failure: unknown, budgetFailure: ReleaseError | undefined;
-    const closeObservation = async () => { try {
+    let closureAttempted = false;
+    const closeObservation = async (measure?: MeasureManagedUsage) => { try {
       const deadline = isObservationDeadline(budgetFailure) ? budgetFailure : undefined;
       const observations = command.observations ?? [];
       command.status = observations.length === command.plan?.length && observations.every(hasVerifiedManagedClosure) ? 'closed' : 'stopped';
@@ -114,9 +115,10 @@ class ManagedProcess implements ExecutionLifecycle {
       await this.guard();
       if (budgetFailure && !deadline && observations.length > 0) throw budgetFailure;
       await terminal.assertOwned();
+      const adjusted = measure ? await measureAfterTerminalWrite(this.slot.paths, measure) : undefined;
       command.terminalSha256 = await terminal.write(command);
       // 截止仍令操作失败。原记录可与独立停止回执归并，无须等待再次扫描整个槽。
-      if (!deadline) await this.persist();
+      if (!deadline) await this.persist(adjusted);
     } catch (error) {
       if (!command.terminalSha256) {
         command.status = 'unknown'; command.observationComplete = false;
@@ -127,7 +129,7 @@ class ManagedProcess implements ExecutionLifecycle {
     } };
     try {
       try {
-        await this.budget.run(async monitoredSignal => {
+        await this.budget.run(async (monitoredSignal, boundary) => {
           batch.signal = monitoredSignal;
           try {
             assertActive(monitoredSignal);
@@ -135,6 +137,10 @@ class ManagedProcess implements ExecutionLifecycle {
             if (command.observations?.length !== command.plan?.length) throw new ReleaseError('PROCESS_STATE_UNKNOWN', { reason: 'OBSERVATION_INCOMPLETE' });
           } catch (error) { failed = true; failure = error; throw error; }
           finally { batch.closing = true; }
+          if (shareBoundary) await boundary.finish(async measure => {
+            closureAttempted = true;
+            await closeObservation(measure);
+          });
         }, signal, shareBoundary ? { begin: async measure => {
           await this.persist(measure);
           intentPersisted = true;
@@ -144,7 +150,7 @@ class ManagedProcess implements ExecutionLifecycle {
         if (!failed || batch.signal?.aborted && budgetFailure) { failed = true; failure = error; }
       }
       batch.closing = true;
-      if (intentPersisted) await closeObservation();
+      if (intentPersisted && !closureAttempted) await closeObservation();
       if (failed) throw failure;
       if (isObservationDeadline(budgetFailure)) throw budgetFailure;
       return value as T;

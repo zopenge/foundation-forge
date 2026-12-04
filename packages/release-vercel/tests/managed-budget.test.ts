@@ -142,6 +142,19 @@ it('applies the temporary journal bytes limit before starting a shared admitted 
   await f.lock.release();
 });
 
+it('charges terminal growth and refreshed volume space to the shared journal observation', async () => {
+  const { measureAfterTerminalWrite } = await import('../src/node/managed-terminal.js');
+  const f = await fixture(), file = resolve(f.paths.slotRoot, 'terminal.json');
+  await writeFile(file, Buffer.alloc(100));
+  const sampled = await observeBudget(f.paths, f.limits);
+  const admission = await measureAfterTerminalWrite(f.paths, async () => ({ bytes: sampled.bytes, freeBytes: Number.MAX_SAFE_INTEGER }));
+  await writeFile(file, Buffer.alloc(1024));
+  const usage = await admission();
+  expect(usage.bytes).toBe(sampled.bytes + 924);
+  expect(usage.freeBytes).toBeLessThan(Number.MAX_SAFE_INTEGER);
+  await f.lock.release();
+});
+
 it('separates a queued budget observation from its own directory scan time', async () => {
   const f = await fixture(); let now = 0, calls = 0;
   let release: () => void = () => {}, entered: () => void = () => {};
