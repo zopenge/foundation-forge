@@ -24,15 +24,24 @@ const artifactDigest = (sourceSha: string, configSha256: string, inventory: Arti
   digest(JSON.stringify({ formatVersion: 2, sourceSha, configSha256, ...inventory }));
 const inventory = (artifact: ArtifactInventory): ArtifactInventory => ({ files: artifact.files,
   directories: artifact.directories, links: artifact.links, byteLength: artifact.byteLength });
+export type PrebuiltMarkerIdentity = Pick<PrebuiltArtifact, 'sourceSha' | 'configSha256' | 'artifactSha256'>;
 function manifest(artifact: PrebuiltArtifact) {
   return { kind: 'forge-prebuilt-artifact', ...artifact.uploadIdentity, ...prebuiltMarker(artifact), formatVersion: 2, ...inventory(artifact) };
 }
-export function prebuiltMarker(artifact: Pick<PrebuiltArtifact, 'sourceSha' | 'configSha256' | 'artifactSha256'>): Record<string, unknown> {
+export function prebuiltMarker(artifact: PrebuiltMarkerIdentity): Record<string, unknown> {
   return { schemaVersion: 1, sourceSha: artifact.sourceSha, configSha256: artifact.configSha256, artifactSha256: artifact.artifactSha256 };
 }
-export function matchesPrebuiltMarker(value: unknown, artifact: Pick<PrebuiltArtifact, 'sourceSha' | 'configSha256' | 'artifactSha256'>): boolean {
+export function matchesPrebuiltMarker(value: unknown, artifact: PrebuiltMarkerIdentity): boolean {
   const input = record(value), expected = prebuiltMarker(artifact);
   return Object.keys(input).length === Object.keys(expected).length && Object.entries(expected).every(([key, field]) => input[key] === field);
+}
+export function parsePrebuiltMarker(value: unknown): PrebuiltMarkerIdentity | undefined {
+  const { sourceSha, configSha256, artifactSha256 } = record(value);
+  const digest = /^[a-f0-9]{64}$/u;
+  if (typeof sourceSha !== 'string' || !/^[a-f0-9]{40}$/u.test(sourceSha) || typeof configSha256 !== 'string' || !digest.test(configSha256)
+    || typeof artifactSha256 !== 'string' || !digest.test(artifactSha256)) return;
+  const marker = { sourceSha, configSha256, artifactSha256 };
+  if (matchesPrebuiltMarker(value, marker)) return marker;
 }
 export async function freezePrebuiltArtifact(cwd: string, config: ReleaseConfig, sourceSha: string, signal: AbortSignal | undefined,
   reserve: (bytes: number) => Promise<void>): Promise<PrebuiltArtifact> {

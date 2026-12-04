@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest';
 import type { PrebuiltReleaseState, ReleaseTransport } from '../src/contracts.js';
 import { Execution } from '../src/node/execution.js';
 import { observePrebuiltCandidate } from '../src/node/prebuilt-recovery.js';
-import { createPrebuiltTransport } from '../src/node/prebuilt-vercel.js';
+import { createPrebuiltTransport, PrebuiltVerification } from '../src/node/prebuilt-vercel.js';
 import { prebuiltConfiguration } from './helpers/prebuilt-configuration.js';
 
 const state: PrebuiltReleaseState = {
@@ -13,9 +13,11 @@ const state: PrebuiltReleaseState = {
 const hostname = 'fixture.example.invalid';
 const binding = { alias: hostname, projectId: 'prj_fixture', deploymentId: 'dpl_candidate' };
 const completedJob = { type: 'promote', jobStatus: 'succeeded', toDeploymentId: 'dpl_candidate' };
+const predecessor = { sourceSha: 'd'.repeat(40), configSha256: 'e'.repeat(64), artifactSha256: 'f'.repeat(64) };
 
-function fixture({ job = { lastAliasRequest: completedJob }, alias = {}, revision = state.sourceSha, productionMarker = {} }:
-  { job?: { lastAliasRequest: unknown }; alias?: Record<string, unknown>; revision?: string; productionMarker?: Record<string, unknown> } = {}) {
+function fixture({ job = { lastAliasRequest: completedJob }, alias = {}, revision = state.sourceSha, productionMarker = {}, onProductionRead }:
+  { job?: { lastAliasRequest: unknown }; alias?: Record<string, unknown>; revision?: string; productionMarker?: Record<string, unknown>;
+    onProductionRead?: () => void } = {}) {
   const config = prebuiltConfiguration();
   const paths: string[] = [];
   const inspected: string[] = [];
@@ -37,6 +39,7 @@ function fixture({ job = { lastAliasRequest: completedJob }, alias = {}, revisio
     buildInfo: async url => {
       const parsed = new URL(url);
       inspected.push(`${parsed.hostname}${parsed.pathname}`);
+      if (parsed.hostname === hostname) onProductionRead?.();
       if (parsed.pathname === config.buildInfo.path) return { revision };
       const marker = { schemaVersion: 1, sourceSha: state.sourceSha, configSha256: state.configSha256, artifactSha256: state.artifactSha256 };
       return { ...marker, ...(parsed.hostname === hostname ? productionMarker : {}) };
@@ -44,8 +47,9 @@ function fixture({ job = { lastAliasRequest: completedJob }, alias = {}, revisio
     promote,
   };
   const execution = new Execution(process.cwd(), config, undefined, []);
+  const access = createPrebuiltTransport(execution, config, false, undefined, transport);
   return { paths, inspected, promote, verify: () => observePrebuiltCandidate(config, state,
-    createPrebuiltTransport(execution, config, false, undefined, transport)) };
+    access), wait: () => new PrebuiltVerification(config, access).waitAlias({ ...state, promoteEffect: 'accepted' }, predecessor) };
 }
 
 it('asks for the authoritative job and proves production without repeating promotion', async () => {
@@ -80,5 +84,31 @@ it.each([
 ])('requires the production alias, artifact marker and exact revision %j', async (input, code) => {
   const { verify, promote } = fixture(input);
   await expect(verify()).rejects.toMatchObject({ code });
+  expect(promote).not.toHaveBeenCalled();
+});
+
+it.each([
+  [{ artifactSha256: predecessor.artifactSha256 }, 'ARTIFACT_CHANGED'],
+  [{ ...predecessor, configSha256: state.configSha256 }, 'ARTIFACT_CHANGED'],
+  [{ ...predecessor, extra: true }, 'ARTIFACT_CHANGED'],
+])('does not poll a production marker that differs from both sealed identities %j', async (productionMarker, code) => {
+  const { wait, inspected } = fixture({ productionMarker });
+  await expect(wait()).rejects.toMatchObject({ code });
+  expect(inspected).toEqual([`${hostname}/.well-known/forge-prebuilt.json`]);
+});
+
+it('still fails with the marker error when the real predecessor serves until the deadline', async () => {
+  const { wait, inspected } = fixture({ productionMarker: predecessor });
+  await expect(wait()).rejects.toMatchObject({ code: 'ARTIFACT_CHANGED', details: { reason: 'REMOTE_MARKER' } });
+  expect(inspected.length).toBeGreaterThan(1);
+  expect(inspected.every(path => path === `${hostname}/.well-known/forge-prebuilt.json`)).toBe(true);
+});
+
+it('fails closed if the production binding changes while the edge still serves the predecessor', async () => {
+  const alias = {};
+  const { wait, inspected, promote } = fixture({ alias, productionMarker: predecessor,
+    onProductionRead: () => { Object.assign(alias, { deploymentId: 'dpl_other' }); } });
+  await expect(wait()).rejects.toMatchObject({ code: 'ALIAS_MISMATCH' });
+  expect(inspected).toEqual([`${hostname}/.well-known/forge-prebuilt.json`]);
   expect(promote).not.toHaveBeenCalled();
 });

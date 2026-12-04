@@ -7,7 +7,7 @@ import { resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { setImmediate as immediate } from 'node:timers/promises';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { runRelease } from '../src/node.js';
+import { preparePrebuiltRelease, runRelease } from '../src/node.js';
 import type { PrebuiltReleaseState, RunReleaseOptions } from '../src/index.js';
 import { Execution } from '../src/node/execution.js';
 import { createPrebuiltTransport, PrebuiltVerification } from '../src/node/prebuilt-vercel.js';
@@ -152,6 +152,52 @@ it('binds credentials after native candidate observation and shares them through
   expect(status, JSON.stringify(status.error)).toMatchObject({ ok: true, deployment: { id: candidate.deploymentId } });
   expect(candidateMarkerAuth).toHaveBeenCalledTimes(2);
   expect(value.promotions()).toBe(1);
+  await expect.poll(networkFixture.sockets).toBe(0);
+}, 300_000);
+
+it('waits for the staged predecessor to leave the public edge before completing a promotion', async () => {
+  const value = await fixture(false, undefined, { idempotent: true, jobs: [{ command: 'node', args: ['-e', 'process.exit(0)'] }] },
+    { deploymentMs: 10_000 });
+  const previous = { schemaVersion: 1, sourceSha: 'd'.repeat(40), configSha256: 'e'.repeat(64), artifactSha256: 'f'.repeat(64) };
+  const publicReads: string[] = [];
+  let markersAfterPromotion = 0, revisionsAfterPromotion = 0;
+  const networkFixture = await network(async (request, response) => {
+    const path = request.url ?? '';
+    const signal = new AbortController().signal;
+    if (request.method === 'POST' && path.startsWith('/v10/projects/')) {
+      await value.transport.promote?.(candidate.deploymentId, signal);
+      response.writeHead(201); response.end(); return;
+    }
+    if (path.startsWith('/v4/aliases/') && value.promotions() === 0) {
+      response.end(JSON.stringify({ alias: 'fixture.example.invalid', projectId: candidate.projectId, deploymentId: 'dpl_previous' })); return;
+    }
+    const result = await value.transport.api(path, signal);
+    response.end(JSON.stringify(path.startsWith('/v9/projects/') ? { ...result as object,
+      ssoProtection: { deploymentType: 'all_except_custom_domains' } } : result));
+  }, async (request, response) => {
+    const url = new URL(`https://${request.headers.host}${request.url}`);
+    if (url.hostname === 'fixture.example.invalid') {
+      const isMarker = url.pathname === '/.well-known/forge-prebuilt.json';
+      if (!value.promotions() || (isMarker ? ++markersAfterPromotion : ++revisionsAfterPromotion) === 1) {
+        if (value.promotions()) publicReads.push(isMarker ? 'predecessor-marker' : 'predecessor-revision');
+        response.end(JSON.stringify(isMarker ? previous : { revision: previous.sourceSha })); return;
+      }
+      publicReads.push(isMarker ? 'target-marker' : 'target-revision');
+    }
+    response.end(JSON.stringify(await value.transport.buildInfo(url.href, new AbortController().signal)));
+  });
+  const options = { cwd: value.cwd, buildInfoHttp: networkFixture.http };
+  const staged = await preparePrebuiltRelease(options);
+  expect(staged, JSON.stringify(staged.error)).toMatchObject({ ok: true, prebuilt: { stagedPredecessorId: 'dpl_previous' } });
+  const { prebuilt, runId } = staged;
+  if (!prebuilt?.deploymentId || !runId) throw new Error('missing staged candidate');
+  const report = await runRelease({ ...options, command: 'publish', resumePrebuilt: { runId, sha: prebuilt.sourceSha,
+    configSha256: prebuilt.configSha256, artifactSha256: prebuilt.artifactSha256, deploymentId: prebuilt.deploymentId } });
+  expect(report, JSON.stringify({ error: report.error, publicReads })).toMatchObject({ ok: true,
+    prebuilt: { promotionVerified: true }, completion: { status: 'completed' }, processes: { status: 'closed' } });
+  expect(publicReads.slice(0, 5)).toEqual(['predecessor-marker', 'target-marker', 'predecessor-revision', 'target-marker', 'target-revision']);
+  expect(await value.creates()).toBe(1);
+  expect(networkFixture.providerRequests.filter(request => request.method === 'POST')).toHaveLength(1);
   await expect.poll(networkFixture.sockets).toBe(0);
 }, 300_000);
 

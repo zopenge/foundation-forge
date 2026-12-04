@@ -5,13 +5,15 @@ import type { PrebuiltMarkerCandidate, PrebuiltReleaseState, ReleaseConfig, Rele
 import type { CandidateMarkerHeaders } from './candidate-marker-auth.js';
 import { assertActive, record, ReleaseError } from './errors.js';
 import type { Execution } from './execution.js';
-import { matchesPrebuiltMarker, prebuiltMarkerPath } from './prebuilt-artifact.js';
+import { matchesPrebuiltMarker, parsePrebuiltMarker, prebuiltMarkerPath, type PrebuiltMarkerIdentity } from './prebuilt-artifact.js';
 import { request } from './vercel.js';
 import { prebuiltApiOnce } from './prebuilt-http.js';
 import { readBuildInfo } from './build-info-http.js';
 import { versionAliasOrigin } from './version-alias.js';
 
 const idPattern = /^dpl_[a-zA-Z0-9]{1,120}$/u;
+const predecessorMarkerRequestMs = 5000;
+const productionPropagationMs = 30_000;
 export function candidateId(value: unknown): string {
   if (typeof value !== 'string' || !idPattern.test(value)) throw new ReleaseError('DEPLOYMENT_SOURCE', { reason: 'DEPLOYMENT_ID' });
   return value;
@@ -72,6 +74,7 @@ export interface PrebuiltAccess {
   readonly observe?: <T>(signal: AbortSignal | undefined, deadline: number | undefined,
     operation: (access: PrebuiltAccess, signal: AbortSignal) => Promise<T>) => Promise<T>;
   readonly candidateMarker?: (url: string, candidate: PrebuiltMarkerCandidate, signal: AbortSignal | undefined, deadline: number) => Promise<unknown>;
+  readonly publicBuildInfo?: (url: string, signal: AbortSignal | undefined, timeoutMs: number) => Promise<unknown>;
   apiRead(path: string, signal: AbortSignal | undefined, deadline?: number): Promise<unknown>;
   aliasRead(adapter: VersionAliasTransport, hostname: string, signal: AbortSignal | undefined, deadline?: number): Promise<VersionAliasBinding | undefined>;
 }
@@ -116,7 +119,13 @@ async function readCandidateMarker(config: ReleaseConfig, url: string, candidate
 
   assertActive(signal);
   if (Date.now() >= deadline) throw new ReleaseError('AUTH_REQUIRED', { reason: 'CANDIDATE_MARKER_AUTH_TIMEOUT' });
-  const requestMs = requestLimit(config, deadline), requestDeadline = performance.now() + requestMs;
+  const value = await readNativeBuildInfo(config, url, signal, requestLimit(config, deadline), http, headers);
+  deploymentTimeRemaining(deadline);
+  return value;
+}
+async function readNativeBuildInfo(config: ReleaseConfig, url: string, signal: AbortSignal | undefined, requestMs: number,
+  http: NodeHttpTransportOptions | undefined, headers?: Headers): Promise<unknown> {
+  const requestDeadline = performance.now() + requestMs;
   const timeout = AbortSignal.timeout(requestMs);
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
   // 超时取消真实请求，并等待 HTTP transport 完成清理后再返回诊断。
@@ -124,7 +133,7 @@ async function readCandidateMarker(config: ReleaseConfig, url: string, candidate
     const value = await readBuildInfo(url, combined, config.limits.maxOutputBytes, http, headers);
     assertActive(signal);
     if (performance.now() >= requestDeadline) throw new ReleaseError('VERCEL_API', { reason: 'REQUEST_TIMEOUT' });
-    timeout.throwIfAborted(); deploymentTimeRemaining(deadline);
+    timeout.throwIfAborted();
     return value;
   } catch (error) {
     assertActive(signal);
@@ -149,6 +158,7 @@ export function createPrebuiltTransport(execution: Execution, config: ReleaseCon
     promote: (id, signal) => promotePrebuiltOnce(config, id, signal, apiHttp), ...(versionAlias ? { versionAlias } : {}) };
   const reads = (read: RequestObserver): PrebuiltAccess => ({
     transport, apiRead: (path, signal, deadline) => nativeApiRead(read, config, path, signal, deadline, apiHttp),
+    publicBuildInfo: (url, signal, timeoutMs) => readNativeBuildInfo(config, url, signal, timeoutMs, http),
     ...(candidateMarkerHeaders ? { candidateMarker: (url, candidate, signal, deadline) =>
       readCandidateMarker(config, url, candidate, candidateMarkerHeaders, http, signal, deadline) } : {}),
     aliasRead: (_adapter, hostname, signal, deadline) => nativeAliasRead(read, config, hostname, signal, deadline, apiHttp),
@@ -215,11 +225,18 @@ export class PrebuiltVerification {
     return deployment;
   }
   async marker(state: PrebuiltReleaseState, origin: string, deadline?: number): Promise<void> {
-    await this.assertMarker(state, origin, url => request(signal => this.transport.buildInfo(url, signal), this.requestMs(deadline), this.signal));
+    await this.assertMarker(state, origin, url => this.readPublicBuildInfo(url, this.requestMs(deadline)));
+  }
+  private readPublicBuildInfo(url: string, timeoutMs: number): Promise<unknown> {
+    return this.access.publicBuildInfo?.(url, this.signal, timeoutMs)
+      ?? request(signal => this.transport.buildInfo(url, signal), timeoutMs, this.signal);
+  }
+  private markerUrl(state: PrebuiltReleaseState, origin: string): string {
+    const url = new URL(prebuiltMarkerPath, origin); url.searchParams.set('artifact', state.artifactSha256);
+    return url.href;
   }
   private async assertMarker(state: PrebuiltReleaseState, origin: string, read: (url: string) => Promise<unknown>): Promise<void> {
-    const url = new URL(prebuiltMarkerPath, origin); url.searchParams.set('artifact', state.artifactSha256);
-    const value = record(await read(url.href));
+    const value = await read(this.markerUrl(state, origin));
     if (!matchesPrebuiltMarker(value, state)) throw new ReleaseError('ARTIFACT_CHANGED', { reason: 'REMOTE_MARKER' });
   }
   private async readyMarker(state: PrebuiltReleaseState, deployment: ReleaseDeployment, deadline: number): Promise<void> {
@@ -265,37 +282,76 @@ export class PrebuiltVerification {
       throw new ReleaseError('AUTH_REQUIRED', { reason: 'STAGED_CANDIDATE_PROTECTION' });
     return candidateId((await this.productionAlias(deadline)).deploymentId);
   }
+  async assertStagedPredecessor(state: PrebuiltReleaseState, captureMarker = false): Promise<PrebuiltMarkerIdentity | undefined> {
+    const predecessor = state.stagedPredecessorId;
+    if (!predecessor) return;
+    const deadline = Date.now() + this.config.limits.deploymentMs;
+    return this.observe(deadline, async read => {
+      if (await read.readStagedPredecessor(deadline) !== predecessor || state.deploymentId === predecessor)
+        throw new ReleaseError('RECOVERY_REQUIRED', { reason: 'STAGED_PRODUCTION_CHANGED' });
+      if (captureMarker) return read.capturePredecessorMarker(state, predecessor, deadline);
+    });
+  }
+  private async capturePredecessorMarker(state: PrebuiltReleaseState, predecessor: string, deadline: number): Promise<PrebuiltMarkerIdentity | undefined> {
+    // 使用独立查询参数，避免在切流前读取候选标记的 URL。
+    const url = new URL(prebuiltMarkerPath, this.config.vercel.productionUrl); url.searchParams.set('predecessor', predecessor);
+    const timeout = Math.min(this.requestMs(deadline), predecessorMarkerRequestMs);
+    try {
+      const previous = parsePrebuiltMarker(await this.readPublicBuildInfo(url.href, timeout));
+      if (previous?.sourceSha !== state.sourceSha) return previous;
+    } catch {
+      // 旧站可能还没有标记。采集失败时，切流仍执行原有的严格验证。
+      assertActive(this.signal);
+    }
+  }
   async alias(state: PrebuiltReleaseState, deadline = Date.now() + this.config.limits.deploymentMs): Promise<void> {
     await this.observe(deadline, read => read.confirmAlias(state, deadline));
   }
-  private async confirmAlias(state: PrebuiltReleaseState, deadline: number): Promise<void> {
+  private async confirmAlias(state: PrebuiltReleaseState, deadline: number, previous?: PrebuiltMarkerIdentity): Promise<ReleaseError | undefined> {
     const promotion = await this.promotion(state, deadline);
     if (promotion === 'failed') throw new ReleaseError('DEPLOYMENT_FAILED', { reason: 'PROMOTION_FAILED' });
     if (promotion !== 'succeeded') throw new ReleaseError('ALIAS_MISMATCH', { reason: 'PROMOTION_NOT_COMPLETE' });
     if ((await this.productionAlias(deadline)).deploymentId !== state.deploymentId) throw new ReleaseError('ALIAS_MISMATCH');
-    await this.marker(state, this.config.vercel.productionUrl, deadline);
+    const marker = await this.readPublicBuildInfo(this.markerUrl(state, this.config.vercel.productionUrl), this.requestMs(deadline));
+    if (!matchesPrebuiltMarker(marker, state)) {
+      const changed = new ReleaseError('ARTIFACT_CHANGED', { reason: 'REMOTE_MARKER' });
+      if (previous && matchesPrebuiltMarker(marker, previous)) return changed;
+      throw changed;
+    }
     const url = new URL(this.config.buildInfo.path, this.config.vercel.productionUrl); url.searchParams.set('revision', state.sourceSha);
-    const info = record(await request(signal => this.transport.buildInfo(url.href, signal), this.requestMs(deadline), this.signal));
-    if (info[this.config.buildInfo.revisionField] !== state.sourceSha) throw new ReleaseError('BUILD_REVISION');
+    const revision = record(await this.readPublicBuildInfo(url.href, this.requestMs(deadline)))[this.config.buildInfo.revisionField];
+    if (revision !== state.sourceSha) {
+      const mismatch = new ReleaseError('BUILD_REVISION');
+      if (previous && revision === previous.sourceSha) return mismatch;
+      throw mismatch;
+    }
   }
-  async waitAlias(state: PrebuiltReleaseState): Promise<void> {
+  async waitAlias(state: PrebuiltReleaseState, previous?: PrebuiltMarkerIdentity): Promise<void> {
     const deadline = Date.now() + this.config.limits.deploymentMs;
-    try { await this.observe(deadline, read => read.pollAlias(state, deadline)); }
+    try { await this.observe(deadline, read => read.pollAlias(state, deadline, previous)); }
     catch (error) {
       if (error instanceof ReleaseError && error.code === 'DEPLOYMENT_TIMEOUT') throw new ReleaseError('ALIAS_MISMATCH');
       throw error;
     }
   }
-  private async pollAlias(state: PrebuiltReleaseState, deadline: number): Promise<void> {
+  private async pollAlias(state: PrebuiltReleaseState, deadline: number, previous?: PrebuiltMarkerIdentity): Promise<void> {
+    let propagationDeadline: number | undefined, stale: ReleaseError | undefined;
     do {
-      try { await this.confirmAlias(state, deadline); return; } catch (error) {
+      try {
+        const limit = propagationDeadline ?? deadline;
+        const mismatch = await this.confirmAlias(state, limit, previous);
+        deploymentTimeRemaining(limit);
+        if (!mismatch) return;
+        stale = mismatch;
+        propagationDeadline ??= Math.min(deadline, Date.now() + productionPropagationMs);
+      } catch (error) {
         assertActive(this.signal);
         if (error instanceof ReleaseError && error.code === 'DEPLOYMENT_TIMEOUT') break;
-        if (!(error instanceof ReleaseError) || error.code !== 'ALIAS_MISMATCH') throw error;
+        if (stale || !(error instanceof ReleaseError) || error.code !== 'ALIAS_MISMATCH') throw error;
       }
-      const remaining = deadline - Date.now(); if (remaining <= 0) break;
+      const remaining = (propagationDeadline ?? deadline) - Date.now(); if (remaining <= 0) break;
       await this.pause(remaining);
-    } while (Date.now() < deadline);
-    throw new ReleaseError('ALIAS_MISMATCH');
+    } while (Date.now() < (propagationDeadline ?? deadline));
+    throw stale ?? new ReleaseError('ALIAS_MISMATCH');
   }
 }
