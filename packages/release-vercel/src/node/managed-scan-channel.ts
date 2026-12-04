@@ -7,6 +7,7 @@ type FilesystemResult<T> = T | Promise<T>;
 export interface ManagedScanFilesystem {
   lstat(path: string): FilesystemResult<Stats>;
   lstat(path: string, options: { bigint: true }): FilesystemResult<BigIntStats>;
+  readFileHint?(path: string): number | Stats;
   realpath(path: string): FilesystemResult<string>;
   readlink(path: string): FilesystemResult<string>;
   statfs(path: string, options: { bigint: true }): FilesystemResult<BigIntStatsFs>;

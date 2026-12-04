@@ -5,8 +5,9 @@ import { performance } from 'node:perf_hooks';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
-import { assertPathChain, measureManagedUsageOnce } from '../src/node/managed-io.js';
+import { assertPathChain, measureManagedUsageOnce, scanManagedUsage } from '../src/node/managed-io.js';
 import { LinuxManagedScanner } from '../src/node/managed-scan-client.js';
+import { linuxScanFilesystem } from '../src/node/managed-scan-filesystem.js';
 import { managedBudgetFixture } from './helpers/managed-budget-fixture.js';
 
 const execute = promisify(execFile);
@@ -71,6 +72,14 @@ describe.skipIf(process.platform !== 'linux')('Linux managed scan', () => {
       for (const mode of ['async', 'isolated', 'isolated', 'async', 'async', 'isolated', 'isolated', 'async'] as const) {
         const started = performance.now();
         const result = mode === 'async' ? await measureManagedUsageOnce(fixture.paths) : await scanner.scan(fixture.paths);
+        samples.push({ mode, ms: Math.round(performance.now() - started), bytes: result.bytes });
+      }
+      const fullMetadata = { ...linuxScanFilesystem };
+      delete fullMetadata.readFileHint;
+      for (const mode of ['full-metadata', 'file-size', 'file-size', 'full-metadata', 'full-metadata', 'file-size'] as const) {
+        const started = performance.now();
+        const result = await scanManagedUsage(fixture.paths, undefined, undefined,
+          mode === 'full-metadata' ? fullMetadata : linuxScanFilesystem);
         samples.push({ mode, ms: Math.round(performance.now() - started), bytes: result.bytes });
       }
       expect(new Set(samples.map(sample => sample.bytes)).size).toBe(1);
