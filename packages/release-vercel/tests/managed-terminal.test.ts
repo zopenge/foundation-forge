@@ -128,8 +128,8 @@ async function assertQueuedScopeCancellation(mode: 'external' | 'budget' | 'time
   let cleaning = false;
   if (mode === 'budget') {
     const sample = f.session.budget.sample.bind(f.session.budget); let samples = 0;
-    vi.spyOn(f.session.budget, 'sample').mockImplementation(async () => {
-      if (cleaning || ++samples !== 2) return sample();
+    vi.spyOn(f.session.budget, 'sample').mockImplementation(async (...args) => {
+      if (cleaning || ++samples !== 2) return sample(...args);
       // 只注入周期观察错误；取消与原生停止继续走真实 BudgetMonitor/runner 链。
       await new Promise<never>((_accept, reject) => { failSample = () => reject(budgetFailure); enteredSample(); });
     });

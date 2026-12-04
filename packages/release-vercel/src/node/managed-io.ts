@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { FileIdentity, ManagedPaths, MetadataFile } from './managed-state-contracts.js';
+import type { FileIdentity, ManagedPaths, MeasureManagedUsage, MetadataFile } from './managed-state-contracts.js';
 import { record, ReleaseError } from './errors.js';
 import type { ManagedScanFilesystem, ManagedUsageProgress } from './managed-scan-channel.js';
 import { timeManagedObservation } from './managed-timing.js';
@@ -325,11 +325,11 @@ export async function measureManagedUsage(paths: ManagedPaths, signal?: AbortSig
   }
 }
 export async function atomicJson(path: string, value: unknown, maxBytes: number, paths: ManagedPaths, guard: () => Promise<void>, maxTotal: number, minFree: number,
-  beforeCommit?: (prepared: MetadataFile) => Promise<void>): Promise<void> {
+  beforeCommit?: (prepared: MetadataFile) => Promise<void>, measure?: MeasureManagedUsage): Promise<void> {
   const bytes = Buffer.from(`${JSON.stringify(value)}\n`, 'utf8');
   if (bytes.length > maxBytes) throw new ReleaseError('BUDGET_EXCEEDED', { reason: 'METADATA_LIMIT' });
   await guard();
-  const usage = await measureManagedUsage(paths);
+  const usage = await (measure ? measure() : measureManagedUsage(paths));
   // 原文件与原子替换的临时文件会短暂共存，按写入峰值准入。
   if (usage.bytes + bytes.length > maxTotal || usage.freeBytes - bytes.length < minFree) throw new ReleaseError('BUDGET_EXCEEDED', { reason: 'METADATA_ADMISSION' });
   const temporary = resolve(dirname(path), `.${path.slice(dirname(path).length + 1)}.next`);

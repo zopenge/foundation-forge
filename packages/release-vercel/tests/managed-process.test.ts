@@ -8,6 +8,7 @@ import { closeFixtureIdentity } from './helpers/close-fixture-process.js';
 import type { ManagedSession } from '../src/node/managed-session-contracts.js';
 import { inspectManagedRecovery } from '../src/node/managed-recovery.js';
 import { ReleaseError } from '../src/node/errors.js';
+import { withManagedTiming } from '../src/node/managed-timing.js';
 
 const fixtures: Awaited<ReturnType<typeof managedFixture>>[] = [];
 const sessions: ManagedSession[] = [];
@@ -56,6 +57,21 @@ it('journals identity before a short real command runs and proves foreground clo
   expect(f.session.budget.summary().sampleCount).toBeGreaterThanOrEqual(2);
   await f.slot.lock.release();
 });
+it.skipIf(process.platform !== 'linux')('shares Linux intent, identified and stopped journal scans with their admissions', async () => {
+  const f = await fixture(), startingSamples = f.session.budget.summary().sampleCount;
+  const timing = await withManagedTiming(async timeline => {
+    await f.session.execution.run('shared-journal', { command: 'node', args: ['-e',
+      'const c=JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")).processes[0];if(c.status!=="identified"||!c.scope||!c.identity)process.exit(55)',
+      f.slot.paths.statePath] }, 'CHECK_FAILED');
+    await f.session.assertClosed();
+    return timeline.snapshot();
+  });
+  expect(timing.journal.observations).toBe(4);
+  // 唯一独立日志扫描属于 spawned；监控期间额外采样同时计入两种计数。
+  expect(timing.disk.observations - (f.session.budget.summary().sampleCount - startingSamples)).toBe(1);
+  expect((await f.slot.store.read())?.processes[0]).toMatchObject({ status: 'closed', observationComplete: true });
+  await f.slot.lock.release();
+});
 it('protects operation metadata from inherited environment values', async () => {
   const inherited = process.env.FORGE_RELEASE_COMMAND; process.env.FORGE_RELEASE_COMMAND = 'publish';
   try {
@@ -73,12 +89,12 @@ it('does not execute a job when its lock was replaced before launch', async () =
 it.each(['journal-failure', 'lock-replaced'])('never authorizes the real job after scope-ready with %s', async mode => {
   const f = await fixture(), marker = resolve(f.slot.paths.slotRoot, 'forbidden-after-ready');
   const write = f.slot.store.writeState.bind(f.slot.store);
-  vi.spyOn(f.slot.store, 'writeState').mockImplementation(async (state, beforeCommit) => {
+  vi.spyOn(f.slot.store, 'writeState').mockImplementation(async (state, beforeCommit, measure) => {
     if (state.processes.some(command => command.status === 'identified')) {
       if (mode === 'journal-failure') throw Error('fixture journal unavailable');
-      await write(state, beforeCommit); await writeFile(f.slot.paths.lockPath, 'replacement'); return;
+      await write(state, beforeCommit, measure); await writeFile(f.slot.paths.lockPath, 'replacement'); return;
     }
-    await write(state, beforeCommit);
+    await write(state, beforeCommit, measure);
   });
   await expect(f.session.execution.run('never-authorized', { command: 'node', args: ['-e', 'require("node:fs").writeFileSync(process.argv[1],"bad")', marker] }, 'CHECK_FAILED')).rejects.toThrow();
   await expect(readFile(marker)).rejects.toMatchObject({ code: 'ENOENT' });
@@ -92,7 +108,7 @@ it.each(['journal-failure', 'lock-replaced'])('never authorizes the real job aft
 it.each(['EBUSY', 'EPERM', 'SECRETCODE'])('preserves only known lifecycle failure codes without exposing messages: %s', async code => {
   const f = await fixture(), write = f.slot.store.writeState.bind(f.slot.store);
   const writes: Array<{ statuses: readonly string[]; injected: boolean; causeCode?: string }> = [];
-  vi.spyOn(f.slot.store, 'writeState').mockImplementation(async (state, beforeCommit) => {
+  vi.spyOn(f.slot.store, 'writeState').mockImplementation(async (state, beforeCommit, measure) => {
     const call: (typeof writes)[number] = { statuses: state.processes.map(command => command.status), injected: false };
     writes.push(call);
     if (state.processes.some(command => command.status === 'closed')) {
@@ -100,7 +116,7 @@ it.each(['EBUSY', 'EPERM', 'SECRETCODE'])('preserves only known lifecycle failur
       throw Object.assign(new Error('token=fixture-private'), { code,
         ...(code === 'EPERM' ? { syscall: 'rename', path: f.slot.paths.statePath } : {}) });
     }
-    try { await write(state, beforeCommit); }
+    try { await write(state, beforeCommit, measure); }
     catch (error) {
       if (error instanceof Error && 'code' in error && typeof error.code === 'string') call.causeCode = error.code;
       throw error;
@@ -122,13 +138,13 @@ it.each(['EBUSY', 'EPERM', 'SECRETCODE'])('preserves only known lifecycle failur
 it('keeps the queued first failure when a retained atomic file blocks later journal writes', async () => {
   const f = await fixture(), write = f.slot.store.writeState.bind(f.slot.store);
   let failed = false;
-  vi.spyOn(f.slot.store, 'writeState').mockImplementation(async (state, beforeCommit) => {
+  vi.spyOn(f.slot.store, 'writeState').mockImplementation(async (state, beforeCommit, measure) => {
     if (!failed && state.processes.some(command => command.status === 'identified')) {
       failed = true;
       await writeFile(resolve(f.slot.paths.slotRoot, '.state.json.next'), 'retained first failure');
       throw Object.assign(new Error('private first failure'), { code: 'EBUSY' });
     }
-    await write(state, beforeCommit);
+    await write(state, beforeCommit, measure);
   });
   const marker = resolve(f.slot.paths.slotRoot, 'must-not-run');
   await expect(f.session.execution.run('first-failure', { command: 'node', args: ['-e', 'require("node:fs").writeFileSync(process.argv[1],"bad")', marker] }, 'CHECK_FAILED'))

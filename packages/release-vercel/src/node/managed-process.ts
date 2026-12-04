@@ -2,14 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { basename, resolve } from 'node:path';
 import type { CommandObserver, CommandRunner, CommandSpec, RunningCommand } from '@openge/forge-command-runner';
 import type { ExecutionLifecycle, ExecutionResult } from './execution-lifecycle.js';
-import type { ManagedCommand, ManagedState } from './managed-state-contracts.js';
+import type { ManagedCommand, ManagedState, MeasureManagedUsage } from './managed-state-contracts.js';
 import type { ManagedSession } from './managed-session-contracts.js';
 import type { ManagedSlot } from './managed-slot-contracts.js';
 import type { ReleaseStep } from '../contracts.js';
 import { assertActive, record, ReleaseError } from './errors.js';
 import { within } from './managed-io.js';
 import { assertManagedPaths } from './managed-paths.js';
-import { BudgetMonitor } from './managed-budget.js';
+import { BudgetMonitor, type BudgetRunBoundary } from './managed-budget.js';
 import { foregroundGitArguments } from './execution.js';
 import { createManagedExecution } from './managed-execution.js';
 import { assertNoGitContext, isolatedGitEnvironment } from './git-context.js';
@@ -64,11 +64,11 @@ class ManagedProcess implements ExecutionLifecycle {
   private requestActive = false;
   private commandStarts = 0;
   constructor(readonly slot: ManagedSlot, readonly state: ManagedState, readonly budget: BudgetMonitor, readonly stagePrebuilt: boolean) {}
-  async persist(): Promise<void> {
+  async persist(measure?: MeasureManagedUsage): Promise<void> {
     enterManagedStage(this.state.stage);
     await timeManagedObservation('journal', async () => {
       await this.terminal?.assertOwned();
-      await this.slot.store.writeState(this.state, async prepared => { await this.terminal?.prepareState(prepared); });
+      await this.slot.store.writeState(this.state, async prepared => { await this.terminal?.prepareState(prepared); }, measure);
       await this.terminal?.acceptState(this.state);
     });
   }
@@ -89,38 +89,24 @@ class ManagedProcess implements ExecutionLifecycle {
     if (!restored.state.processes.every(hasVerifiedManagedStop)) throw new ReleaseError('PROCESS_STATE_UNKNOWN');
   }
   async observeCheckout<T>(operation: () => Promise<T>, signal?: AbortSignal): Promise<T> {
-    if (this.observation || this.startingObservation || this.requestActive) throw new ReleaseError('PROCESS_STATE_UNKNOWN', { reason: 'OBSERVATION_NESTED' });
+    if (this.observation || this.startingObservation || this.requestActive || (process.platform === 'linux' && this.commandStarts))
+      throw new ReleaseError('PROCESS_STATE_UNKNOWN', { reason: 'OBSERVATION_NESTED' });
     this.startingObservation = true;
     const command: ManagedCommand = { id: randomUUID(), name: 'checkout-frozen', kind: 'checkout-observation',
       plan: checkoutObservationPlan(this.slot.source), observations: [], status: 'intent', descendants: [], observationComplete: false };
     const batch: CheckoutObservation = { command, executing: false, closing: false };
-    let terminal: TerminalWriter;
+    const shareBoundary = process.platform === 'linux';
+    let terminal: TerminalWriter, intentPersisted = false;
     try {
       await this.guard(); await this.assertClosed();
       terminal = await createTerminalWriter(this.slot, this.state, command); this.terminal = terminal;
-      this.state.processes.push(command); await this.persist();
+      this.state.processes.push(command);
+      if (!shareBoundary) { await this.persist(); intentPersisted = true; }
       this.observation = batch;
     } finally { this.startingObservation = false; }
     let value: T | undefined, failed = false, failure: unknown, budgetFailure: ReleaseError | undefined;
-    try {
-      await this.budget.run(async monitoredSignal => {
-        batch.signal = monitoredSignal;
-        try {
-          assertActive(monitoredSignal);
-          value = await operation();
-          if (command.observations?.length !== command.plan?.length) throw new ReleaseError('PROCESS_STATE_UNKNOWN', { reason: 'OBSERVATION_INCOMPLETE' });
-        } catch (error) { failed = true; failure = error; throw error; }
-        finally { batch.closing = true; }
-      }, signal);
-    } catch (error) {
-      if (error instanceof ReleaseError && ['BUDGET_UNKNOWN', 'BUDGET_EXCEEDED'].includes(error.code)) budgetFailure = error;
-      if (!failed || batch.signal?.aborted && budgetFailure) {
-        failed = true; failure = error;
-      }
-    }
-    batch.closing = true;
-    const deadline = isObservationDeadline(budgetFailure) ? budgetFailure : undefined;
-    try { try {
+    const closeObservation = async () => { try {
+      const deadline = isObservationDeadline(budgetFailure) ? budgetFailure : undefined;
       const observations = command.observations ?? [];
       command.status = observations.length === command.plan?.length && observations.every(hasVerifiedManagedClosure) ? 'closed' : 'stopped';
       command.observationComplete = true;
@@ -136,12 +122,32 @@ class ManagedProcess implements ExecutionLifecycle {
         command.status = 'unknown'; command.observationComplete = false;
         try { await this.persist(); } catch { /* 耐久意图保留 UNKNOWN，不用内存停止事实解锁。 */ }
       }
-      if (!failed) throw deadline ?? lifecycleError(error, 'OBSERVATION_COMMIT_FAILED', command.name);
+      if (!failed) throw isObservationDeadline(budgetFailure) ? budgetFailure : lifecycleError(error, 'OBSERVATION_COMMIT_FAILED', command.name);
       // 原解析、权限或取消错误优先；无批次证明时状态仍然未知。
-    }
-    if (failed) throw failure;
-    if (deadline) throw deadline;
-    return value as T;
+    } };
+    try {
+      try {
+        await this.budget.run(async monitoredSignal => {
+          batch.signal = monitoredSignal;
+          try {
+            assertActive(monitoredSignal);
+            value = await operation();
+            if (command.observations?.length !== command.plan?.length) throw new ReleaseError('PROCESS_STATE_UNKNOWN', { reason: 'OBSERVATION_INCOMPLETE' });
+          } catch (error) { failed = true; failure = error; throw error; }
+          finally { batch.closing = true; }
+        }, signal, shareBoundary ? { begin: async measure => {
+          await this.persist(measure);
+          intentPersisted = true;
+        } } : undefined);
+      } catch (error) {
+        if (error instanceof ReleaseError && ['BUDGET_UNKNOWN', 'BUDGET_EXCEEDED'].includes(error.code)) budgetFailure = error;
+        if (!failed || batch.signal?.aborted && budgetFailure) { failed = true; failure = error; }
+      }
+      batch.closing = true;
+      if (intentPersisted) await closeObservation();
+      if (failed) throw failure;
+      if (isObservationDeadline(budgetFailure)) throw budgetFailure;
+      return value as T;
     } finally { this.observation = undefined; }
   }
   /** HTTP 自持有连接；只复用管理门禁和预算，不生成虚构的进程意图或关闭证明。 */
@@ -159,7 +165,8 @@ class ManagedProcess implements ExecutionLifecycle {
     } finally { this.requestActive = false; }
   }
   async execute(runner: CommandRunner, name: string, spec: CommandSpec, observer?: CommandObserver): Promise<ExecutionResult> {
-    if (this.startingObservation || this.requestActive) throw new ReleaseError('PROCESS_STATE_UNKNOWN', { reason: 'OBSERVATION_NESTED' });
+    if (this.startingObservation || this.requestActive || (process.platform === 'linux' && !this.observation && this.commandStarts))
+      throw new ReleaseError('PROCESS_STATE_UNKNOWN', { reason: 'OBSERVATION_NESTED' });
     // 第一次异步准入前预约，HTTP 不能在命令意图尚未入列时抢占同一预算。
     this.commandStarts++;
     try { return await this.executeCommand(runner, name, spec, observer); }
@@ -183,10 +190,15 @@ class ManagedProcess implements ExecutionLifecycle {
     const binding = `${this.state.runId}:${command.id}:${randomUUID()}`;
     const terminal = batch ? this.terminal : await createTerminalWriter(this.slot, this.state, command);
     if (!terminal) throw new ReleaseError('PROCESS_STATE_UNKNOWN', { reason: 'OBSERVATION_TERMINAL' });
+    const shareBoundary = !batch && process.platform === 'linux';
+    let intentPersisted = false;
     if (batch) batch.command.observations?.push(command);
-    else { this.terminal = terminal; this.state.processes.push(command); await this.persist(); }
+    else {
+      this.terminal = terminal; this.state.processes.push(command);
+      if (!shareBoundary) { await this.persist(); intentPersisted = true; }
+    }
     let admitted = false;
-    const execute = async (signal: AbortSignal): Promise<ExecutionResult> => {
+    const execute = async (signal: AbortSignal, boundary?: BudgetRunBoundary): Promise<ExecutionResult> => {
       admitted = true;
       const failed = new AbortController(), combined = AbortSignal.any([signal, failed.signal]);
       let failure: unknown, running: RunningCommand | undefined;
@@ -230,8 +242,12 @@ class ManagedProcess implements ExecutionLifecycle {
             // 取消只禁止放行 argv；已收到的绑定事实仍供真实关闭结果核验，不据此放行执行。
             if (combined.aborted || requestedTermination) return;
             await timing.measure('guard', () => this.guard());
-            if (!batch) await timing.measure('budget', () => this.budget.sample(timing.budget));
-            await timing.measure('identified-journal', async () => { if (batch) await terminal?.assertOwned(); else await this.persist(); });
+            if (boundary) await timing.measure('identified-journal', () =>
+              this.budget.admitJournal(measure => this.persist(measure), timing.budget, sample => timing.measure('budget', sample)));
+            else {
+              if (!batch) await timing.measure('budget', () => this.budget.sample(timing.budget));
+              await timing.measure('identified-journal', async () => { if (batch) await terminal.assertOwned(); else await this.persist(); });
+            }
             // 写入、预算和所有权任一步失败都不放行真实 argv。
             await timing.measure('guard', () => this.guard());
             // 命令自身的期限不会撤销 combined；超时后的队列仍需收尾，但不能再放行 argv。
@@ -256,7 +272,8 @@ class ManagedProcess implements ExecutionLifecycle {
         if (!batch && hasVerifiedManagedStop(command)) command.terminalSha256 = await terminal.write(command);
         if (failure !== undefined) throw lifecycleError(failure, 'JOURNAL_FAILED', name, undefined, timing.snapshot());
         phase = 'closed-state';
-        if (!batch) await this.persist();
+        if (boundary && hasVerifiedManagedStop(command)) await boundary.finish(measure => this.persist(measure));
+        else if (!batch) await this.persist();
         if (!hasVerifiedManagedStop(command)) throw new ReleaseError('PROCESS_STATE_UNKNOWN', { reason: 'CLOSURE_UNPROVEN', commandId: command.id, step: name,
           termination: result.terminationReason, exitCode: result.exitCode, identified: !!command.identity,
           ...(result.ownedScope ? { scopeReason: result.ownedScope.reason, empty: result.ownedScope.empty } : {}),
@@ -268,16 +285,22 @@ class ManagedProcess implements ExecutionLifecycle {
         if (batch ? !hasVerifiedManagedStop(command) : !command.terminalSha256) {
           command.status = 'unknown'; command.observationComplete = false; delete command.notStarted;
         }
-        if (!batch) try { await this.persist(); } catch { /* 最后已持久化的意图仍不是关闭证明，不能释放槽。 */ }
+        if (!batch && (!boundary || !isObservationDeadline(error))) try { await this.persist(); } catch { /* 最后已持久化的意图仍不是关闭证明，不能释放槽。 */ }
         throw lifecycleError(error, 'PROCESS_LIFECYCLE_FAILED', name, phase);
       }
     };
     // 固定的只读 Git 子项共享整批的持续预算采样。其它命令仍独立准入并在启动前刷新预算。
     try {
-      if (!batch?.signal) return await this.budget.run(execute, spec.signal);
+      if (!batch?.signal) {
+        if (!shareBoundary) return await this.budget.run(signal => execute(signal), spec.signal);
+        return await this.budget.run(execute, spec.signal, { begin: async measure => {
+          await this.persist(measure);
+          intentPersisted = true;
+        } });
+      }
       return await execute(spec.signal ? AbortSignal.any([batch.signal, spec.signal]) : batch.signal);
     } catch (error) {
-      if (error instanceof ReleaseError && ['BUDGET_UNKNOWN', 'BUDGET_EXCEEDED'].includes(error.code) && !admitted) {
+      if (error instanceof ReleaseError && ['BUDGET_UNKNOWN', 'BUDGET_EXCEEDED'].includes(error.code) && !admitted && intentPersisted) {
         witnessNoStart(command, binding, 'budget-before-runner');
         if (!batch) {
           try {

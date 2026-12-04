@@ -7,7 +7,7 @@ import { BudgetMonitor, observeBudget } from '../src/node/managed-budget.js';
 import { managedBudgetFixture } from './helpers/managed-budget-fixture.js';
 import type { ManagedSourceConfig } from '../src/contracts.js';
 import { ReleaseError } from '../src/node/errors.js';
-import { measureManagedUsage, measureManagedUsageOnce } from '../src/node/managed-io.js';
+import { atomicJson, measureManagedUsage, measureManagedUsageOnce } from '../src/node/managed-io.js';
 
 const fixtures: Awaited<ReturnType<typeof managedBudgetFixture>>[] = [];
 afterEach(async () => { for (const f of fixtures.splice(0)) await f.dispose(); });
@@ -101,6 +101,45 @@ it('restarts the whole observation after a transient directory entry disappears'
     return measureManagedUsage(paths, signal);
   });
   expect(attempts).toBe(2); expect(observed.bytes).toBeGreaterThan(0); await f.lock.release();
+});
+
+it('uses one fresh walk at each closed journal boundary and rejects growth before the closure write', async () => {
+  const f = await fixture();
+  const before = await observeBudget(f.paths, f.limits);
+  const config = { ...f.limits, maxBytes: before.bytes + 1024 };
+  const monitor = new BudgetMonitor(f.paths, config);
+  await expect(monitor.sample(undefined, { measured: before })).rejects.toMatchObject({ code: 'BUDGET_UNKNOWN' });
+  const journal = resolve(f.paths.slotRoot, 'fixture-journal');
+  const write = (state: string) => (admit: () => Promise<{ bytes: number; freeBytes: number }>) =>
+    atomicJson(journal, { state }, 512, f.paths, () => f.lock.assertOwned(), config.maxBytes, config.minFreeBytes, undefined, admit);
+  await monitor.run(async (_signal, boundary) => {
+    expect(JSON.parse(await readFile(journal, 'utf8'))).toEqual({ state: 'intent' });
+    await boundary.finish(write('closed'));
+  }, undefined, { begin: write('intent') });
+  expect(monitor.summary().sampleCount).toBe(2);
+  expect(JSON.parse(await readFile(journal, 'utf8'))).toEqual({ state: 'closed' });
+
+  await expect(monitor.run(async (_signal, boundary) => {
+    await writeFile(resolve(f.paths.slotRoot, 'payload'), Buffer.alloc(2048));
+    await boundary.finish(write('over-budget closure'));
+  }, undefined, { begin: write('second intent') })).rejects.toMatchObject({ code: 'BUDGET_EXCEEDED' });
+  expect(JSON.parse(await readFile(journal, 'utf8'))).toEqual({ state: 'second intent' });
+  await f.lock.release();
+});
+
+it('applies the temporary journal bytes limit before starting a shared admitted operation', async () => {
+  const f = await fixture();
+  const before = await observeBudget(f.paths, f.limits);
+  const config = { ...f.limits, maxBytes: before.bytes + 16 };
+  const monitor = new BudgetMonitor(f.paths, config), path = resolve(f.paths.slotRoot, 'fixture-journal');
+  let started = false;
+  await expect(monitor.run(async () => { started = true; }, undefined, {
+    begin: measure => atomicJson(path, { state: 'large intent' }, 512, f.paths, () => f.lock.assertOwned(),
+      config.maxBytes, config.minFreeBytes, undefined, measure),
+  })).rejects.toMatchObject({ code: 'BUDGET_EXCEEDED', details: { reason: 'METADATA_ADMISSION' } });
+  expect(started).toBe(false);
+  await expect(readFile(path)).rejects.toMatchObject({ code: 'ENOENT' });
+  await f.lock.release();
 });
 
 it('separates a queued budget observation from its own directory scan time', async () => {

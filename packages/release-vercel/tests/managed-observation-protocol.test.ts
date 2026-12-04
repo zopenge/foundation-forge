@@ -113,10 +113,10 @@ it('组件：批次已核验停止时，终态预算超时仍返回原失败并�
   const journal = vi.spyOn(slot.store, 'writeState');
   const sample = session.budget.sample.bind(session.budget);
   const deadline = new ReleaseError('BUDGET_UNKNOWN', { reason: 'OBSERVATION_DEADLINE' });
-  vi.spyOn(session.budget, 'sample').mockImplementation(async () => {
+  vi.spyOn(session.budget, 'sample').mockImplementation(async (...args) => {
     const batch = session.state.processes.at(-1);
     if (batch?.observations?.length === 5 && batch.observations.every(hasVerifiedManagedClosure)) throw deadline;
-    await sample();
+    await sample(...args);
   });
   entry.unknown = true;
   await expect(assertCheckoutFrozen(session)).rejects.toBe(deadline);
@@ -135,10 +135,10 @@ it('组件：终态预算发现硬错误时仍拒绝完成状态', async () => {
   const { session, entry } = await prepared();
   const sample = session.budget.sample.bind(session.budget);
   const hard = new ReleaseError('BUDGET_UNKNOWN', { reason: 'EXTERNAL_LINK' });
-  vi.spyOn(session.budget, 'sample').mockImplementation(async () => {
+  vi.spyOn(session.budget, 'sample').mockImplementation(async (...args) => {
     const observations = session.state.processes.at(-1)?.observations;
     if (observations?.length === 5 && observations.every(hasVerifiedManagedClosure)) throw hard;
-    await sample();
+    await sample(...args);
   });
   entry.unknown = true;
   await expect(assertCheckoutFrozen(session)).rejects.toBe(hard);

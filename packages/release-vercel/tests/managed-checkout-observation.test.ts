@@ -7,6 +7,7 @@ import { hasVerifiedManagedClosure, hasVerifiedManagedStop } from '../src/node/m
 import { openManagedSlot } from '../src/node/managed-paths.js';
 import { createManagedSession } from '../src/node/managed-process.js';
 import { parseManagedState } from '../src/node/managed-state.js';
+import { withManagedTiming } from '../src/node/managed-timing.js';
 import { ReleaseError } from '../src/node/errors.js';
 import { commandComponentSession } from './helpers/component-session.js';
 import { committedFixtureSource } from './helpers/committed-fixture-source.js';
@@ -44,9 +45,15 @@ afterEach(async () => {
 
 it('persists one checkout observation batch while proving all five real query scopes closed', { timeout: 120_000 }, async () => {
   const { session } = await prepared(), before = session.state.processes.length;
+  const samples = session.budget.summary().sampleCount;
   const monitor = vi.spyOn(BudgetMonitor.prototype, 'run');
-  await assertCheckoutFrozen(session);
+  const timing = await withManagedTiming(async current => {
+    await assertCheckoutFrozen(session);
+    return current.snapshot();
+  });
   expect(monitor).toHaveBeenCalledTimes(1);
+  expect(timing.journal.observations).toBe(2);
+  expect(timing.disk.observations - (session.budget.summary().sampleCount - samples)).toBe(process.platform === 'linux' ? 1 : 2);
   const records = session.state.processes.slice(before);
   expect(records).toHaveLength(1);
   expect(records[0]).toMatchObject({ kind: 'checkout-observation', name: 'checkout-frozen', status: 'closed', observationComplete: true });

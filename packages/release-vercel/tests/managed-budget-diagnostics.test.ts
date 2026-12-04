@@ -91,9 +91,9 @@ it('retains a real command failure context when a later budget observation is un
   const f = await managedSessionFixture(); fixtures.push(f); await mkdir(f.slot.paths.checkoutRoot);
   const session = await createManagedSession(f.slot, 'check'), sample = session.budget.sample.bind(session.budget);
   sessions.push(session);
-  vi.spyOn(session.budget, 'sample').mockImplementation(async () => {
+  vi.spyOn(session.budget, 'sample').mockImplementation(async (...args) => {
     if (session.state.processes.at(-1)?.closure?.exitCode === 23) throw new ReleaseError('BUDGET_UNKNOWN', { reason: 'OBSERVATION_DEADLINE' });
-    await sample();
+    await sample(...args);
   });
   await expect(session.execution.run('failed-before-final-sample', { command: 'node', args: ['-e', 'process.exit(23)'] }, 'CHECK_FAILED'))
     .rejects.toMatchObject({ code: 'BUDGET_UNKNOWN', details: { reason: 'OBSERVATION_DEADLINE',
@@ -106,9 +106,9 @@ it('preserves a real timeout and its observed outcome when the final budget obse
   const f = await managedSessionFixture(); fixtures.push(f); await mkdir(f.slot.paths.checkoutRoot);
   const session = await createManagedSession(f.slot, 'check'), sample = session.budget.sample.bind(session.budget);
   sessions.push(session);
-  vi.spyOn(session.budget, 'sample').mockImplementation(async () => {
+  vi.spyOn(session.budget, 'sample').mockImplementation(async (...args) => {
     if (session.state.processes.at(-1)?.closure?.requestedTermination === 'timeout') throw new ReleaseError('BUDGET_UNKNOWN', { reason: 'OBSERVATION_DEADLINE' });
-    await sample();
+    await sample(...args);
   });
   const marker = resolve(f.slot.paths.checkoutRoot, 'timeout-payload');
   await expect(session.execution.run('timeout-before-final-sample', { command: 'node', timeoutMs: 10_000,

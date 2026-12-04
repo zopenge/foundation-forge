@@ -64,7 +64,7 @@ it('keeps an unstarted intent unknown when its independent proof cannot be commi
   const f = await managedSessionFixture(); fixtures.push(f); await mkdir(f.slot.paths.checkoutRoot);
   const session = await createManagedSession(f.slot, 'check');
   const controller = new AbortController(), sample = session.budget.sample.bind(session.budget);
-  vi.spyOn(session.budget, 'sample').mockImplementationOnce(async () => { await sample(); controller.abort(); });
+  vi.spyOn(session.budget, 'sample').mockImplementationOnce(async (...args) => { await sample(...args); controller.abort(); });
   const rename = filesystem.rename, terminalPath = resolve(f.slot.paths.slotRoot, 'terminal.json');
   vi.spyOn(filesystem, 'rename').mockImplementation(async (from, to) => {
     if (String(to) === terminalPath) throw Object.assign(new Error('private proof rename failure'), { code: 'EBUSY' });
@@ -83,11 +83,11 @@ it('restores a sealed non-start witness without rewriting an interrupted ordinar
   const f = await managedSessionFixture(); fixtures.push(f); await mkdir(f.slot.paths.checkoutRoot);
   const session = await createManagedSession(f.slot, 'check');
   const controller = new AbortController(), sample = session.budget.sample.bind(session.budget);
-  vi.spyOn(session.budget, 'sample').mockImplementationOnce(async () => { await sample(); controller.abort(); });
+  vi.spyOn(session.budget, 'sample').mockImplementationOnce(async (...args) => { await sample(...args); controller.abort(); });
   const writeState = f.slot.store.writeState.bind(f.slot.store);
-  vi.spyOn(f.slot.store, 'writeState').mockImplementation(async (state, beforeCommit) => {
+  vi.spyOn(f.slot.store, 'writeState').mockImplementation(async (state, beforeCommit, measure) => {
     if (state.processes.at(-1)?.status === 'stopped') throw Object.assign(new Error('interrupted state commit'), { code: 'EBUSY' });
-    await writeState(state, beforeCommit);
+    await writeState(state, beforeCommit, measure);
   });
   await expect(session.execution.run('state-interrupted', { command: 'node', args: ['-e', 'process.exit(0)'] },
     'CHECK_FAILED', undefined, controller.signal)).rejects.toMatchObject({ code: 'PROCESS_STATE_UNKNOWN' });
@@ -128,7 +128,7 @@ it('durably records cancellation after intent but before runner invocation witho
   const f = await managedSessionFixture(); fixtures.push(f); await mkdir(f.slot.paths.checkoutRoot);
   const session = await createManagedSession(f.slot, 'check');
   const controller = new AbortController(), sample = session.budget.sample.bind(session.budget);
-  vi.spyOn(session.budget, 'sample').mockImplementationOnce(async () => { await sample(); controller.abort(); });
+  vi.spyOn(session.budget, 'sample').mockImplementationOnce(async (...args) => { await sample(...args); controller.abort(); });
   const marker = resolve(f.slot.paths.checkoutRoot, 'must-not-start');
   await expect(session.execution.run('cancel-before-start', { command: 'node', args: ['-e',
     'require("node:fs").writeFileSync(process.argv[1],"unexpected")', marker] }, 'CHECK_FAILED', undefined, controller.signal))

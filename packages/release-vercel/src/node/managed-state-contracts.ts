@@ -75,3 +75,9 @@ export interface ManagedAnchor {
   readonly sourceRoot: string;
   readonly latestPublish?: { readonly sha: string; readonly runId: string; readonly configSha256: string };
 }
+export type MeasureManagedUsage = () => Promise<{ readonly bytes: number; readonly freeBytes: number }>;
+export interface BudgetObservation { readonly bytes: number; readonly freeBytes: number; readonly observedAt: number }
+export interface BudgetSampleTransfer {
+  readonly measured?: BudgetObservation;
+  readonly capture?: (observation: BudgetObservation) => void;
+}

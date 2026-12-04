@@ -149,8 +149,8 @@ export function createManagedStateStore(paths: ManagedPaths, source: FrozenSourc
   const receiptPath = (kind: 'check' | 'publish') => resolve(paths.slotRoot, `latest-${kind}.json`);
   return {
     read: async () => { await guard(); const value = await readBoundedJson(paths.statePath); return value === undefined ? undefined : parseManagedState(value, source, slotId); },
-    writeState: async (state, beforeCommit) => { parseManagedState(state, source, slotId);
-      await atomicJson(paths.statePath, state, 1_048_576, paths, guard, config.maxBytes - metadataReserveBytes, config.minFreeBytes + metadataReserveBytes, beforeCommit); },
+    writeState: async (state, beforeCommit, measure) => { parseManagedState(state, source, slotId);
+      await atomicJson(paths.statePath, state, 1_048_576, paths, guard, config.maxBytes - metadataReserveBytes, config.minFreeBytes + metadataReserveBytes, beforeCommit, measure); },
     readReceipt: async kind => { await guard(); const value = await readBoundedJson(receiptPath(kind)); return value === undefined ? undefined : parseManagedReceipt(value, source, slotId); },
     writeReceipt: async (kind, receipt, mode) => {
       parseManagedReceipt(receipt, source, slotId);

@@ -2,7 +2,7 @@ import type { PrebuiltReleaseState, PrebuiltResumeBinding, ReleaseCompletionStat
 import type { OwnedLock } from './lock.js';
 import type { LocalDirectoryLease } from '@openge/forge-process-control-node';
 import type { RetirementHost } from './retirement-host.js';
-import type { CompletionInputBinding, FileIdentity, FrozenSource, ManagedAnchor, ManagedHistoryReference, ManagedPaths, ManagedReceipt, ManagedState, MetadataFile, RecordedIdentity } from './managed-state-contracts.js';
+import type { CompletionInputBinding, FileIdentity, FrozenSource, ManagedAnchor, ManagedHistoryReference, ManagedPaths, ManagedReceipt, ManagedState, MeasureManagedUsage, MetadataFile, RecordedIdentity } from './managed-state-contracts.js';
 
 export interface ManagedPrebuiltSelection {
   readonly binding: PrebuiltResumeBinding;
@@ -11,7 +11,7 @@ export interface ManagedPrebuiltSelection {
 
 export interface ManagedStateStore {
   read(): Promise<ManagedState | undefined>;
-  writeState(state: ManagedState, beforeCommit?: (prepared: MetadataFile) => Promise<void>): Promise<void>;
+  writeState(state: ManagedState, beforeCommit?: (prepared: MetadataFile) => Promise<void>, measure?: MeasureManagedUsage): Promise<void>;
   readReceipt(kind: 'check' | 'publish'): Promise<ManagedReceipt | undefined>;
   writeReceipt(kind: 'check' | 'publish', receipt: ManagedReceipt, mode?: 'observation-deadline'): Promise<void>;
   writeAnchor(anchor: ManagedAnchor): Promise<void>;

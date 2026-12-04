@@ -21,12 +21,12 @@ const exitAtBoundary = async () => {
   // 自有 argv 已返回精确关闭证据；真实退出协调者，故意不执行终态重绑或锁收尾。
   process.exit(71);
 };
-slot.store.writeState = async (state, beforeCommit) => {
+slot.store.writeState = async (state, beforeCommit, measure) => {
   const selected = !!state.processes.at(-1)?.terminalSha256 && (stage === 'closure' || state.stage === 'install');
   await write(state, async prepared => {
     await beforeCommit?.(prepared);
     if (selected && phase === 'before') await exitAtBoundary();
-  });
+  }, measure);
   if (selected && phase === 'after') await exitAtBoundary();
 };
 await session.execution.run('once-only', { command: 'node', args: ['-e', 'require("node:fs").appendFileSync("executions","x")'] }, 'CHECK_FAILED');
