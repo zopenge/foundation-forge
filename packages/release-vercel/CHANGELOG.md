@@ -1,5 +1,11 @@
 # @openge/forge-release-vercel
 
+## 0.15.2
+
+### Patch Changes
+
+- 5c1a06b: Accelerate Linux managed release disk observation with the existing traversal policy in a dedicated read-only process, keeping cancellation and deadlines on the publisher.
+
 ## 0.15.1
 
 ### Patch Changes
