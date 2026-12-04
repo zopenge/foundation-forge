@@ -52,7 +52,10 @@ export class ScanFailureWitness {
   private blockerWitness: FailureWitness | undefined;
   private outgoingError: unknown;
   private outgoingRelation: 'first' | 'different' | undefined;
-  constructor(private readonly origin: number) {}
+  private readRemote?: (rejected: boolean) => ScanFailureWitnessSnapshot;
+  constructor(private readonly origin: number, private readonly publish?: (snapshot: ScanFailureWitnessSnapshot) => void) {}
+
+  followRemote(read: (rejected: boolean) => ScanFailureWitnessSnapshot): void { this.readRemote = read; }
 
   private capture(error: unknown, paths: ManagedPaths, context: FailureContext, boundary: Boundary): FailureWitness {
     const observedOffsetMs = performance.now() - this.origin;
@@ -81,11 +84,13 @@ export class ScanFailureWitness {
     if (this.firstWitness) return;
     this.firstError = error;
     this.firstWitness = this.blockerWitness && Object.is(error, this.blockerError) ? this.blockerWitness : this.capture(error, paths, context, boundary);
+    this.publish?.(this.snapshot());
   }
   block(error: unknown, paths: ManagedPaths, context: FailureContext = {}): void {
     if (this.blockerWitness) return;
     this.blockerError = error;
     this.blockerWitness = this.firstWitness && Object.is(error, this.firstError) ? this.firstWitness : this.capture(error, paths, context, 'failure-latch');
+    this.publish?.(this.snapshot());
   }
   selected(original: unknown, outgoing: unknown, paths: ManagedPaths): void {
     // 根/anchor/volume等错误可能绕过visit首错锁存；只记录实际抵达scan catch的较晚边界。
@@ -94,6 +99,7 @@ export class ScanFailureWitness {
     this.outgoingRelation = Object.is(original, this.firstError) ? 'first' : 'different';
   }
   snapshot(selectedError?: unknown, rejected = false): ScanFailureWitnessSnapshot {
+    if (this.readRemote) return this.readRemote(rejected);
     return {
       ...(this.firstWitness ? { first: { ...this.firstWitness } } : {}),
       ...(this.blockerWitness ? { blocking: Object.is(this.blockerError, this.firstError) ? { relation: 'first' as const }

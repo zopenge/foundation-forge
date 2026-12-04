@@ -1,4 +1,5 @@
 import { lstat, open, opendir, readlink, realpath, rename, statfs, unlink } from 'node:fs/promises';
+import type { BigIntStats, BigIntStatsFs, Dirent, Stats } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -7,6 +8,19 @@ import type { FileIdentity, ManagedPaths, MetadataFile } from './managed-state-c
 import { record, ReleaseError } from './errors.js';
 import type { ScanFailureWitness } from './managed-scan-witness.js';
 import { timeManagedObservation } from './managed-timing.js';
+import { currentManagedScanner } from './managed-scan-client.js';
+
+type FilesystemResult<T> = T | Promise<T>;
+export interface ManagedScanFilesystem {
+  lstat(path: string): FilesystemResult<Stats>;
+  lstat(path: string, options: { bigint: true }): FilesystemResult<BigIntStats>;
+  realpath(path: string): FilesystemResult<string>;
+  readlink(path: string): FilesystemResult<string>;
+  statfs(path: string, options: { bigint: true }): FilesystemResult<BigIntStatsFs>;
+  opendir(path: string, options?: { bufferSize: number }): FilesystemResult<
+    (AsyncIterable<Dirent> | Iterable<Dirent>) & { close(): FilesystemResult<void> }>;
+}
+const asyncFilesystem: ManagedScanFilesystem = { lstat, opendir, readlink, realpath, statfs };
 
 export const within = (root: string, path: string): boolean => {
   const value = relative(root, path); return value === '' || (!isAbsolute(value) && value !== '..' && !value.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`));
@@ -16,8 +30,8 @@ export const sameIdentity = (a: { readonly dev?: unknown; readonly ino?: unknown
   const canonical = (value: unknown) => typeof value === 'bigint' ? value.toString() : typeof value === 'string' && /^\d+$/u.test(value) ? value : undefined;
   const dev = canonical(a.dev), ino = canonical(a.ino); return dev !== undefined && ino !== undefined && dev === canonical(b.dev) && ino === canonical(b.ino);
 };
-export async function pathExists(path: string): Promise<boolean> {
-  try { await lstat(path); return true; } catch (error) { if (record(error).code === 'ENOENT') return false; throw error; }
+export async function pathExists(path: string, files: Pick<ManagedScanFilesystem, 'lstat'> = asyncFilesystem): Promise<boolean> {
+  try { await files.lstat(path); return true; } catch (error) { if (record(error).code === 'ENOENT') return false; throw error; }
 }
 export async function assertPathChain(root: string, path: string): Promise<void> {
   if (!within(root, path)) throw new ReleaseError('SLOT_PATH');
@@ -59,9 +73,9 @@ export async function readBoundedJson(path: string, maxBytes = 1_048_576, expect
   try { return text === undefined ? undefined : JSON.parse(text) as unknown; }
   catch { throw new ReleaseError('SLOT_STATE', { reason: 'JSON_READ' }); }
 }
-async function assertInternalLink(root: string, path: string, active: () => void): Promise<void> {
+async function assertInternalLink(root: string, path: string, active: () => void, files: ManagedScanFilesystem): Promise<void> {
   try {
-    if (!within(root, await realpath(path))) throw new ReleaseError('BUDGET_UNKNOWN', { reason: 'EXTERNAL_LINK' });
+    if (!within(root, await files.realpath(path))) throw new ReleaseError('BUDGET_UNKNOWN', { reason: 'EXTERNAL_LINK' });
     return;
   } catch (error) { if (record(error).code !== 'ENOENT') throw error; }
   const separators = (value: string) => process.platform === 'win32' ? value.replaceAll('\\', '/') : value;
@@ -76,7 +90,7 @@ async function assertInternalLink(root: string, path: string, active: () => void
     } else if (process.platform === 'win32' && /^[a-z]:/iu.test(value)) throw new ReleaseError('BUDGET_UNKNOWN', { reason: 'LINK_TARGET_UNKNOWN' });
     pending = [...value.split('/').filter(Boolean), ...pending];
   };
-  follow(await readlink(path));
+  follow(await files.readlink(path));
   // 保留原始组件顺序，先解析已有链接，再解释后续 ..；不能提前作词法折叠。
   while (pending.length > 0) {
     active(); const part = pending.shift();
@@ -89,7 +103,7 @@ async function assertInternalLink(root: string, path: string, active: () => void
     const candidate = resolve(current, part);
     if (!within(root, candidate)) throw new ReleaseError('BUDGET_UNKNOWN', { reason: 'EXTERNAL_LINK' });
     let stat;
-    try { stat = await lstat(candidate); }
+    try { stat = await files.lstat(candidate); }
     catch (error) {
       if (record(error).code !== 'ENOENT') throw error;
       if (pending.includes('..')) throw new ReleaseError('BUDGET_UNKNOWN', { reason: 'LINK_TARGET_UNKNOWN' });
@@ -97,7 +111,7 @@ async function assertInternalLink(root: string, path: string, active: () => void
     }
     if (stat.isSymbolicLink()) {
       if (hops++ >= 40) throw new ReleaseError('BUDGET_UNKNOWN', { reason: 'LINK_RESOLUTION_LIMIT' });
-      follow(await readlink(candidate));
+      follow(await files.readlink(candidate));
     } else {
       if (!stat.isDirectory() && pending.length > 0) throw new ReleaseError('BUDGET_UNKNOWN', { reason: 'LINK_ANCESTOR_TYPE' });
       current = candidate;
@@ -119,19 +133,20 @@ const canRescanUsage = (error: unknown): boolean => error instanceof ReleaseErro
 const directoryScope = (paths: ManagedPaths, path: string) => path === paths.slotRoot ? 'slot-root'
   : path === paths.checkoutRoot ? 'checkout-root' : within(resolve(paths.checkoutRoot, '.git'), path) ? 'checkout-metadata'
     : within(paths.checkoutRoot, path) ? 'checkout-entry' : 'slot-entry';
-async function assertDirectoryIdentity(paths: ManagedPaths, path: string, before: { readonly dev: bigint; readonly ino: bigint }): Promise<void> {
-  const after = await lstat(path, { bigint: true });
+async function assertDirectoryIdentity(paths: ManagedPaths, path: string, before: { readonly dev: bigint; readonly ino: bigint },
+  files = asyncFilesystem): Promise<void> {
+  const after = await files.lstat(path, { bigint: true });
   const scope = directoryScope(paths, path);
   let change: 'link' | 'type' | 'namespace' | 'identity' | undefined;
   if (after.isSymbolicLink()) change = 'link';
   else if (!after.isDirectory()) change = 'type';
   else {
-    const canonical = await realpath(path);
+    const canonical = await files.realpath(path);
     if (canonical !== path) {
       // 目录在取规范路径时被移走，只在原入口确实消失时复用已有的 ENOENT 整扫重试。
       // 可见的命名空间替换、跨检出边界和身份变化仍按原规则拒绝。
       if (scope === 'checkout-entry' && directoryScope(paths, canonical) === 'checkout-entry' && sameIdentity(before, after)) {
-        await lstat(path, { bigint: true });
+        await files.lstat(path, { bigint: true });
       }
       change = 'namespace';
     } else if (!sameIdentity(before, after)) change = 'identity';
@@ -145,10 +160,10 @@ async function assertDirectoryIdentity(paths: ManagedPaths, path: string, before
 }
 interface ManagedDirectoryEntry { readonly name: string; readonly ordinary: boolean }
 export async function readManagedDirectoryEntries(path: string, maxEntries: number, signal?: AbortSignal,
-  progress?: ManagedUsageProgress, inspectEntry?: () => void): Promise<ManagedDirectoryEntry[]> {
+  progress?: ManagedUsageProgress, inspectEntry?: () => void, files = asyncFilesystem): Promise<ManagedDirectoryEntry[]> {
   if (!Number.isSafeInteger(maxEntries) || maxEntries < 0 || maxEntries > entryLimit) throw new ReleaseError('BUDGET_UNKNOWN', { reason: 'ENTRY_LIMIT' });
   const active = () => { if (signal?.aborted) throw new ReleaseError('BUDGET_UNKNOWN', { reason: 'OBSERVATION_DEADLINE' }); };
-  const directory = await opendir(path, process.platform === 'win32' ? { bufferSize: 128 } : undefined);
+  const directory = await files.opendir(path, process.platform === 'win32' ? { bufferSize: 128 } : undefined);
   if (signal?.aborted) { await directory.close(); active(); }
   if (progress) progress.phase = 'directory-read';
   const children: ManagedDirectoryEntry[] = [];
@@ -162,7 +177,12 @@ export async function readManagedDirectoryEntries(path: string, maxEntries: numb
   }
   return children;
 }
-export async function measureManagedUsageOnce(paths: ManagedPaths, signal?: AbortSignal, progress?: ManagedUsageProgress): Promise<{ bytes: number; freeBytes: number }> {
+export function measureManagedUsageOnce(paths: ManagedPaths, signal?: AbortSignal, progress?: ManagedUsageProgress): Promise<{ bytes: number; freeBytes: number }> {
+  const scanner = currentManagedScanner();
+  return scanner ? scanner.scan(paths, signal, progress) : scanManagedUsage(paths, signal, progress);
+}
+export async function scanManagedUsage(paths: ManagedPaths, signal?: AbortSignal, progress?: ManagedUsageProgress,
+  files = asyncFilesystem): Promise<{ bytes: number; freeBytes: number }> {
   let bytes = 0, entries = 0, pendingEntries = 0;
   // Windows 并行读取有界的目录元数据。每轮仍独立验证每个条目和目录身份。
   let availableBranches = process.platform === 'win32' ? 15 : 3;
@@ -192,19 +212,19 @@ export async function measureManagedUsageOnce(paths: ManagedPaths, signal?: Abor
     active();
     if (++entries > entryLimit) throw new ReleaseError('BUDGET_UNKNOWN', { reason: 'ENTRY_LIMIT' });
     phase('entry');
-    const stat = await lstat(path, { bigint: true });
+    const stat = await files.lstat(path, { bigint: true });
     const isDirectory = stat.isDirectory(), isFile = stat.isFile();
     ordinary = isDirectory || isFile;
     if (stat.isSymbolicLink()) {
       phase('link');
-      await assertInternalLink(paths.slotRoot, path, active);
-      if (!sameIdentity(stat, await lstat(path, { bigint: true }))) throw new ReleaseError('BUDGET_UNKNOWN', { reason: 'LINK_REPLACED' });
+      await assertInternalLink(paths.slotRoot, path, active, files);
+      if (!sameIdentity(stat, await files.lstat(path, { bigint: true }))) throw new ReleaseError('BUDGET_UNKNOWN', { reason: 'LINK_REPLACED' });
       bytes += Number(stat.size);
     } else if (isDirectory) {
       directoryBefore = stat;
       phase('directory-open');
       // 已访问与所有祖先尚待处理的名称共用原条目上限，不能为关闭句柄引入无界快照。
-      const children = await readManagedDirectoryEntries(path, entryLimit - entries - pendingEntries, signal, progress, reserveEntry);
+      const children = await readManagedDirectoryEntries(path, entryLimit - entries - pendingEntries, signal, progress, reserveEntry, files);
       for (const [index, child] of children.entries()) {
         active(); pendingEntries--;
         // 不等待分支许可；没有空位时沿当前分支前进，避免递归持有许可后互相等待。
@@ -221,7 +241,7 @@ export async function measureManagedUsageOnce(paths: ManagedPaths, signal?: Abor
       }
       await Promise.all(branches);
       // 释放搜索句柄后重新核对目录；不返回已变化子树的部分计数。
-      active(); await assertDirectoryIdentity(paths, path, stat); directoryChecked = true;
+      active(); await assertDirectoryIdentity(paths, path, stat, files); directoryChecked = true;
     } else if (isFile) bytes += Number(stat.size);
     else throw new ReleaseError('BUDGET_UNKNOWN', { reason: 'FILE_TYPE' });
     if (!Number.isSafeInteger(bytes)) throw new ReleaseError('BUDGET_UNKNOWN', { reason: 'SIZE_OVERFLOW' });
@@ -239,25 +259,25 @@ export async function measureManagedUsageOnce(paths: ManagedPaths, signal?: Abor
       await Promise.all(branches);
       // 可重试首错不能省略在途目录的末尾复核；已知链接或命名空间更换必须阻止重扫。
       if (directoryBefore && !directoryChecked && failed && !rescanBlockedBy && !signal?.aborted && canRescanUsage(failure)) {
-        try { await assertDirectoryIdentity(paths, path, directoryBefore); }
+        try { await assertDirectoryIdentity(paths, path, directoryBefore, files); }
         catch (error) { fail(error, path, 'directory-validation'); }
       }
     }
   };
   try {
     const assertRoot = async () => {
-      if (!sameIdentity(await fileIdentity(paths.sourceRoot), paths.sourceIdentity) || await realpath(paths.sourceRoot) !== paths.sourceRoot
-        || !sameIdentity(await fileIdentity(paths.slotRoot), paths.slotIdentity) || await realpath(paths.slotRoot) !== paths.slotRoot) throw new ReleaseError('BUDGET_UNKNOWN', { reason: 'ROOT_REPLACED' });
+      if (!sameIdentity(await files.lstat(paths.sourceRoot, { bigint: true }), paths.sourceIdentity) || await files.realpath(paths.sourceRoot) !== paths.sourceRoot
+        || !sameIdentity(await files.lstat(paths.slotRoot, { bigint: true }), paths.slotIdentity) || await files.realpath(paths.slotRoot) !== paths.slotRoot) throw new ReleaseError('BUDGET_UNKNOWN', { reason: 'ROOT_REPLACED' });
     };
     phase('root'); await assertRoot();
     await visit(paths.slotRoot);
     phase('anchor');
-    if (await pathExists(paths.anchorPath)) {
-      const stat = await lstat(paths.anchorPath);
+    if (await pathExists(paths.anchorPath, files)) {
+      const stat = await files.lstat(paths.anchorPath);
       if (!stat.isFile()) throw new ReleaseError('BUDGET_UNKNOWN', { reason: 'ANCHOR_TYPE' });
       bytes += stat.size;
     }
-    phase('volume'); const volume = await statfs(paths.slotRoot, { bigint: true });
+    phase('volume'); const volume = await files.statfs(paths.slotRoot, { bigint: true });
     phase('root'); await assertRoot();
     active();
     const available = volume.bavail * volume.bsize;

@@ -2,6 +2,11 @@ name: CI
 
 on:
   workflow_dispatch:
+    inputs:
+      linux-scan-benchmark:
+        description: Compare both managed disk scan implementations on the same Linux runner
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -10,6 +15,24 @@ env:
   FORGE_CI_NODE_VERSION: '24.22.2'
 
 jobs:
+  linux-scan-benchmark:
+    if: inputs.linux-scan-benchmark
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.33.2
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.FORGE_CI_NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter '@openge/forge-release-vercel...' run build
+      - run: pnpm --filter @openge/forge-release-vercel exec vitest run tests/managed-linux-scanner.test.ts
+        env:
+          FORGE_LINUX_SCAN_BENCHMARK: '1'
+
   verify-gates:
     name: ${{ matrix.os }} / Node.js 24 / common gates
     runs-on: ${{ matrix.os }}

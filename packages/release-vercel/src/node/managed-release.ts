@@ -24,9 +24,10 @@ import { canResealPrebuilt, resumeVerifiedAlias, selectPrebuiltContinuation } fr
 import { runCompletion } from './completion.js';
 import { readPreparedCandidate, restorePreparedArtifact } from './prepared-prebuilt.js';
 import { withManagedTiming, type ManagedTiming } from './managed-timing.js';
+import { currentManagedScanner, withManagedScanner } from './managed-scan-client.js';
 
 export function runManagedRelease(options: RunReleaseOptions, candidateMarkerHeaders?: CandidateMarkerHeaders): Promise<ReleaseReport> {
-  return withManagedTiming(timing => run(options, timing, candidateMarkerHeaders));
+  return withManagedTiming(timing => withManagedScanner(() => run(options, timing, candidateMarkerHeaders)));
 }
 
 async function run(options: RunReleaseOptions, timing: ManagedTiming, candidateMarkerHeaders?: CandidateMarkerHeaders): Promise<ReleaseReport> {
@@ -151,6 +152,8 @@ async function run(options: RunReleaseOptions, timing: ManagedTiming, candidateM
       }
     } catch (error) { failure ??= diagnostic(error); retained = true; }
   }
+  try { await currentManagedScanner()?.finish(); }
+  catch (error) { failure ??= diagnostic(error); retained = true; closed = false; }
   if (slot && !retained) { try { await slot.lock.release(); } catch (error) { failure ??= diagnostic(error); retained = true; } }
   try { await slot?.coordinatorLease?.release(); } catch (error) { failure ??= diagnostic(error); retained = true; }
   return buildReport();
