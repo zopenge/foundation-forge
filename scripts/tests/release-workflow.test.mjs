@@ -149,7 +149,11 @@ test('fails closed when release App configuration is absent', async () => {
 test('allows CI only through an explicit manual dispatch', async () => {
   const workflow = await readWorkflow(ciWorkflowUrl);
 
-  assert.deepEqual(workflow.on, { workflow_dispatch: null });
+  assert.deepEqual(Object.keys(workflow.on), ['workflow_dispatch']);
+  const benchmarkInput = workflow.on.workflow_dispatch?.inputs?.['linux-scan-benchmark'];
+  assert.equal(benchmarkInput?.type, 'boolean');
+  assert.equal(benchmarkInput.default, false);
+  assert.equal(workflow.jobs['linux-scan-benchmark'].if, 'inputs.linux-scan-benchmark');
 });
 
 test('every CI producer and merger uses one exact Node patch instead of a floating cache match', async () => {
