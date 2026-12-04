@@ -1,5 +1,11 @@
 # @openge/forge-release-vercel
 
+## 0.15.6
+
+### Patch Changes
+
+- 6efc1af: Use the final fresh disk observation for the successful checkout journal write on Linux and reduce the overhead of enumerating each directory.
+
 ## 0.15.5
 
 ### Patch Changes
