@@ -1,8 +1,8 @@
 import { lstatSync, opendirSync, readlinkSync, realpathSync, statfsSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
 import { ReleaseError } from './errors.js';
-import { scanManagedUsage, type ManagedScanFilesystem, type ManagedUsageProgress } from './managed-io.js';
-import type { ScanProgress, ScanReply, ScanRequest } from './managed-scan-channel.js';
+import { scanManagedUsage } from './managed-io.js';
+import type { ManagedScanFilesystem, ManagedUsageProgress, ScanProgress, ScanReply, ScanRequest } from './managed-scan-channel.js';
 import { ScanFailureWitness } from './managed-scan-witness.js';
 
 const filesystem: ManagedScanFilesystem = {

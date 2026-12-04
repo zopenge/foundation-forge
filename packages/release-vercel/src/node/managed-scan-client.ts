@@ -1,8 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { fork, type ChildProcess } from 'node:child_process';
 import { ReleaseError } from './errors.js';
-import type { ManagedUsageProgress } from './managed-io.js';
-import type { ScanReply, ScanRequest, ScanUsage } from './managed-scan-channel.js';
+import type { ManagedUsageProgress, ScanReply, ScanRequest, ScanUsage } from './managed-scan-channel.js';
 import type { ScanFailureWitnessSnapshot } from './managed-scan-witness.js';
 import type { ManagedPaths } from './managed-state-contracts.js';
 

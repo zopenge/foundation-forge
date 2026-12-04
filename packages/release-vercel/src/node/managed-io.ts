@@ -1,25 +1,14 @@
 import { lstat, open, opendir, readlink, realpath, rename, statfs, unlink } from 'node:fs/promises';
-import type { BigIntStats, BigIntStatsFs, Dirent, Stats } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { FileIdentity, ManagedPaths, MetadataFile } from './managed-state-contracts.js';
 import { record, ReleaseError } from './errors.js';
-import type { ScanFailureWitness } from './managed-scan-witness.js';
+import type { ManagedScanFilesystem, ManagedUsageProgress } from './managed-scan-channel.js';
 import { timeManagedObservation } from './managed-timing.js';
 import { currentManagedScanner } from './managed-scan-client.js';
 
-type FilesystemResult<T> = T | Promise<T>;
-export interface ManagedScanFilesystem {
-  lstat(path: string): FilesystemResult<Stats>;
-  lstat(path: string, options: { bigint: true }): FilesystemResult<BigIntStats>;
-  realpath(path: string): FilesystemResult<string>;
-  readlink(path: string): FilesystemResult<string>;
-  statfs(path: string, options: { bigint: true }): FilesystemResult<BigIntStatsFs>;
-  opendir(path: string, options?: { bufferSize: number }): FilesystemResult<
-    (AsyncIterable<Dirent> | Iterable<Dirent>) & { close(): FilesystemResult<void> }>;
-}
 const asyncFilesystem: ManagedScanFilesystem = { lstat, opendir, readlink, realpath, statfs };
 
 export const within = (root: string, path: string): boolean => {
@@ -117,12 +106,6 @@ async function assertInternalLink(root: string, path: string, active: () => void
       current = candidate;
     }
   }
-}
-export interface ManagedUsageProgress {
-  failureWitness?: ScanFailureWitness;
-  checkoutPayloadChanged?: boolean;
-  entriesVisited: number;
-  phase: 'path-guard' | 'scan' | 'root' | 'entry' | 'link' | 'directory-open' | 'directory-read' | 'anchor' | 'volume' | 'complete';
 }
 const entryLimit = 500_000;
 const canRescanUsage = (error: unknown): boolean => error instanceof ReleaseError
