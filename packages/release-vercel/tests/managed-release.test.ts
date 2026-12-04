@@ -158,6 +158,14 @@ it('checks an unpublished committed input in a real independent checkout, preser
   expect(report, JSON.stringify({ error: report.error, steps: report.steps, checkoutPreparation, lifecycleFailures, backendFailures,
     members: scopeObservation?.members })).toMatchObject({ ok: true, schemaVersion: 2, candidateSha: sha, stage: 'complete', processes: { status: 'closed' } });
   expect(report.executionRoot).toBe(resolve(f.cwd, 'state/release-slot/checkout'));
+  expect(report.timing).toMatchObject({ stages: expect.arrayContaining([
+    expect.objectContaining({ stage: 'checkout', durationMs: expect.any(Number) }),
+    expect.objectContaining({ stage: 'install', durationMs: expect.any(Number) }),
+    expect.objectContaining({ stage: 'checks', durationMs: expect.any(Number) }),
+    expect.objectContaining({ stage: 'finalize', durationMs: expect.any(Number) }),
+  ]), disk: { observations: expect.any(Number), durationMs: expect.any(Number) } });
+  expect(report.timing?.stages.reduce((total, stage) => total + stage.durationMs, 0)).toBe(report.timing?.elapsedMs);
+  expect(report.timing?.disk.observations).toBeGreaterThan(report.budget?.sampleCount ?? 0);
   const checked = report.steps.find(step => step.name === 'check:0');
   expect(JSON.parse(checked?.stdout ?? '')).toEqual({ cwd: report.executionRoot, sha, intent: 'check', frozen: sha });
   expect(git(report.executionRoot ?? '', 'rev-parse', '--git-common-dir')).toBe('.git');
@@ -186,6 +194,7 @@ it('refuses a different pnpm version before frozen installation', async ({ task 
   const report = await run({ cwd: f.cwd, command: 'check' });
   task.meta.fixtureCheckout = { ...checkoutPreparation };
   expect(report).toMatchObject({ ok: false, stage: 'install', error: { code: 'SOURCE_UNSUPPORTED' }, processes: { status: 'closed' } });
+  expect(report.timing?.stages.map(stage => stage.stage)).toEqual(['source', 'admission', 'checkout', 'install', 'finalize']);
   expect(report.steps.some(step => step.name === 'install')).toBe(false);
 });
 it('publishes the exact managed SHA to two real refs and runs frozen acceptance', { timeout: 720_000 }, async () => {

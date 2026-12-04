@@ -93,6 +93,18 @@ export interface PrebuiltReleaseState {
 export const releaseStages = ['source', 'admission', 'checkout', 'install', 'prepare', 'checks', 'artifact', 'version-alias',
   'promote', 'push-dev', 'push-main', 'deployment', 'acceptance', 'completion', 'recover', 'retire', 'complete', 'failed'] as const;
 export type ReleaseStage = typeof releaseStages[number];
+export interface ReleaseTimingObservation {
+  readonly observations: number;
+  readonly durationMs: number;
+}
+export interface ReleaseTiming {
+  readonly elapsedMs: number;
+  readonly stages: readonly { readonly stage: ReleaseStage | 'finalize'; readonly durationMs: number }[];
+  readonly disk: ReleaseTimingObservation;
+  readonly artifact: ReleaseTimingObservation;
+  readonly provider: ReleaseTimingObservation;
+  readonly journal: ReleaseTimingObservation;
+}
 export interface ReleaseBudget {
   readonly sampleCount: number;
   readonly maxObservedBytes: number;
@@ -175,6 +187,7 @@ export interface ReleaseReport {
   readonly slotId?: string;
   readonly configPath?: string;
   readonly stage?: ReleaseStage;
+  readonly timing?: ReleaseTiming;
   readonly budget?: ReleaseBudget;
   readonly processes?: { readonly status: 'closed' | 'unknown' | 'running'; readonly knownCount: number };
 }

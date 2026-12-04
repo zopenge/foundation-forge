@@ -68,12 +68,13 @@ export async function publishPrebuiltCandidate(context: ExecutionContext, comman
     createPrebuiltTransport(execution, config, true, context.buildInfoHttp, context.transport, context.candidateMarkerHeaders, context.vercelApiHttp), signal);
   const promote = verify.transport.promote?.bind(verify.transport);
   if (!promote) throw new ReleaseError('SOURCE_UNSUPPORTED', { reason: 'PREBUILT_PROMOTION_TRANSPORT_REQUIRED' });
-  const guard = async () => {
-    assertActive(signal); await context.assertFrozen();
+  const assertMutationInputs = async () => {
+    assertActive(signal);
     if (artifact) await assertPrebuiltArtifact(artifact, config, signal);
     else await assertRecordedPrebuiltArtifact(execution.cwd, config, sealed, signal);
-    await context.mutationGuard(); await verify.project();
+    await context.mutationGuard();
   };
+  const guard = async () => { await assertMutationInputs(); await verify.project(); };
   const assertStagedPredecessor = async (candidate: PrebuiltReleaseState) => {
     if (candidate.stagedPredecessorId && (await verify.stagedPredecessor() !== candidate.stagedPredecessorId
       || candidate.deploymentId === candidate.stagedPredecessorId))
@@ -93,8 +94,9 @@ export async function publishPrebuiltCandidate(context: ExecutionContext, comman
       versionAliasTransport(verify, true); await guard(); await context.stage('version-alias');
       await assertVersionAliasAvailable(verify, state.versionAlias.hostname);
     }
-    await admission('create'); await guard(); await context.stage('deployment');
+    await admission('create'); await assertMutationInputs(); await context.stage('deployment');
     if (context.stagePrebuilt) state = await save({ ...state, stagedPredecessorId: await verify.stagedPredecessor() });
+    else await verify.project();
     const cli = await createPrebuiltCliContext(execution.cwd, config.vercel.teamId, signal);
     let creationError: unknown, creationFailed = false;
     try {

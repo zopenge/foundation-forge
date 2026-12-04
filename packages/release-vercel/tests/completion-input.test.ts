@@ -1,8 +1,9 @@
 import { cp, lstat, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { captureCompletionInput, assertCompletionInput } from '../src/node/completion-input.js';
 import { assertRecordedPrebuiltArtifact, freezePrebuiltArtifact } from '../src/node/prebuilt-artifact.js';
+import * as prebuiltScan from '../src/node/prebuilt-scan.js';
 import { prebuiltFixture } from './helpers/prebuilt-fixture.js';
 
 const fixtures: Awaited<ReturnType<typeof prebuiltFixture>>[] = [];
@@ -24,6 +25,18 @@ it('retains exact input directory and sealed manifest identities without creatin
   const before = await readFile(resolve(value.uploadRoot, '.vercel/forge-artifact.json'));
   await assertCompletionInput(value.root, input);
   expect(await readFile(resolve(value.uploadRoot, '.vercel/forge-artifact.json'))).toEqual(before);
+});
+it('rechecks both recorded copies once and detects changes to the upload copy on the next check', async () => {
+  const value = await fixture();
+  const inspection = vi.spyOn(prebuiltScan, 'inspectArtifact');
+  try {
+    await assertRecordedPrebuiltArtifact(value.root, value.config, value.recorded);
+    expect(inspection.mock.calls.map(([path]) => path)).toEqual([value.output, resolve(value.uploadRoot, '.vercel/output')]);
+    await writeFile(resolve(value.uploadRoot, '.vercel/output/config.json'), '{"version":3,"routes":[]}');
+    await expect(assertRecordedPrebuiltArtifact(value.root, value.config, value.recorded)).rejects.toMatchObject({ code: 'ARTIFACT_CHANGED' });
+  } finally {
+    inspection.mockRestore();
+  }
 });
 it.each(['output', '.git'])('rejects an identical-content replacement of the original %s directory', async entry => {
   const value = await fixture(), input = await captureCompletionInput(value.root);

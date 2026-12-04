@@ -23,8 +23,13 @@ import { prebuiltCandidateContext } from './version-alias.js';
 import { canResealPrebuilt, resumeVerifiedAlias, selectPrebuiltContinuation } from './prebuilt-resumption.js';
 import { runCompletion } from './completion.js';
 import { readPreparedCandidate, restorePreparedArtifact } from './prepared-prebuilt.js';
+import { withManagedTiming, type ManagedTiming } from './managed-timing.js';
 
-export async function runManagedRelease(options: RunReleaseOptions, candidateMarkerHeaders?: CandidateMarkerHeaders): Promise<ReleaseReport> {
+export function runManagedRelease(options: RunReleaseOptions, candidateMarkerHeaders?: CandidateMarkerHeaders): Promise<ReleaseReport> {
+  return withManagedTiming(timing => run(options, timing, candidateMarkerHeaders));
+}
+
+async function run(options: RunReleaseOptions, timing: ManagedTiming, candidateMarkerHeaders?: CandidateMarkerHeaders): Promise<ReleaseReport> {
   const startedAt = new Date().toISOString();
   let source: FrozenSource | undefined, slot: ManagedSlot | undefined, session: ManagedSession | undefined;
   let result: ReleaseDeployment | undefined, failure: ReleaseDiagnostic | undefined, stage: ReleaseStage = 'source';
@@ -34,7 +39,7 @@ export async function runManagedRelease(options: RunReleaseOptions, candidateMar
   const buildReport = (): ReleaseReport => {
     const candidateContext = source && session ? prebuiltCandidateContext(source.config, session.state.prebuilt) : undefined;
     return { schemaVersion: 2, command: options.command, ok: failure === undefined,
-    startedAt, finishedAt: new Date().toISOString(), steps: session?.steps ?? [], effects: session?.state.effects ?? emptyEffects,
+    startedAt, finishedAt: new Date().toISOString(), timing: timing.snapshot(), steps: session?.steps ?? [], effects: session?.state.effects ?? emptyEffects,
     stage: session?.state.stage ?? stage, ...(source ? { sourceRoot: source.root, candidateSha: source.sha, configPath: source.configPath, configSha256: source.configSha256 } : {}),
     ...(slot ? { slotId: slot.slotId, ...(session || !options.resumePrebuilt ? { runId: slot.runId } : {}), executionRoot: slot.paths.checkoutRoot } : {}),
     ...(session ? { budget: session.budget.summary(), processes: { status: closed ? 'closed' : 'unknown', knownCount: new Set(session.state.processes.flatMap(managedCommandIdentities).map(identity => `${String(identity.pid)}:${identity.startToken}`)).size } } : {}),
@@ -59,7 +64,7 @@ export async function runManagedRelease(options: RunReleaseOptions, candidateMar
       throw new ReleaseError('CANDIDATE_CHANGED', { reason: 'STAGED_SOURCE_CHANGED' });
     const prepared = options.preparedPrebuilt && readPreparedCandidate(options.preparedPrebuilt, source);
     await inspectCommitTree(source, original);
-    stage = 'admission'; await settleManagedSlot(options);
+    stage = 'admission'; timing.enter(stage); await settleManagedSlot(options);
     slot = await openManagedSlot(source, original, options.command === 'publish' ? 'publish' : 'check',
       options.resumePrebuilt ? { binding: options.resumePrebuilt } : undefined);
     const selected = options.resumePrebuilt ? await loadManagedPublication(source.root, source.configPath, undefined, options.signal) : undefined;
@@ -117,8 +122,10 @@ export async function runManagedRelease(options: RunReleaseOptions, candidateMar
       stage: async value => { currentSession.state.stage = value; await currentSession.persist(); },
       checkpoint: async pending => { if (pending) currentSession.state.pendingPush = pending; else delete currentSession.state.pendingPush; await currentSession.persist(); } }, options.command === 'publish' ? 'publish' : 'check');
     if (!options.stagePrebuilt) await runCompletion(session, options, assertFrozen, candidateMarkerHeaders);
+    timing.enter('finalize');
     await assertFrozen(); await session.assertClosed(); await session.budget.sample(); session.state.stage = 'complete';
   } catch (error) { failure = diagnostic(error); }
+  timing.enter('finalize');
   expired = failure?.code === 'BUDGET_UNKNOWN' && failure.details.reason === 'OBSERVATION_DEADLINE';
   if (session) {
     try { await session.assertStopped(); } catch { closed = false; }

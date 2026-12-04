@@ -69,6 +69,8 @@ export async function assignPrebuiltVersionAliasOnce(config: ReleaseConfig, depl
 }
 export interface PrebuiltAccess {
   readonly transport: ReleaseTransport;
+  readonly observe?: <T>(signal: AbortSignal | undefined, deadline: number | undefined,
+    operation: (access: PrebuiltAccess, signal: AbortSignal) => Promise<T>) => Promise<T>;
   readonly candidateMarker?: (url: string, candidate: PrebuiltMarkerCandidate, signal: AbortSignal | undefined, deadline: number) => Promise<unknown>;
   apiRead(path: string, signal: AbortSignal | undefined, deadline?: number): Promise<unknown>;
   aliasRead(adapter: VersionAliasTransport, hostname: string, signal: AbortSignal | undefined, deadline?: number): Promise<VersionAliasBinding | undefined>;
@@ -81,19 +83,20 @@ function deploymentTimeRemaining(deadline: number): number {
 function requestLimit(config: ReleaseConfig, deadline?: number): number {
   return deadline === undefined ? config.limits.requestMs : Math.min(config.limits.requestMs, deploymentTimeRemaining(deadline));
 }
-async function nativeRead<T>(execution: Execution, config: ReleaseConfig, operation: (signal: AbortSignal, timeoutMs: number) => Promise<T>,
+type RequestObserver = Execution['observeRequest'];
+async function nativeRead<T>(observe: RequestObserver, config: ReleaseConfig, operation: (signal: AbortSignal, timeoutMs: number) => Promise<T>,
   signal?: AbortSignal, deadline?: number): Promise<T> {
-  const value = await execution.observeRequest(combined => operation(combined, requestLimit(config, deadline)), signal);
+  const value = await observe(combined => operation(combined, requestLimit(config, deadline)), signal);
   assertActive(signal);
   if (deadline !== undefined && deadline <= Date.now()) throw new ReleaseError('DEPLOYMENT_TIMEOUT');
   return value;
 }
-async function nativeApiRead(execution: Execution, config: ReleaseConfig, path: string, signal?: AbortSignal, deadline?: number,
+async function nativeApiRead(observe: RequestObserver, config: ReleaseConfig, path: string, signal?: AbortSignal, deadline?: number,
   apiHttp?: NodeHttpTransportOptions): Promise<unknown> {
-  return nativeRead(execution, config, async (combined, timeoutMs) => jsonBody((await readApiOnce(config, path, combined, false, timeoutMs, apiHttp)).body), signal, deadline);
+  return nativeRead(observe, config, async (combined, timeoutMs) => jsonBody((await readApiOnce(config, path, combined, false, timeoutMs, apiHttp)).body), signal, deadline);
 }
-async function nativeAliasRead(execution: Execution, config: ReleaseConfig, hostname: string, signal?: AbortSignal, deadline?: number, apiHttp?: NodeHttpTransportOptions) {
-  try { return await nativeRead(execution, config, (combined, timeoutMs) => readPrebuiltVersionAlias(config, hostname, combined, timeoutMs, apiHttp), signal, deadline); }
+async function nativeAliasRead(observe: RequestObserver, config: ReleaseConfig, hostname: string, signal?: AbortSignal, deadline?: number, apiHttp?: NodeHttpTransportOptions) {
+  try { return await nativeRead(observe, config, (combined, timeoutMs) => readPrebuiltVersionAlias(config, hostname, combined, timeoutMs, apiHttp), signal, deadline); }
   catch (error) {
     if (error instanceof ReleaseError && error.code === 'DEPLOYMENT_TIMEOUT') throw new ReleaseError('RECOVERY_REQUIRED', { reason: 'VERSION_ALIAS_UNCONFIRMED' });
     throw error;
@@ -136,17 +139,22 @@ export function createPrebuiltTransport(execution: Execution, config: ReleaseCon
     apiRead: (path, signal, deadline) => request(combined => supplied.api(path, combined), requestLimit(config, deadline), signal),
     aliasRead: (adapter, hostname, signal, deadline) => request(combined => adapter.read(hostname, combined), requestLimit(config, deadline), signal) };
   if (!process.env.VERCEL_TOKEN) throw new ReleaseError('AUTH_REQUIRED', { reason: 'PREBUILT_TOKEN_REQUIRED' });
+  const observe = execution.observeRequest.bind(execution);
   let versionAlias: VersionAliasTransport | undefined;
-  if (config.delivery?.versionAlias) versionAlias = { read: (hostname, signal) => nativeAliasRead(execution, config, hostname, signal, undefined, apiHttp),
+  if (config.delivery?.versionAlias) versionAlias = { read: (hostname, signal) => nativeAliasRead(observe, config, hostname, signal, undefined, apiHttp),
     ...(writing ? { assign: (id: string, hostname: string, signal: AbortSignal) => assignPrebuiltVersionAliasOnce(config, id, hostname, signal, apiHttp) } : {}) };
   const transport: ReleaseTransport = {
-    api: (path, signal) => nativeApiRead(execution, config, path, signal, undefined, apiHttp),
+    api: (path, signal) => nativeApiRead(observe, config, path, signal, undefined, apiHttp),
     buildInfo: (url, signal) => readBuildInfo(url, signal, config.limits.maxOutputBytes, http),
     promote: (id, signal) => promotePrebuiltOnce(config, id, signal, apiHttp), ...(versionAlias ? { versionAlias } : {}) };
-  return { transport, apiRead: (path, signal, deadline) => nativeApiRead(execution, config, path, signal, deadline, apiHttp),
+  const reads = (read: RequestObserver): PrebuiltAccess => ({
+    transport, apiRead: (path, signal, deadline) => nativeApiRead(read, config, path, signal, deadline, apiHttp),
     ...(candidateMarkerHeaders ? { candidateMarker: (url, candidate, signal, deadline) =>
       readCandidateMarker(config, url, candidate, candidateMarkerHeaders, http, signal, deadline) } : {}),
-    aliasRead: (_adapter, hostname, signal, deadline) => nativeAliasRead(execution, config, hostname, signal, deadline, apiHttp) };
+    aliasRead: (_adapter, hostname, signal, deadline) => nativeAliasRead(read, config, hostname, signal, deadline, apiHttp),
+  });
+  return { ...reads(observe), observe: (signal, deadline, operation) =>
+    nativeRead(observe, config, combined => operation(reads(request => request(combined)), combined), signal, deadline) };
 }
 const failedDeploymentStates = ['ERROR', 'CANCELED', 'CANCELLED'];
 
@@ -161,6 +169,10 @@ export class PrebuiltStatusFailure extends ReleaseError {
 export class PrebuiltVerification {
   constructor(readonly config: ReleaseConfig, private readonly access: PrebuiltAccess, readonly signal?: AbortSignal) {}
   get transport(): ReleaseTransport { return this.access.transport; }
+  private observe<T>(deadline: number, operation: (read: PrebuiltVerification) => Promise<T>): Promise<T> {
+    if (!this.access.observe) return operation(this);
+    return this.access.observe(this.signal, deadline, (access, signal) => operation(new PrebuiltVerification(this.config, access, signal)));
+  }
   private requestMs(deadline?: number): number {
     return requestLimit(this.config, deadline);
   }
@@ -220,6 +232,9 @@ export class PrebuiltVerification {
   }
   async ready(state: PrebuiltReleaseState, purpose?: 'status'): Promise<ReleaseDeployment> {
     const deadline = Date.now() + this.config.limits.deploymentMs;
+    return this.observe(deadline, read => read.pollReady(state, deadline, purpose));
+  }
+  private async pollReady(state: PrebuiltReleaseState, deadline: number, purpose?: 'status'): Promise<ReleaseDeployment> {
     do {
       assertActive(this.signal); const result = await this.candidate(state, deadline, purpose);
       if (result.state === 'READY') { await this.readyMarker(state, result, deadline); return result; }
@@ -241,12 +256,19 @@ export class PrebuiltVerification {
     return alias;
   }
   async stagedPredecessor(): Promise<string> {
-    const project = await this.project();
+    const deadline = Date.now() + this.config.limits.deploymentMs;
+    return this.observe(deadline, read => read.readStagedPredecessor(deadline));
+  }
+  private async readStagedPredecessor(deadline: number): Promise<string> {
+    const project = await this.project(deadline);
     if (record(project.ssoProtection).deploymentType !== 'all_except_custom_domains')
       throw new ReleaseError('AUTH_REQUIRED', { reason: 'STAGED_CANDIDATE_PROTECTION' });
-    return candidateId((await this.productionAlias()).deploymentId);
+    return candidateId((await this.productionAlias(deadline)).deploymentId);
   }
-  async alias(state: PrebuiltReleaseState, deadline?: number): Promise<void> {
+  async alias(state: PrebuiltReleaseState, deadline = Date.now() + this.config.limits.deploymentMs): Promise<void> {
+    await this.observe(deadline, read => read.confirmAlias(state, deadline));
+  }
+  private async confirmAlias(state: PrebuiltReleaseState, deadline: number): Promise<void> {
     const promotion = await this.promotion(state, deadline);
     if (promotion === 'failed') throw new ReleaseError('DEPLOYMENT_FAILED', { reason: 'PROMOTION_FAILED' });
     if (promotion !== 'succeeded') throw new ReleaseError('ALIAS_MISMATCH', { reason: 'PROMOTION_NOT_COMPLETE' });
@@ -258,8 +280,15 @@ export class PrebuiltVerification {
   }
   async waitAlias(state: PrebuiltReleaseState): Promise<void> {
     const deadline = Date.now() + this.config.limits.deploymentMs;
+    try { await this.observe(deadline, read => read.pollAlias(state, deadline)); }
+    catch (error) {
+      if (error instanceof ReleaseError && error.code === 'DEPLOYMENT_TIMEOUT') throw new ReleaseError('ALIAS_MISMATCH');
+      throw error;
+    }
+  }
+  private async pollAlias(state: PrebuiltReleaseState, deadline: number): Promise<void> {
     do {
-      try { await this.alias(state, deadline); return; } catch (error) {
+      try { await this.confirmAlias(state, deadline); return; } catch (error) {
         assertActive(this.signal);
         if (error instanceof ReleaseError && error.code === 'DEPLOYMENT_TIMEOUT') break;
         if (!(error instanceof ReleaseError) || error.code !== 'ALIAS_MISMATCH') throw error;

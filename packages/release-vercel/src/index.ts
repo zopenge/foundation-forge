@@ -3,7 +3,7 @@ export type {
   ReleaseCommand, ReleaseCheck, ReleaseCompletionConfig, ReleaseConfig, ReleaseErrorCode, ReleaseDiagnostic,
   ReleaseCompletionStatus, ReleaseCompletionContext, ReleaseCompletionJobResult, ReleaseCompletionAttempt, ReleaseCompletionState,
   ReleaseDeployment, ReleaseStep, ReleaseReport, ReleaseTransport, RunReleaseOptions,
-  ReleaseSource, ManagedSourceConfig, ReleaseStage, ReleaseBudget,
+  ReleaseSource, ManagedSourceConfig, ReleaseStage, ReleaseBudget, ReleaseTiming, ReleaseTimingObservation,
   PrebuiltDeliveryConfig,
   VersionAliasConfig,
   VersionAliasBinding, VersionAliasAssignment, VersionAliasTransport,

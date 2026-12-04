@@ -77,30 +77,34 @@ export async function freezePrebuiltArtifact(cwd: string, config: ReleaseConfig,
 export async function assertPrebuiltArtifact(artifact: PrebuiltArtifact, config: ReleaseConfig, signal?: AbortSignal,
   deadline = Date.now() + config.limits.commandMs): Promise<void> {
   try {
-    const expectedDirectories = new Set(artifact.directories.map(item => item.path));
-    const generated = new Set(['static', 'static/.well-known'].filter(path => !expectedDirectories.has(path)));
     const current = await inspectArtifact(artifact.root, config, signal, deadline);
-    const uploaded = await inspectArtifact(resolve(artifact.uploadRoot, '.vercel/output'), config, signal, deadline, undefined, generated);
-    if (artifactDigest(artifact.sourceSha, await configDigest(config), current) !== artifact.artifactSha256
-      || JSON.stringify(current) !== JSON.stringify(uploaded)) throw new ReleaseError('ARTIFACT_CHANGED');
-    const identity = await lstat(artifact.uploadRoot, { bigint: true });
-    if (String(identity.dev) !== artifact.uploadIdentity.dev || String(identity.ino) !== artifact.uploadIdentity.ino
-      || JSON.stringify((await readdir(artifact.uploadRoot)).sort()) !== '[".vercel"]'
-      || JSON.stringify((await readdir(resolve(artifact.uploadRoot, '.vercel'))).sort()) !== '["forge-artifact.json","output","project.json"]') throw new ReleaseError('ARTIFACT_CHANGED');
-    for (const [path, expected, limit] of [
-      ['.vercel/forge-artifact.json', manifest(artifact), manifestLimit],
-      ['.vercel/project.json', { projectId: config.vercel.projectId, orgId: config.vercel.teamId }, 4096],
-      [`.vercel/output/${artifactMarkerFile}`, prebuiltMarker(artifact), 4096],
-    ] as const) {
-      const absolute = resolve(artifact.uploadRoot, path); await assertPathChain(artifact.uploadRoot, absolute);
-      const value = await readBoundedJson(absolute, limit); artifactGuard(signal, deadline);
-      if (JSON.stringify(value) !== JSON.stringify(expected)) throw new ReleaseError('ARTIFACT_CHANGED');
-    }
-    artifactGuard(signal, deadline);
+    await assertPrebuiltCopies(artifact, current, config, signal, deadline);
   } catch (error) {
     if (error instanceof ReleaseError && ['CANCELLED', 'BUDGET_EXCEEDED'].includes(error.code)) throw error;
     throw new ReleaseError('ARTIFACT_CHANGED');
   }
+}
+async function assertPrebuiltCopies(artifact: PrebuiltArtifact, current: ArtifactInventory, config: ReleaseConfig,
+  signal: AbortSignal | undefined, deadline: number): Promise<void> {
+  const expectedDirectories = new Set(artifact.directories.map(item => item.path));
+  const generated = new Set(['static', 'static/.well-known'].filter(path => !expectedDirectories.has(path)));
+  const uploaded = await inspectArtifact(resolve(artifact.uploadRoot, '.vercel/output'), config, signal, deadline, undefined, generated);
+  if (artifactDigest(artifact.sourceSha, await configDigest(config), current) !== artifact.artifactSha256
+    || JSON.stringify(current) !== JSON.stringify(uploaded)) throw new ReleaseError('ARTIFACT_CHANGED');
+  const identity = await lstat(artifact.uploadRoot, { bigint: true });
+  if (String(identity.dev) !== artifact.uploadIdentity.dev || String(identity.ino) !== artifact.uploadIdentity.ino
+    || JSON.stringify((await readdir(artifact.uploadRoot)).sort()) !== '[".vercel"]'
+    || JSON.stringify((await readdir(resolve(artifact.uploadRoot, '.vercel'))).sort()) !== '["forge-artifact.json","output","project.json"]') throw new ReleaseError('ARTIFACT_CHANGED');
+  for (const [path, expected, limit] of [
+    ['.vercel/forge-artifact.json', manifest(artifact), manifestLimit],
+    ['.vercel/project.json', { projectId: config.vercel.projectId, orgId: config.vercel.teamId }, 4096],
+    [`.vercel/output/${artifactMarkerFile}`, prebuiltMarker(artifact), 4096],
+  ] as const) {
+    const absolute = resolve(artifact.uploadRoot, path); await assertPathChain(artifact.uploadRoot, absolute);
+    const value = await readBoundedJson(absolute, limit); artifactGuard(signal, deadline);
+    if (JSON.stringify(value) !== JSON.stringify(expected)) throw new ReleaseError('ARTIFACT_CHANGED');
+  }
+  artifactGuard(signal, deadline);
 }
 
 /** 只读复核原封存输出及身份；恢复不得重新构建、复制或生成 marker 来补造原输入。 */
@@ -115,7 +119,7 @@ export async function assertRecordedPrebuiltArtifact(cwd: string, config: Releas
     const current = await inspectArtifact(root, config, signal, deadline);
     const artifact: PrebuiltArtifact = { ...current, root, uploadRoot, sourceSha: state.sourceSha, configSha256: state.configSha256,
       artifactSha256: state.artifactSha256, uploadIdentity: { dev: owner.dev, ino: owner.ino } };
-    await assertPrebuiltArtifact(artifact, config, signal, deadline);
+    await assertPrebuiltCopies(artifact, current, config, signal, deadline);
   } catch (error) {
     if (error instanceof ReleaseError && ['CANCELLED', 'BUDGET_EXCEEDED'].includes(error.code)) throw error;
     throw new ReleaseError('ARTIFACT_CHANGED');

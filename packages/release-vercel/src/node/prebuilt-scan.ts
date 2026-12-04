@@ -9,10 +9,15 @@ import { assertPathChain } from './managed-io.js';
 import { artifactGuard, artifactInvalid, artifactLinkTarget, artifactPath,
   type ArtifactDirectory, type ArtifactFile, type ArtifactInventory, type ArtifactLinkInput } from './prebuilt-inventory.js';
 import { resolveArtifactLinks } from './prebuilt-links.js';
+import { timeManagedObservation } from './managed-timing.js';
 
 export const artifactMarkerFile = 'static/.well-known/forge-prebuilt.json';
 const nodeRealpath = promisify(realpathForNode);
-export async function inspectArtifact(root: string, config: ReleaseConfig, signal: AbortSignal | undefined, deadline: number,
+export function inspectArtifact(root: string, config: ReleaseConfig, signal: AbortSignal | undefined, deadline: number,
+  destination?: string, generatedDirectories?: ReadonlySet<string>): Promise<ArtifactInventory> {
+  return timeManagedObservation('artifact', () => readArtifact(root, config, signal, deadline, destination, generatedDirectories));
+}
+async function readArtifact(root: string, config: ReleaseConfig, signal: AbortSignal | undefined, deadline: number,
   destination?: string, generatedDirectories?: ReadonlySet<string>): Promise<ArtifactInventory> {
   if (!config.delivery) return artifactInvalid('DELIVERY_REQUIRED');
   const limits = config.delivery, files: ArtifactFile[] = [], directories: ArtifactDirectory[] = [], links: ArtifactLinkInput[] = [];

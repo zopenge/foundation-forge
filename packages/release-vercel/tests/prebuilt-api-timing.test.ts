@@ -103,6 +103,23 @@ class BudgetExecution extends Execution {
 }
 
 describe('default prebuilt API request ownership', () => {
+  it('checks project and predecessor alias within a single disk observation', async () => {
+    const fixture = await managedBudgetFixture(); disposals.push(fixture.dispose);
+    await mkdir(fixture.paths.checkoutRoot);
+    const config = prebuiltConfiguration();
+    const execution = new BudgetExecution(new BudgetMonitor(fixture.paths, fixture.limits), config);
+    const verification = new PrebuiltVerification(config, createPrebuiltTransport(execution, config, false), stop.signal);
+    const scans = vi.spyOn(execution.budget, 'sample');
+    const hostname = new URL(config.vercel.productionUrl).hostname;
+    reply = (incoming, response) => response.end(JSON.stringify(incoming.url?.startsWith('/v9/projects/')
+      ? { ...project, ssoProtection: { deploymentType: 'all_except_custom_domains' } }
+      : { alias: hostname, projectId: project.id, deploymentId: 'dpl_predecessor' }));
+
+    await expect(verification.stagedPredecessor()).resolves.toBe('dpl_predecessor');
+    expect(requests.map(request => request.method)).toEqual(['GET', 'GET']);
+    expect(scans).toHaveBeenCalledTimes(2);
+  });
+
   it.each([
     { phase: 'before', cancel: false, response: 'ok', budgetFailure: false },
     { phase: 'after', cancel: false, response: 'ok', budgetFailure: false },

@@ -24,6 +24,7 @@ import { protectedCompletionEnvironment } from './completion-state.js';
 import { assertCompletionInput } from './completion-input.js';
 import { isKnownProcessFailureCode, summarizeProcessFailure } from './managed-process-diagnostics.js';
 import { ManagedStartupTiming, type CommandPreparationReport } from './managed-startup-timing.js';
+import { enterManagedStage, timeManagedObservation } from './managed-timing.js';
 
 function lifecycleError(error: unknown, reason: string, step: string, phase?: string, preparation?: CommandPreparationReport): ReleaseError {
   if (error instanceof ReleaseError) return error;
@@ -64,9 +65,12 @@ class ManagedProcess implements ExecutionLifecycle {
   private commandStarts = 0;
   constructor(readonly slot: ManagedSlot, readonly state: ManagedState, readonly budget: BudgetMonitor, readonly stagePrebuilt: boolean) {}
   async persist(): Promise<void> {
-    await this.terminal?.assertOwned();
-    await this.slot.store.writeState(this.state, async prepared => { await this.terminal?.prepareState(prepared); });
-    await this.terminal?.acceptState(this.state);
+    enterManagedStage(this.state.stage);
+    await timeManagedObservation('journal', async () => {
+      await this.terminal?.assertOwned();
+      await this.slot.store.writeState(this.state, async prepared => { await this.terminal?.prepareState(prepared); });
+      await this.terminal?.acceptState(this.state);
+    });
   }
   async guard(): Promise<void> {
     assertNoGitContext(); await assertManagedPaths(this.slot.paths); await this.slot.lock.assertOwned(); await assertManagedHistory(this.slot.paths, this.state);
@@ -148,7 +152,7 @@ class ManagedProcess implements ExecutionLifecycle {
       assertActive(signal); await this.guard(); await this.assertClosed();
       const value = await this.budget.run(async combined => {
         await this.guard(); await this.assertClosed(); assertActive(combined);
-        return operation(combined);
+        return timeManagedObservation('provider', () => operation(combined));
       }, signal);
       await this.guard(); await this.assertClosed(); assertActive(signal);
       return value;

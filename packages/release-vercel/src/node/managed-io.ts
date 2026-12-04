@@ -6,6 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { FileIdentity, ManagedPaths, MetadataFile } from './managed-state-contracts.js';
 import { record, ReleaseError } from './errors.js';
 import type { ScanFailureWitness } from './managed-scan-witness.js';
+import { timeManagedObservation } from './managed-timing.js';
 
 export const within = (root: string, path: string): boolean => {
   const value = relative(root, path); return value === '' || (!isAbsolute(value) && value !== '..' && !value.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`));
@@ -301,7 +302,7 @@ export async function measureManagedUsage(paths: ManagedPaths, signal?: AbortSig
   };
   for (let attempt = 0; ; attempt++) {
     if (progress) progress.checkoutPayloadChanged = false;
-    try { const value = await scan(paths, signal, progress); await assertCheckout(); return value; }
+    try { const value = await timeManagedObservation('disk', () => scan(paths, signal, progress)); await assertCheckout(); return value; }
     catch (error) {
       // 普通子树变化只能丢弃整扫；根、链接与命名空间变化不能借重扫重新绑定。
       if (attempt >= 2 || !(error instanceof ReleaseError) || !canRescanUsage(error)
