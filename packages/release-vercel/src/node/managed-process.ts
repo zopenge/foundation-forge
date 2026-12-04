@@ -106,19 +106,27 @@ class ManagedProcess implements ExecutionLifecycle {
     } finally { this.startingObservation = false; }
     let value: T | undefined, failed = false, failure: unknown, budgetFailure: ReleaseError | undefined;
     let closureAttempted = false;
-    const closeObservation = async (measure?: MeasureManagedUsage) => { try {
+    const closeObservation = async (writeBudgetedClosure?: (seal: () => Promise<void>) => Promise<void>) => { try {
       const deadline = isObservationDeadline(budgetFailure) ? budgetFailure : undefined;
-      const observations = command.observations ?? [];
-      command.status = observations.length === command.plan?.length && observations.every(hasVerifiedManagedClosure) ? 'closed' : 'stopped';
-      command.observationComplete = true;
-      if (batch.executing || !hasObservationStopWitness(command)) throw new ReleaseError('PROCESS_STATE_UNKNOWN', { reason: 'OBSERVATION_STOP_UNPROVEN' });
-      await this.guard();
-      if (budgetFailure && !deadline && observations.length > 0) throw budgetFailure;
-      await terminal.assertOwned();
-      command.terminalSha256 = await terminal.write(command);
-      // 截止仍令操作失败。原记录可与独立停止回执归并，无须等待再次扫描整个槽。
-      if (!deadline) await this.persist(measure);
+      const seal = async () => {
+        closureAttempted = true;
+        const observations = command.observations ?? [];
+        command.status = observations.length === command.plan?.length && observations.every(hasVerifiedManagedClosure) ? 'closed' : 'stopped';
+        command.observationComplete = true;
+        if (batch.executing || !hasObservationStopWitness(command)) throw new ReleaseError('PROCESS_STATE_UNKNOWN', { reason: 'OBSERVATION_STOP_UNPROVEN' });
+        await this.guard();
+        if (budgetFailure && !deadline && observations.length > 0) throw budgetFailure;
+        await terminal.assertOwned();
+        command.terminalSha256 = await terminal.write(command);
+      };
+      if (writeBudgetedClosure) await writeBudgetedClosure(seal);
+      else {
+        await seal();
+        // 截止仍令操作失败。原记录可与独立停止回执归并，无须等待再次扫描整个槽。
+        if (!deadline) await this.persist();
+      }
     } catch (error) {
+      if (!closureAttempted) throw error;
       if (!command.terminalSha256) {
         command.status = 'unknown'; command.observationComplete = false;
         try { await this.persist(); } catch { /* 耐久意图保留 UNKNOWN，不用内存停止事实解锁。 */ }
@@ -136,10 +144,7 @@ class ManagedProcess implements ExecutionLifecycle {
             if (command.observations?.length !== command.plan?.length) throw new ReleaseError('PROCESS_STATE_UNKNOWN', { reason: 'OBSERVATION_INCOMPLETE' });
           } catch (error) { failed = true; failure = error; throw error; }
           finally { batch.closing = true; }
-          if (shareBoundary) await boundary.finish(async measure => {
-            closureAttempted = true;
-            await closeObservation(measure);
-          });
+          if (shareBoundary) await closeObservation(seal => boundary.finish(measure => this.persist(measure), seal));
         }, signal, shareBoundary ? { begin: async measure => {
           await this.persist(measure);
           intentPersisted = true;

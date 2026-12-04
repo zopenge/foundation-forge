@@ -47,6 +47,12 @@ it('persists one checkout observation batch while proving all five real query sc
   const { session } = await prepared(), before = session.state.processes.length;
   const samples = session.budget.summary().sampleCount;
   const monitor = vi.spyOn(BudgetMonitor.prototype, 'run');
+  const terminalsAtAdmission: (string | undefined)[] = [];
+  const original = session.budget.sample.bind(session.budget);
+  vi.spyOn(session.budget, 'sample').mockImplementation((timing, transfer) => {
+    if (transfer?.capture) terminalsAtAdmission.push(session.state.processes.at(-1)?.terminalSha256);
+    return original(timing, transfer);
+  });
   const timing = await withManagedTiming(async current => {
     await assertCheckoutFrozen(session);
     return current.snapshot();
@@ -61,6 +67,7 @@ it('persists one checkout observation batch while proving all five real query sc
   expect(records[0]).not.toHaveProperty('identity');
   expect(records[0]).not.toHaveProperty('scope');
   expect(records[0]).toHaveProperty('terminalSha256', expect.stringMatching(/^[a-f0-9]{64}$/u));
+  if (process.platform === 'linux') expect(terminalsAtAdmission).toEqual([records[0]?.terminalSha256]);
   for (const observation of records[0]?.observations ?? []) expect(hasVerifiedManagedClosure(observation)).toBe(true);
   await session.assertClosed();
   const state = structuredClone(session.state), batch = state.processes.at(-1);
