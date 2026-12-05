@@ -71,26 +71,28 @@ export const loadPackageVerification = async (packageValue) => {
       } catch (error) { throw new Error(`${packageValue.name} coverageShardWeights references a missing test`, { cause: error }); }
     }
   }
-  const windowsSerialCoverageTests = configuration.windowsSerialCoverageTests;
-  if (windowsSerialCoverageTests !== undefined) {
-    if (!Array.isArray(windowsSerialCoverageTests) || windowsSerialCoverageTests.length === 0 || windowsSerialCoverageTests.length > 128
-      || new Set(windowsSerialCoverageTests).size !== windowsSerialCoverageTests.length) {
-      throw new Error(`${packageValue.name} has invalid windowsSerialCoverageTests`);
+  const serialCoverageTests = {};
+  for (const key of ['windowsSerialCoverageTests', 'linuxSerialCoverageTests']) {
+    const files = configuration[key];
+    if (files === undefined) continue;
+    if (!Array.isArray(files) || files.length === 0 || files.length > 128 || new Set(files).size !== files.length) {
+      throw new Error(`${packageValue.name} has invalid ${key}`);
     }
-    for (const path of windowsSerialCoverageTests) {
+    for (const path of files) {
       if (typeof path !== 'string' || !/^tests\/[a-zA-Z0-9_./-]+\.(?:test|spec)\.[cm]?[jt]sx?$/u.test(path)
         || path.split('/').some(part => !part || part === '.' || part === '..')) {
-        throw new Error(`${packageValue.name} has invalid windowsSerialCoverageTests`);
+        throw new Error(`${packageValue.name} has invalid ${key}`);
       }
       try {
         if (!(await lstat(resolve(packageValue.packageRoot, path))).isFile()) throw new Error('serial coverage requires a regular file');
-      } catch (error) { throw new Error(`${packageValue.name} windowsSerialCoverageTests references a missing test`, { cause: error }); }
+      } catch (error) { throw new Error(`${packageValue.name} ${key} references a missing test`, { cause: error }); }
     }
+    serialCoverageTests[key] = files;
   }
   return { browserExports, consumerScript, coverageWorkers, ...(quickTests ? { quickTests } : {}),
     ...(consumerDependencies === undefined ? {} : { consumerDependencies }),
     ...(coverageShardWeights === undefined ? {} : { coverageShardWeights }),
-    ...(windowsSerialCoverageTests === undefined ? {} : { windowsSerialCoverageTests }) };
+    ...serialCoverageTests };
 };
 
 const importSpecifierPattern = /(?:\b(?:import|export)\s+(?:[^'";]*?\s+from\s*)?['"]([^'"]+)['"]|\bimport\s*\(\s*['"]([^'"]+)['"]\s*\))/gu;
