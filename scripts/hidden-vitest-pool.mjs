@@ -5,11 +5,12 @@ import { recordTestWorkerEvent } from './test-worker-events.mjs';
 import { createTestWorkerBudget, testWorkerLimit } from './test-worker-budget.mjs';
 
 // 仅适配 Vitest 公开 PoolWorker 传输接口；测试执行、隔离及覆盖率仍由原 forks worker 负责。
-export const createHiddenVitestPool = ({ workers = testWorkerLimit(), forkCommand = fork, record = recordTestWorkerEvent } = {}) => {
+export const createHiddenVitestPool = ({ workers = testWorkerLimit(), exclusiveProject, forkCommand = fork, record = recordTestWorkerEvent } = {}) => {
   const capacity = createTestWorkerBudget({ limit: workers });
   return {
   name: 'forge-hidden-forks',
   createPoolWorker(options) {
+    const reservation = exclusiveProject && options.project.name === exclusiveProject ? workers : 1;
     let child, closed, starting, stopping, exited = false, stopRequested = false;
     let waitingForCapacity = false;
     const pendingMessages = [];
@@ -33,7 +34,8 @@ export const createHiddenVitestPool = ({ workers = testWorkerLimit(), forkComman
         starting ??= new Promise((acceptStart, rejectStart) => {
           waitingForCapacity = true;
           // Vitest 会先复用调度编号再等待旧 worker 停机；实际 OS 槽位必须等父侧 exit 才归还。
-          void capacity.run({ name: 'vitest fork', workers: 1 }, async () => {
+          // 串行项目预约整个池，等普通项目的所有 OS worker 退出后才启动一个新 worker。
+          void capacity.run({ name: 'vitest fork', workers: reservation }, async () => {
             waitingForCapacity = false;
             exited = false; stopping = undefined; stopRequested = false;
             child = forkCommand(resolve(options.distPath, 'workers/forks.js'), [], {

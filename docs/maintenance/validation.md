@@ -35,7 +35,7 @@ Node脚本阶段按每组2槽保守预约，组数不超过总预算的一半；
 
 完整覆盖率通过 `vitest-unified-budget-config.mjs` 在同一个 Vitest 进程采集 V8 覆盖率。测试文件 glob、源码覆盖范围及每文件超时来自各包的实际配置，worker 继续独立 fork，保留原受控 fork 继承的仓库 cwd。低于当前总预算的包上限、额外 setup、环境、覆盖率门槛或其他不能保持的配置均明确拒绝，可降低总预算，或明确使用保留的多项目诊断适配器。
 
-包可通过 `package.verify.json` 的 `windowsSerialCoverageTests` 列出对 Windows 原生进程或磁盘争用敏感的测试文件。在本地 Windows 多 worker 完整覆盖率中，普通测试完成后，这些文件由同一进程中的串行项目逐一执行。每个文件只进入一个项目，沿用原有断言、超时及同一份覆盖率报告。单 worker、其他系统及 CI 分片直接以原项目执行。
+包可通过 `package.verify.json` 的 `windowsSerialCoverageTests` 列出对 Windows 原生进程或磁盘争用敏感的测试文件。Windows 多 worker 完整覆盖率及 CI 分片使用串行项目，等待普通项目的所有 worker 进程退出，再由一个 worker 逐一执行这些文件。每个文件只进入一个项目，沿用原有断言、超时及同一份覆盖率报告。Windows CI 汇总加载相同的项目布局，以便合并分片。非分片的单 worker 运行及其他系统使用原项目。
 
 Windows 本地流水线在干净消费者安装完毕后启动脚本测试，避免安装写入和受短时限约束的脚本测试竞争同一磁盘。覆盖率继续等待脚本完成并使用现有共享预算。
 

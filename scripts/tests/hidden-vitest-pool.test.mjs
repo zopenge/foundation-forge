@@ -123,6 +123,43 @@ test('a worker crash rejects queued starts instead of releasing capacity to new 
   await rejected; assert.equal(children.length, 1); await first.stop();
 });
 
+test('the serial project waits for both ordinary processes to exit before taking the host capacity', async () => {
+  const f = fixture(), children = [];
+  const pool = module.createHiddenVitestPool({ workers: 2, exclusiveProject: 'windows-serial', record() {}, forkCommand: () => {
+    const child = new EventEmitter();
+    Object.assign(child, { pid: 21000 + children.length, exitCode: null, signalCode: null,
+      stdout: new PassThrough(), stderr: new PassThrough(), kill() { return true; } });
+    children.push(child);
+    return child;
+  } });
+  const ordinary = [pool.createPoolWorker(f.options), pool.createPoolWorker(f.options)];
+  const native = pool.createPoolWorker({ ...f.options, project: { ...f.options.project, name: 'windows-serial' } });
+  const close = child => {
+    child.exitCode = 0;
+    child.emit('exit', 0);
+    child.emit('close', 0);
+  };
+  await Promise.all(ordinary.map(worker => worker.start()));
+  for (const child of children) child.emit('spawn');
+  const pending = native.start();
+  const firstStop = ordinary[0].stop();
+  close(children[0]);
+  try {
+    await firstStop;
+    await new Promise(accept => setImmediate(accept));
+    assert.equal(children.length, 2);
+  } finally {
+    const secondStop = ordinary[1].stop();
+    close(children[1]);
+    await Promise.all([secondStop, pending]);
+    children[2].emit('spawn');
+    const nativeStop = native.stop();
+    close(children[2]);
+    await nativeStop;
+  }
+  assert.equal(children.length, 3);
+});
+
 test('a descendant-held output pipe fails within the configured teardown deadline and releases stream handles', async () => {
   const priorExitCode = process.exitCode;
   const f = fixture(); f.options.project.config.teardownTimeout = 25;

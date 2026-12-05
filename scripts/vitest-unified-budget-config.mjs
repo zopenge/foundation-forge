@@ -47,15 +47,16 @@ export async function createUnifiedVitestBudgetConfig({ packages, repositoryRoot
     .map(([path, weight]) => [resolve(value.packageRoot, path), weight])));
   const provide = { forgePackageSettings: settings, ...(shardMode || fullOrder ? { forgeCoverageShardWeights: weights } : {}),
     ...(fullOrder ? { forgeCoverageFullOrder: true } : {}) };
-  const shared = { pool: createHiddenVitestPool({ workers }), isolate: true, bail: 1, provide,
+  // 合并按 blob 的项目名归集，因此单 worker 的 CI 汇总也加载相同的项目布局。
+  const serialProject = platform === 'win32' && (workers > 1 || shardMode) && serialFiles.length ? 'windows-serial' : undefined;
+  const shared = { pool: createHiddenVitestPool({ workers, exclusiveProject: serialProject }), isolate: true, bail: 1, provide,
     setupFiles: [fileURLToPath(new URL('./vitest-package-setup.mjs', import.meta.url))] };
   const parallel = { ...shared, include, maxWorkers: workers, fileParallelism: workers > 1 };
   // 同一个覆盖率进程先排空普通文件，再用一个 worker 运行依赖原生 Windows 进程的场景。
-  // 合并按 blob 的项目名归集，因此单 worker 的 CI 汇总也加载相同的项目布局。
-  const projects = platform === 'win32' && (workers > 1 || shardMode) && serialFiles.length
+  const projects = serialProject
     ? [{ root: repositoryRoot, cacheDir: resolve(jobRoot, 'cache', 'parallel'), test: { ...parallel, name: 'workspace',
         exclude: [...defaultExclude, ...serialFiles], sequence: { groupOrder: 0 } } },
-      { root: repositoryRoot, cacheDir: resolve(jobRoot, 'cache', 'windows-serial'), test: { ...shared, name: 'windows-serial',
+      { root: repositoryRoot, cacheDir: resolve(jobRoot, 'cache', serialProject), test: { ...shared, name: serialProject,
         include: serialFiles, maxWorkers: 1, fileParallelism: false, sequence: { groupOrder: 1 } } }]
     : undefined;
   return { root: repositoryRoot, cacheDir: resolve(jobRoot, 'cache'), test: {
