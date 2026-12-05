@@ -16,23 +16,26 @@ test.runIf(process.platform === 'win32')('revalidates a real CIM start token thr
     mark('child:spawned');
     const pid = child.pid; if (!pid) throw new Error('fixture child unavailable');
     const provider = createWindowsProcessControl({ listenerBackend: 'netstat' });
+    // 首次 CIM 查询包含 Windows 服务冷启动，单独限时后再开始身份复核和终止。
     mark('cim:start');
-    const processes = await provider.listProcesses({ pids: [pid], signal: fixture.signal });
+    const cimSignal = AbortSignal.any([fixture.signal, AbortSignal.timeout(25_000)]);
+    const processes = await provider.listProcesses({ pids: [pid], signal: cimSignal });
     mark('cim:finished');
     expect(processes).toHaveLength(1);
     const identity = processes[0]; if (!identity) throw new Error('fixture identity unavailable');
+    const signal = AbortSignal.any([fixture.signal, AbortSignal.timeout(15_000)]);
     mark('reader-before:start');
-    expect(await createWindowsProcessIdentityReader().readIdentity({ pid, signal: fixture.signal }))
+    expect(await createWindowsProcessIdentityReader().readIdentity({ pid, signal }))
       .toEqual({ status: 'FOUND', identity: { pid, startToken: identity.startToken } });
     mark('reader-before:finished');
     mark('terminate:start');
-    await expect(provider.terminateProcessTree({ process: identity, policy: { mode: 'force' }, signal: fixture.signal }))
+    await expect(provider.terminateProcessTree({ process: identity, policy: { mode: 'force' }, signal }))
       .resolves.toEqual({ pid, forced: true });
     mark('terminate:finished');
     await closed; expect(fixture.error()).toBeUndefined();
     mark('child:closed');
     mark('reader-after:start');
-    const observed = await createWindowsProcessIdentityReader().readIdentity({ pid, signal: fixture.signal });
+    const observed = await createWindowsProcessIdentityReader().readIdentity({ pid, signal });
     mark('reader-after:finished');
     if (observed.status === 'FOUND') expect(observed.identity.startToken).not.toBe(identity.startToken);
   } finally {
@@ -40,7 +43,7 @@ test.runIf(process.platform === 'win32')('revalidates a real CIM start token thr
     await fixture.dispose();
     mark('dispose:finished');
   }
-}, 15_000);
+}, 45_000);
 
 test('closes the real test child on cancellation and waits for its close event', async context => {
   const controller = new AbortController(), fixture = liveTerminationChild(context, controller.signal);
