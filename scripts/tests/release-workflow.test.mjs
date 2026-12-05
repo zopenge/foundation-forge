@@ -200,6 +200,7 @@ test('Windows CI installs the pinned pnpm directly before restoring the existing
   assert.match(step.run, /https:\/\/registry\.npmjs\.org\/pnpm\/\$version/u);
   assert.match(step.run, /https:\/\/registry\.npmjs\.org\/pnpm\/-\/pnpm-\$version\.tgz/u);
   assert.match(step.run, /Invoke-WebRequest .+-OutFile/u);
+  assert.match(step.run, /Test-Path -LiteralPath \$env:FOUNDATION_CI_PNPM_ARCHIVE/u);
   assert.match(step.run, /CI_PNPM_INTEGRITY_MISMATCH/u);
   assert.match(step.run, /tar\.exe -xzf/u);
   assert.ok(step.run.indexOf('CI_PNPM_INTEGRITY_MISMATCH') < step.run.indexOf('tar.exe -xzf'));

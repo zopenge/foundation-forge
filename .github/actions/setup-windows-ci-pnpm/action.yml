@@ -27,7 +27,7 @@ runs:
         if ($metadata.name -cne 'pnpm' -or $metadata.version -cne $version -or $metadata.dist.tarball -cne $distUrl) {
           throw 'CI_PNPM_REGISTRY_METADATA_INVALID'
         }
-        if ($env:FOUNDATION_CI_PNPM_ARCHIVE) {
+        if ($env:FOUNDATION_CI_PNPM_ARCHIVE -and (Test-Path -LiteralPath $env:FOUNDATION_CI_PNPM_ARCHIVE -ErrorAction Stop)) {
           $archive = (Resolve-Path -LiteralPath $env:FOUNDATION_CI_PNPM_ARCHIVE).Path
         } else {
           $archive = Join-Path $prefix 'pnpm.tgz'
