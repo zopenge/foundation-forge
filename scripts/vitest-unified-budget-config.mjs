@@ -22,8 +22,7 @@ export async function createUnifiedVitestBudgetConfig({ packages, repositoryRoot
   if (env.VITEST_MAX_WORKERS !== undefined && (!Reflect.deleteProperty(env, 'VITEST_MAX_WORKERS') || env.VITEST_MAX_WORKERS !== undefined)) throw unsupported();
   const shardMode = env.FORGE_CHECK_COVERAGE_SHARD === '1';
   const fullOrder = env.FORGE_CHECK_COVERAGE_FULL_ORDER === '1';
-  const serialPlatform = platform === 'win32' && (workers > 1 || shardMode) ? 'windows'
-    : platform === 'linux' && fullOrder && workers === 4 ? 'linux' : undefined;
+  const serialWindowsCoverage = platform === 'win32' && (workers > 1 || shardMode);
   const settings = [], include = [], coverageInclude = [], serialFiles = [];
   for (const [index, value] of packages.entries()) {
     if (Math.min(workers, value.verification?.coverageWorkers ?? workers) !== workers) throw unsupported();
@@ -42,13 +41,13 @@ export async function createUnifiedVitestBudgetConfig({ packages, repositoryRoot
     const prefix = relative(repositoryRoot, value.packageRoot).replaceAll('\\', '/');
     include.push(...defaultInclude.map(pattern => `${prefix}/${pattern}`));
     coverageInclude.push(`${prefix}/src/**/*.ts`);
-    if (serialPlatform) serialFiles.push(...(value.verification?.[`${serialPlatform}SerialCoverageTests`] ?? []).map(path => `${prefix}/${path}`));
+    if (serialWindowsCoverage) serialFiles.push(...(value.verification?.windowsSerialCoverageTests ?? []).map(path => `${prefix}/${path}`));
   }
   const sequencer = shardMode || fullOrder ? (await import('./vitest-shard-sequencer.mjs')).default : undefined;
   const weights = Object.fromEntries(packages.flatMap(value => Object.entries(value.verification?.coverageShardWeights ?? {})
     .map(([path, weight]) => [resolve(value.packageRoot, path), weight])));
   // 合并按 blob 的项目名归集，因此单 worker 的 CI 汇总也加载相同的项目布局。
-  const serialProject = serialFiles.length ? `${serialPlatform}-serial` : undefined;
+  const serialProject = serialFiles.length ? 'windows-serial' : undefined;
   const concurrentShard = shardMode && platform === 'win32' && env.FORGE_CHECK_COVERAGE_CONCURRENT_SHARD !== undefined
     ? Number(env.FORGE_CHECK_COVERAGE_CONCURRENT_SHARD) : undefined;
   const provide = { forgePackageSettings: settings, ...(shardMode || fullOrder ? { forgeCoverageShardWeights: weights } : {}),

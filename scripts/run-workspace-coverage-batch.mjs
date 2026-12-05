@@ -77,7 +77,7 @@ async function publishWorkspaceCoverage(selected, context, logRoot, result, work
     await publishCoverageReports({ reports: outputs, root: context.root, summary });
 }
 
-export async function runWorkspaceCoverageBatch({ packages, context, signal, shard, concurrentShard, prioritizeLongFiles = false,
+export async function runWorkspaceCoverageBatch({ packages, context, signal, shard, concurrentShard,
   workers = context?.budget.limit ?? testWorkerLimit() } = {}) {
   workers = testWorkerLimit(workers);
   if (context && workers > context.budget.limit) throw new Error('WORKSPACE_COVERAGE_WORKERS');
@@ -97,7 +97,7 @@ export async function runWorkspaceCoverageBatch({ packages, context, signal, sha
       cwd: repositoryRoot, logRoot, env: { ...process.env, FORGE_CHECK_COVERAGE_SHARD: selection ? '1' : undefined,
         FORGE_CHECK_COVERAGE_PARTITION_WORKERS: selection ? String(context.budget.limit) : undefined,
         FORGE_CHECK_COVERAGE_CONCURRENT_SHARD: concurrentShard === undefined ? undefined : String(concurrentShard),
-        FORGE_CHECK_COVERAGE_FULL_ORDER: !selection && (prioritizeLongFiles || (context.budget.limit === 4 && workers === 4)
+        FORGE_CHECK_COVERAGE_FULL_ORDER: !selection && ((context.budget.limit === 4 && workers === 4)
           || (context.budget.limit === 8 && workers === 6)) ? '1' : undefined,
         FORGE_CHECK_PACKAGE_ROOTS: JSON.stringify(selected.map(value => value.packageRoot)) } });
     const result = JSON.parse(await readFile(resolve(logRoot, 'results.json'), 'utf8'));

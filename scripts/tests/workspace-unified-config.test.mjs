@@ -75,23 +75,6 @@ test('Windows local coverage assigns selected files to a single-worker group aft
   }
 });
 
-test('Linux four-worker full coverage isolates the declared process-sensitive file', async () => {
-  const serialFile = 'tests/native.test.ts';
-  const configured = [{ ...packages[0], verification: { linuxSerialCoverageTests: [serialFile] } }, packages[1]];
-  const selection = { ...options, packages: configured, platform: 'linux',
-    env: { FORGE_CHECK_COVERAGE_FULL_ORDER: '1' } };
-  const full = await create({ ...selection, workers: 4 });
-  const [ordinary, exclusive] = full.test.projects ?? [];
-  assert.ok(ordinary?.test.exclude.includes(`one/${serialFile}`));
-  assert.equal(ordinary.test.maxWorkers, 4);
-  assert.deepEqual(exclusive.test.include, [`one/${serialFile}`]);
-  assert.equal(exclusive.test.maxWorkers, 1);
-  assert.ok(ordinary.test.sequence.groupOrder < exclusive.test.sequence.groupOrder);
-  assert.equal(exclusive.test.pool, ordinary.test.pool);
-  assert.equal((await create({ ...selection, workers: 2 })).test.projects, undefined);
-  assert.equal((await create({ ...selection, platform: 'win32', workers: 4 })).test.projects, undefined);
-});
-
 test('unified execution refuses a lower package limit or configuration it cannot preserve', async () => {
   await assert.rejects(create({ ...options, packages: [{ ...packages[0], verification: { coverageWorkers: 1 } }] }), /WORKSPACE_UNIFIED_CONFIG_UNSUPPORTED/u);
   for (const extra of [{ setupFiles: ['setup.ts'] }, { environment: 'jsdom' }, { coverage: { provider: 'v8', thresholds: { lines: 100 } } }]) {

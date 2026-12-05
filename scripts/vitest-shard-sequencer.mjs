@@ -23,12 +23,13 @@ export function balanceCoverageShards(files, weights, count, { exclusiveProject,
     // 与消费者共用 runner 的分片使用一半槽位，并且只执行普通覆盖率。
     let target, fastest = Infinity;
     for (const part of parts) {
-      if (part.concurrent && row.exclusive) continue;
+      if (part.concurrent && (row.exclusive || hints.has(row.path))) continue;
       const projected = (part.weight + row.weight) * (part.concurrent ? 2 : 1);
       if (projected < fastest) { target = part; fastest = projected; }
     }
     target.weight += row.weight; target.files.push(row.spec);
   }
+  if (parts.some(part => !part.files.length)) throw new Error('CI_SHARD_INCOMPLETE');
   return parts.map(part => part.files);
 }
 

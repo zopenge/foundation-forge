@@ -90,17 +90,15 @@ test('coverage shard weights are package-owned hints with existing bounded test-
   }
 });
 
-test('platform serial coverage accepts only distinct existing test files owned by the package', async context => {
+test('Windows serial coverage accepts only distinct existing test files owned by the package', async context => {
   const value = await createPackage(context, { files: { 'tests/native.test.ts': 'export {};\n' } });
   const path = join(value.packageRoot, 'package.verify.json');
   const selected = ['tests/native.test.ts'];
-  for (const key of ['windowsSerialCoverageTests', 'linuxSerialCoverageTests']) {
-    await writeFile(path, JSON.stringify({ browserExports: ['.'], [key]: selected }));
-    assert.deepEqual((await loadPackageVerification(value))[key], selected);
-    for (const invalid of [[], [...selected, ...selected], ['tests/*.test.ts'], ['tests/../native.test.ts'], ['tests/missing.test.ts']]) {
-      await writeFile(path, JSON.stringify({ browserExports: ['.'], [key]: invalid }));
-      await assert.rejects(loadPackageVerification(value), new RegExp(key, 'u'));
-    }
+  await writeFile(path, JSON.stringify({ browserExports: ['.'], windowsSerialCoverageTests: selected }));
+  assert.deepEqual((await loadPackageVerification(value)).windowsSerialCoverageTests, selected);
+  for (const invalid of [[], [...selected, ...selected], ['tests/*.test.ts'], ['tests/../native.test.ts'], ['tests/missing.test.ts']]) {
+    await writeFile(path, JSON.stringify({ browserExports: ['.'], windowsSerialCoverageTests: invalid }));
+    await assert.rejects(loadPackageVerification(value), /windowsSerialCoverageTests/u);
   }
 });
 

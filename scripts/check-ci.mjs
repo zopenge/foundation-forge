@@ -6,8 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { collectDistDigests, collectWorkspaceFingerprint } from './check-fingerprint.mjs';
 import { runFullCheck } from './check-full.mjs';
 import { openCheckCancellation } from './check-cancellation.mjs';
-import { assertCoverageBinding, assertCoverageShardAudit, coverageShardDirectoryName, parseCoverageShard,
-  persistCoverageShard, readCoverageShardArtifacts } from './ci-coverage-shards.mjs';
+import { coverageShardDirectoryName, parseCoverageShard, persistCoverageShard, readCoverageShardArtifacts } from './ci-coverage-shards.mjs';
 import { restorePreparedCoverageBuild, stagePreparedCoverageBuild } from './ci-coverage-build.mjs';
 import { discoverScriptTestFiles, runScriptTestSuite, selectCiScriptShard } from './run-script-tests.mjs';
 import { runWorkspaceCoverageBatch, mergeWorkspaceCoverage } from './run-workspace-coverage-batch.mjs';
@@ -24,7 +23,6 @@ const hostedActions = () => process.env.GITHUB_ACTIONS === 'true'
 const coverageCommands = new Set(['coverage-shard', 'merge', 'stage-build', 'restore-build']);
 
 export function ciWorkerLimit(kind, { workers = testWorkerLimit(), platform = process.platform, hosted = hostedActions() } = {}) {
-  if (kind === 'coverage' && (workers === 2 || workers === 4) && platform === 'linux' && hosted) return workers;
   if (kind === 'coverage-shard-with-gates') {
     if (workers === 4 && platform === 'win32' && hosted) return workers;
     throw new Error('CI_WORKER_BUDGET');
@@ -36,8 +34,7 @@ export function ciWorkerLimit(kind, { workers = testWorkerLimit(), platform = pr
 
 export function parseCiCheckArguments(args) {
   if (args.length === 1 && args[0] === '--gates') return { kind: 'gates' };
-  if (args.length === 1 && args[0] === '--coverage') return { kind: 'coverage' };
-  if (args.length !== 2) throw new Error('CI_ARGUMENT: --coverage | --shard <index/count> | --merge <directory>');
+  if (args.length !== 2) throw new Error('CI_ARGUMENT: --shard <index/count> | --merge <directory>');
   if (['--shard', '--coverage-shard', '--coverage-shard-with-gates'].includes(args[0])) {
     parseCoverageShard(args[1]); return { kind: args[0].slice(2), shard: args[1] };
   }
@@ -101,18 +98,6 @@ export async function runCiCheck(args, signal) {
     process.stdout.write('CI common gates complete; coverage shards and their complete merge are still required.\n');
     return;
   }
-  if (command.kind === 'coverage') {
-    const prepared = await binding(model, before);
-    const context = await withCoverageContext({ packages: model.packages, workers, signal }, async context => {
-      await runWorkspaceCoverageBatch({ packages: model.packages, context, prioritizeLongFiles: true });
-    });
-    await assertUnchanged(before);
-    assertCoverageBinding(await binding(model, before), prepared);
-    assertCoverageShardAudit(JSON.parse(await readFile(resolve(context.root, 'summary.json'), 'utf8')), workers);
-    signal?.throwIfAborted();
-    process.stdout.write('CI complete coverage verified every current test file and audited worker closure.\n');
-    return;
-  }
   const shardWithGates = command.kind === 'coverage-shard-with-gates';
   if (command.kind === 'shard' || command.kind === 'coverage-shard' || shardWithGates) {
     const shard = parseCoverageShard(command.shard), directory = resolve(repositoryRoot, 'tmp/ci-shards');
@@ -163,7 +148,7 @@ export async function runCiCheck(args, signal) {
     .map(file => repoPath(resolve(value.packageRoot, file)))))).flat();
   const expectedScripts = distributed ? (await discoverScriptTestFiles()).map(repoPath) : undefined;
   const latestAttempts = process.env.FORGE_CI_EXPECTED_SHARD_ATTEMPTS;
-  if (latestAttempts !== undefined && (!distributed || !/^[1-9]\d*(?:,[1-9]\d*){1,7}$/u.test(latestAttempts))) {
+  if (latestAttempts !== undefined && (!hostedActions() || !/^[1-9]\d*(?:,[1-9]\d*){1,7}$/u.test(latestAttempts))) {
     throw new Error('CI_SHARD_ATTEMPT');
   }
   const expectedAttempts = latestAttempts?.split(',').map(Number);

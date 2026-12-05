@@ -19,17 +19,6 @@ test('CI can run common gates once and explicitly partial coverage on independen
     assert.throws(() => parseCiCheckArguments(args), /CI_/u);
 });
 
-test('hosted Linux can run complete coverage in four audited slots', async () => {
-  const { ciWorkerLimit, parseCiCheckArguments } = await import('../check-ci.mjs');
-  assert.deepEqual(parseCiCheckArguments(['--coverage']), { kind: 'coverage' });
-  assert.throws(() => parseCiCheckArguments(['--coverage', '1/2']), /CI_ARGUMENT/u);
-  const hostedLinux = { hosted: true, platform: 'linux', workers: 4 };
-  assert.equal(ciWorkerLimit('coverage', hostedLinux), 4);
-  assert.equal(ciWorkerLimit('coverage', { ...hostedLinux, workers: 2 }), 2);
-  assert.throws(() => ciWorkerLimit('coverage', { ...hostedLinux, hosted: false }), /CI_WORKER_BUDGET/u);
-  assert.throws(() => ciWorkerLimit('coverage', { ...hostedLinux, platform: 'win32' }), /CI_WORKER_BUDGET/u);
-});
-
 test('only hosted Windows may reserve four slots for a shared gate and coverage shard', async () => {
   const { ciWorkerLimit, parseCiCheckArguments } = await import('../check-ci.mjs');
   assert.deepEqual(parseCiCheckArguments(['--coverage-shard-with-gates', '4/4']), { kind: 'coverage-shard-with-gates', shard: '4/4' });

@@ -60,7 +60,6 @@ if (phase.startsWith('own-')) {
   let persisted = 0;
   await module('ci-coverage-shards.mjs', { parseCoverageShard: () => ({ index: 1, count: 2 }),
     assertCoverageBinding: () => { throw new Error('unexpected prepared build validation'); },
-    assertCoverageShardAudit: () => { throw new Error('unexpected complete coverage audit'); },
     coverageShardDirectoryName: (index, attempt) => {
       assert.equal(index, 1); assert.equal(attempt, process.env.GITHUB_RUN_ATTEMPT ?? null); return 'fixture-part-1';
     },

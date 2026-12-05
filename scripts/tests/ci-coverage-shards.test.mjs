@@ -15,26 +15,44 @@ const part = index => ({ schemaVersion: 1, kind: 'ci-coverage-shard', shard: { i
 const files = [part(1).files[0], part(2).files[0]];
 
 test('Windows coverage waits for the newest sibling result from this run', async () => {
-  const { inspectWindowsCoverageJobs } = await import('../ci-windows-coverage.mjs');
-  const run = { id: '42', revision: binding.commit, attempt: 2, index: 3, count: 4 };
+  const { inspectCoverageJobs } = await import('../ci-coverage-jobs.mjs');
+  const run = { id: '42', revision: binding.commit, attempt: 2, index: 3, count: 4, platform: 'windows-2025' };
   const job = (index, attempt = 1, overrides = {}) => ({ name: `windows-2025 / Node.js 24 / shard ${index}`,
     id: index + 10 * attempt, run_id: 42, head_sha: run.revision, run_attempt: attempt,
     status: 'completed', conclusion: 'success', ...overrides });
   const first = job(1), second = job(2), merge = job(3, 2, { status: 'in_progress', conclusion: null }), fourth = job(4);
-  assert.equal(inspectWindowsCoverageJobs(run, [first, merge, fourth]), undefined);
-  assert.equal(inspectWindowsCoverageJobs(run, [first, second, merge, fourth, job(2, 2, { status: 'queued', conclusion: null })]), undefined);
-  assert.throws(() => inspectWindowsCoverageJobs(run, [first, second, merge, fourth, job(2, 2, { conclusion: 'failure' })]), /CI_WINDOWS_SHARD_FAILED/u);
-  assert.throws(() => inspectWindowsCoverageJobs(run, [first, second, merge, job(4, 1, { run_id: 43 })]), /CI_WINDOWS_JOB_BINDING/u);
-  assert.throws(() => inspectWindowsCoverageJobs(run, [first, second, merge, job(4, 1, { head_sha: 'b'.repeat(40) })]), /CI_WINDOWS_JOB_BINDING/u);
-  assert.deepEqual(inspectWindowsCoverageJobs(run, [first, second, merge, fourth]), [1, 1, 2, 1]);
+  assert.equal(inspectCoverageJobs(run, [first, merge, fourth]), undefined);
+  assert.equal(inspectCoverageJobs(run, [first, second, merge, fourth, job(2, 2, { status: 'queued', conclusion: null })]), undefined);
+  assert.throws(() => inspectCoverageJobs(run, [first, second, merge, fourth, job(2, 2, { conclusion: 'failure' })]), /CI_COVERAGE_SHARD_FAILED/u);
+  assert.throws(() => inspectCoverageJobs(run, [first, second, merge, job(4, 1, { run_id: 43 })]), /CI_COVERAGE_JOB_BINDING/u);
+  assert.throws(() => inspectCoverageJobs(run, [first, second, merge, job(4, 1, { head_sha: 'b'.repeat(40) })]), /CI_COVERAGE_JOB_BINDING/u);
+  assert.deepEqual(inspectCoverageJobs(run, [first, second, merge, fourth]), [1, 1, 2, 1]);
   const merged = job(3, 2, { steps: [{ name: 'Merge Windows coverage', status: 'completed', conclusion: 'success' }] });
-  assert.deepEqual(inspectWindowsCoverageJobs(run, [first, second, merged, fourth], true), [1, 1, 2, 1]);
-  assert.deepEqual(inspectWindowsCoverageJobs({ ...run, attempt: 3 }, [first, second, merged, fourth], true), [1, 1, 2, 1]);
-  assert.throws(() => inspectWindowsCoverageJobs({ ...run, gatesIndex: 4 }, [first, second, merged, fourth], true), /CI_WINDOWS_GATES_REQUIRED/u);
+  assert.deepEqual(inspectCoverageJobs(run, [first, second, merged, fourth], true), [1, 1, 2, 1]);
+  assert.deepEqual(inspectCoverageJobs({ ...run, attempt: 3 }, [first, second, merged, fourth], true), [1, 1, 2, 1]);
+  assert.throws(() => inspectCoverageJobs({ ...run, gatesIndex: 4 }, [first, second, merged, fourth], true), /CI_WINDOWS_GATES_REQUIRED/u);
   const gated = job(4, 1, { steps: [{ name: 'Run Windows common gates and coverage', status: 'completed', conclusion: 'success' }] });
-  assert.deepEqual(inspectWindowsCoverageJobs({ ...run, gatesIndex: 4 }, [first, second, merged, gated], true), [1, 1, 2, 1]);
-  assert.throws(() => inspectWindowsCoverageJobs(run, [first, second, job(3, 2), fourth], true), /CI_WINDOWS_MERGE_REQUIRED/u);
-  assert.throws(() => inspectWindowsCoverageJobs({ ...run, attempt: 3 }, [first, second, merged, job(4, 3)], true), /CI_WINDOWS_MERGE_REQUIRED/u);
+  assert.deepEqual(inspectCoverageJobs({ ...run, gatesIndex: 4 }, [first, second, merged, gated], true), [1, 1, 2, 1]);
+  assert.throws(() => inspectCoverageJobs(run, [first, second, job(3, 2), fourth], true), /CI_COVERAGE_MERGE_REQUIRED/u);
+  assert.throws(() => inspectCoverageJobs({ ...run, attempt: 3 }, [first, second, merged, job(4, 3)], true), /CI_COVERAGE_MERGE_REQUIRED/u);
+  const combined = { ...run, index: 4, gatesIndex: 4 };
+  const running = { status: 'in_progress', conclusion: null };
+  assert.equal(inspectCoverageJobs(combined, [first, second, merged, job(4, 2, running)]), undefined);
+  assert.deepEqual(inspectCoverageJobs(combined, [first, second, merged, job(4, 2, { ...running, steps: gated.steps })]), [1, 1, 2, 2]);
+  assert.deepEqual(inspectCoverageJobs(combined, [first, second, merged, job(4, 2, { steps: [...gated.steps, ...merged.steps] })], true), [1, 1, 2, 2]);
+});
+
+test('Linux merger only accepts its own platform steps and current successful shard attempts', async () => {
+  const { inspectCoverageJobs } = await import('../ci-coverage-jobs.mjs');
+  const run = { id: '42', revision: binding.commit, attempt: 2, index: 2, count: 2, platform: 'ubuntu-24.04' };
+  const job = (index, attempt, step) => ({ name: `ubuntu-24.04 / Node.js 24 / shard ${index}`,
+    id: index + 10 * attempt, run_id: 42, head_sha: run.revision, run_attempt: attempt,
+    status: 'completed', conclusion: 'success', steps: [{ name: step, status: 'completed', conclusion: 'success' }] });
+  const merge = job(2, 1, 'Merge Linux coverage');
+  assert.equal(inspectCoverageJobs(run, [job(1, 1), { ...merge, name: 'windows-2025 / Node.js 24 / shard 2' }], true), undefined);
+  assert.throws(() => inspectCoverageJobs(run, [job(1, 1), job(2, 1, 'Merge Windows coverage')], true), /CI_COVERAGE_MERGE_REQUIRED/u);
+  assert.throws(() => inspectCoverageJobs(run, [job(1, 2), merge], true), /CI_COVERAGE_MERGE_REQUIRED/u);
+  assert.deepEqual(inspectCoverageJobs(run, [job(1, 1), merge], true), [1, 1]);
 });
 
 test('CI shard arguments reject omitted, zero, duplicate separators and unbounded shard counts', async () => {

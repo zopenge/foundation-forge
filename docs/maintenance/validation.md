@@ -35,7 +35,7 @@ Node脚本阶段按每组2槽保守预约，组数不超过总预算的一半；
 
 完整覆盖率通过 `vitest-unified-budget-config.mjs` 在同一个 Vitest 进程采集 V8 覆盖率。测试文件 glob、源码覆盖范围及每文件超时来自各包的实际配置，worker 继续独立 fork，保留原受控 fork 继承的仓库 cwd。低于当前总预算的包上限、额外 setup、环境、覆盖率门槛或其他不能保持的配置均明确拒绝，可降低总预算，或明确使用保留的多项目诊断适配器。
 
-包可在 `package.verify.json` 用 `windowsSerialCoverageTests` 或 `linuxSerialCoverageTests` 列出对应平台对进程、时序或磁盘争用敏感的测试文件。Windows 多 worker 完整覆盖率和 CI 分片、Linux 四 worker 完整覆盖率会先关闭普通项目的 worker 进程，再由一个 worker 执行平台声明的串行文件。每个文件只进入一个项目，沿用原有断言、超时及同一份覆盖率报告。Windows CI 汇总加载相同的项目布局，以便合并分片。
+包可在 `package.verify.json` 用 `windowsSerialCoverageTests` 列出 Windows 上对进程、时序或磁盘争用敏感的测试文件。Windows 多 worker 完整覆盖率和 CI 分片会先关闭普通项目的 worker 进程，再由一个 worker 执行声明的串行文件。每个文件只进入一个项目，沿用原有断言、超时及同一份覆盖率报告。Windows CI 汇总加载相同的项目布局，以便合并分片。
 
 Windows 本地流水线在干净消费者安装完毕后启动脚本测试，避免安装写入和受短时限约束的脚本测试竞争同一磁盘。覆盖率继续等待脚本完成并使用现有共享预算。
 
@@ -93,9 +93,9 @@ Vitest调度编号可能在旧worker退出前复用，因此真实fork槽持有�
 
 ## CI 公共门禁与覆盖率分片
 
-两平台都执行完整构建、静态检查、真实 tarball、安装、消费者验证和脚本测试。Linux 公共门禁执行 `pnpm check:ci --gates`。Linux 覆盖率作业在同一台 runner 安装和构建，再用两个 worker 运行 `pnpm check:ci --coverage`，优先调度已知长用例。它核对全量用例文件、构建与源码指纹和 worker 关闭。Windows 其余分片各自构建并以四个 worker 调用 `pnpm check:ci --coverage-shard <index/count>`。根上下文审计实际 worker 预算。这些 CI 入口不产生 full 收据。旧 `--shard` 保留包含公共门禁的行为，供已有调用使用。
+两平台都执行完整构建、静态检查、真实 tarball、安装、消费者验证和脚本测试。Linux 公共门禁执行 `pnpm check:ci --gates`。Linux 的两个覆盖率分片分别构建并以两个 worker 并行运行 `pnpm check:ci --coverage-shard <index/count>`。Windows 的普通分片各自构建并以四个 worker 调用同一命令。根上下文审计实际 worker 预算。这些 CI 入口不产生 full 收据。旧 `--shard` 保留包含公共门禁的行为，供已有调用使用。
 
-`FORGE_CI_WINDOWS_GATES_INDEX` 指定同时执行 Windows 公共门禁的分片。`pnpm check:ci --coverage-shard-with-gates <index/count>` 复用该分片的构建。干净消费者安装完成后，最多两个覆盖率 worker 与逐个消费者在同一根预算下运行。这个分片分配较少的普通覆盖率用例。时序敏感的串行用例只分配给其他分片，并须等普通测试进程关闭。Windows 的脚本测试仍按 `script-tests.verify.json` 分配，各自在覆盖率测试结束后逐文件执行。共用 runner 的分片等消费者和静态检查均结束后再运行脚本，全部通过后才写收据。Windows 汇总独立核验两类文件的完整并集。更新 `coverageShardWeights` 时核对两平台真实用例耗时。
+`FORGE_CI_WINDOWS_GATES_INDEX` 指定同时执行 Windows 公共门禁和覆盖率汇总的分片。`pnpm check:ci --coverage-shard-with-gates <index/count>` 复用该分片的构建。干净消费者安装完成后，最多两个覆盖率 worker 与逐个消费者在同一根预算下运行。这个分片只分配没有显式耗时权重的普通覆盖率用例。带权重和时序敏感的串行用例由其他分片执行，串行用例须等普通测试进程关闭。Windows 的脚本测试仍按 `script-tests.verify.json` 分配，各自在覆盖率测试结束后逐文件执行。共用 runner 的分片等消费者和静态检查均结束后再运行脚本，全部通过后才写收据。Windows 汇总独立核验两类文件的完整并集。更新 `coverageShardWeights` 时核对两平台真实用例耗时。
 
 真实进程集成测试须分别设置操作期限、测试正文和收尾预算。Windows 身份命令保留七秒操作期限。原生身份比对先用独立的真实 PowerShell 进程加载进程 API 并确认关闭，准备限十秒，随后启动新的真实命令做比对，测试正文限二十五秒。CIM 终止用例的首次真实进程查询限二十五秒，后续身份复核、终止与再次读取共用十五秒，外层正文限四十五秒。其他 Windows 身份命令正文为十五秒。真实 Git 集成用例为十五秒，Windows owned scope 的启动和终止各保留十秒，正文为二十五秒，自有资源收尾为十五秒。外层余量覆盖冷启动、调度及实际关闭，不改变生产期限、断言或纯单测默认值。调整预算必须先保留失败阶段证据，再用真实进程回归验证，不能靠重复重跑掩盖问题。
 
@@ -109,9 +109,9 @@ Windows CI 从 npm 官方 registry 下载 `package.json` 固定版本的 pnpm �
 
 单片通过且原 context 最终审计成功后，才生成标为 `ci-coverage-shard` 的报告和官方 blob。报告只包含源码/构建指纹、运行时、workflow run/attempt、文件与计数、blob 摘要及 worker 审计，不保存完整环境或凭据，也不写出 full 发布收据。覆盖率 artifact 保留一天，包含该片的两个结果文件。整个 `tmp/` 和消费者工作目录均不上传。
 
-Linux 覆盖率直接使用本作业构建的结果，Linux 公共门禁独立构建并验证真实 tarball。Windows 各分片同时从干净 checkout 开始，负责公共门禁的分片共用该分片的构建。负责 Windows 汇总的分片先上传自己的收据，再用只读 GitHub Actions 凭据等本轮其他分片成功，并核对 Windows 公共门禁步骤已通过，然后在原工作区完成汇总。
+各分片同时从干净 checkout 开始，并使用本作业构建的产物。Linux 公共门禁独立构建并验证真实 tarball。每个平台负责汇总的分片先上传自己的收据，再用只读 GitHub Actions 凭据等本轮其他分片成功，随后在原工作区完成汇总。Windows 汇总还核对同分片的公共门禁步骤已经通过。
 
-Windows 通过分片收据重新核对源码、构建摘要、精确运行时、worker 审计及 blob 摘要，并要求每份收据对应 GitHub 报告的最新成功 attempt。兄弟分片失败时，负责汇总的分片也会失败，可一起重跑失败作业。单独重跑一个已成功的 Windows 分片后，还需重跑负责汇总的分片，`Complete CI` 会检查这个条件。跨 run、未来 attempt、非法或损坏的旧覆盖率候选仍失败。显式本地运行使用独立的 null/null 绑定，不能与托管 run 混用。
+两平台通过分片收据重新核对源码、构建摘要、精确运行时、worker 审计及 blob 摘要，并要求每份收据对应 GitHub 报告的最新成功 attempt。兄弟分片失败时，负责汇总的分片也会失败，可一起重跑失败作业。单独重跑一个已成功的分片后，还需重跑同平台负责汇总的分片，`Complete CI` 会检查这个条件。跨 run、未来 attempt、非法或损坏的旧覆盖率候选仍失败。显式本地运行使用独立的 null/null 绑定，不能与托管 run 混用。
 
 人工只重跑一片时，其余片可复用本 run 中绑定完全相同的成功产物；选出的完整并集仍须恰好包含全部当前测试文件，缺片、重复、遗漏及原作业未收尾都失败。真实 Vitest 合并原始覆盖率，核对文件及计数，再沿原覆盖率报告事务发布；不重新执行测试，不把部分成功当完整成功。
 
