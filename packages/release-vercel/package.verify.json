@@ -1,6 +1,6 @@
 { "browserExports": ["."], "coverageWorkers": 8,
   "quickTests": ["tests/config.test.ts", "tests/git.test.ts", "tests/retirement-cli.test.ts"],
-  "windowsSerialCoverageTests": ["tests/managed-drained-retirement.test.ts"],
+  "windowsSerialCoverageTests": ["tests/managed-drained-retirement.test.ts", "tests/prebuilt-api-timing.test.ts"],
   "coverageShardWeights": {
     "tests/managed-drained-retirement.test.ts": 73,
     "tests/managed-prebuilt-publication-alias.test.ts": 49,
@@ -30,6 +30,7 @@
     "tests/managed-state.test.ts": 22,
     "tests/managed-terminal.test.ts": 15,
     "tests/prebuilt-recovery-phase.test.ts": 7,
+    "tests/prebuilt-api-timing.test.ts": 4,
     "tests/managed-verify-stop.test.ts": 12,
     "tests/candidate-status.test.ts": 4,
     "tests/completion-phase.test.ts": 5,
