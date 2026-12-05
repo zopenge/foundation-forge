@@ -56,7 +56,7 @@ test('a cancelled CI budget probe waits for its actual child close before reject
 
 test('CI worker selections reach the real repository budget and keep common gates serial', async t => {
   const workflow = await readWorkflow(ciWorkflowUrl);
-  for (const [job, expected, os] of [['build-coverage', 2, 'ubuntu-24.04'], ['build-coverage', 4, 'windows-2025'],
+  for (const [job, expected, os] of [['build-linux', 2],
     ['verify', 2], ['verify-windows', 4], ['verify-gates', 1], ['merge', 2, 'ubuntu-24.04'], ['merge', 4, 'windows-2025']]) {
     const selected = { ...workflow.jobs[job].env };
     if (os) {
@@ -215,15 +215,14 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
   assert.deepEqual(workflow.jobs.verify.strategy.matrix.os, ['ubuntu-24.04']);
   assert.deepEqual(workflow.jobs.verify.strategy.matrix.shard, [1, 2]);
   assert.equal(workflow.jobs.verify.strategy.matrix.include, undefined);
-  assert.deepEqual(workflow.jobs.verify.needs, ['build-coverage']);
-  const builder = workflow.jobs['build-coverage'];
-  assert.equal(builder['runs-on'], '${{ matrix.os }}');
-  assert.deepEqual(builder.strategy.matrix.os, ['ubuntu-24.04', 'windows-2025']);
+  assert.deepEqual(workflow.jobs.verify.needs, ['build-linux']);
+  const builder = workflow.jobs['build-linux'];
+  assert.equal(builder['runs-on'], 'ubuntu-24.04');
   const stage = builder.steps.find(step => step.run === 'pnpm check:ci --stage-build tmp/ci-build');
   const share = builder.steps.find(step => step.uses === 'actions/upload-artifact@v7');
   assert.ok(builder.steps.findIndex(step => step.run === 'pnpm build') < builder.steps.indexOf(stage));
   assert.ok(builder.steps.indexOf(stage) < builder.steps.indexOf(share));
-  assert.equal(share.with.name, '${{ matrix.os }}-ci-build-${{ github.run_attempt }}');
+  assert.equal(share.with.name, 'ubuntu-24.04-ci-build-${{ github.run_attempt }}');
   assert.equal(share.with['retention-days'], 1);
   const steps = workflow.jobs.verify.steps;
   assert.ok(steps.some((step) => step.run === 'pnpm install --frozen-lockfile'));
@@ -232,19 +231,23 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
     < steps.findIndex(step => step.run === 'pnpm check:ci --coverage-shard ${{ matrix.shard }}/2'));
   const windows = workflow.jobs['verify-windows'];
   assert.equal(windows['runs-on'], 'windows-2025');
-  assert.deepEqual(windows.needs, ['build-coverage']);
+  assert.equal(windows.needs, undefined);
   assert.deepEqual(windows.strategy.matrix.shard, [1, 2, 3, 4]);
   assert.equal(windows.strategy['fail-fast'], false);
   assert.equal(windows.steps.find(step => step.uses === 'actions/setup-node@v6').with['node-version'], '${{ env.FORGE_CI_NODE_VERSION }}');
-  assert.equal(windows.steps.some(step => step.run === 'pnpm build'), false);
   const windowsCoverage = windows.steps.find(step => step.run === 'pnpm check:ci --coverage-shard ${{ matrix.shard }}/4');
   assert.equal(windowsCoverage.env.FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS, '1');
-  const windowsRestore = windows.steps.find(step => step.run === 'pnpm check:ci --restore-build tmp/ci-build');
-  const windowsBuild = windows.steps.find(step => step.uses === 'actions/download-artifact@v8' && step.with.path === 'tmp/ci-build');
-  assert.equal(windowsBuild.with.pattern, 'windows-2025-ci-build-*');
-  assert.ok(windows.steps.indexOf(windowsBuild) < windows.steps.indexOf(windowsRestore));
-  assert.ok(windows.steps.indexOf(windowsRestore) < windows.steps.indexOf(windowsCoverage));
-  const upload = windows.steps.find(step => step.uses === 'actions/upload-artifact@v7');
+  const windowsBuild = windows.steps.find(step => step.run === 'pnpm build');
+  const windowsStage = windows.steps.find(step => step.run === 'pnpm check:ci --stage-build tmp/ci-build');
+  const windowsShare = windows.steps.find(step => step.uses === 'actions/upload-artifact@v7' && step.with.path === 'tmp/ci-build/');
+  assert.equal(windowsStage.if, 'matrix.shard == 1');
+  assert.equal(windowsShare.if, windowsStage.if);
+  assert.equal(windowsShare.with.name, 'windows-2025-ci-build-${{ github.run_attempt }}');
+  assert.equal(windowsShare.with['retention-days'], 1);
+  assert.ok(windows.steps.indexOf(windowsBuild) < windows.steps.indexOf(windowsCoverage));
+  assert.ok(windows.steps.indexOf(windowsCoverage) < windows.steps.indexOf(windowsStage));
+  assert.ok(windows.steps.indexOf(windowsStage) < windows.steps.indexOf(windowsShare));
+  const upload = windows.steps.find(step => step.uses === 'actions/upload-artifact@v7' && step.with.path === 'tmp/ci-shards/');
   assert.equal(upload.with['if-no-files-found'], 'error');
   assert.equal(upload.with['include-hidden-files'], true);
   assert.equal(upload.with.path, 'tmp/ci-shards/');

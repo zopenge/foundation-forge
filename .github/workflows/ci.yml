@@ -60,23 +60,16 @@ jobs:
         env:
           FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: ${{ matrix.os == 'windows-2025' && '1' || '0' }}
 
-  build-coverage:
-    name: ${{ matrix.os }} / Node.js 24 / shared coverage build
-    runs-on: ${{ matrix.os }}
+  build-linux:
+    name: ubuntu-24.04 / Node.js 24 / shared coverage build
+    runs-on: ubuntu-24.04
     env:
-      FORGE_CHECK_TEST_WORKERS: ${{ matrix.os == 'windows-2025' && '4' || '2' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, windows-2025]
+      FORGE_CHECK_TEST_WORKERS: '2'
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6
-        if: matrix.os == 'ubuntu-24.04'
         with:
           version: 10.33.2
-      - uses: ./.github/actions/setup-windows-ci-pnpm
-        if: matrix.os == 'windows-2025'
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ env.FORGE_CI_NODE_VERSION }}
@@ -87,7 +80,7 @@ jobs:
       - run: pnpm check:ci --stage-build tmp/ci-build
       - uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.os }}-ci-build-${{ github.run_attempt }}
+          name: ubuntu-24.04-ci-build-${{ github.run_attempt }}
           path: tmp/ci-build/
           if-no-files-found: error
           include-hidden-files: true
@@ -95,7 +88,7 @@ jobs:
 
   verify:
     name: ${{ matrix.os }} / Node.js ${{ matrix.node-version }} / shard ${{ matrix.shard }}
-    needs: [build-coverage]
+    needs: [build-linux]
     runs-on: ${{ matrix.os }}
     env:
       FORGE_CHECK_TEST_WORKERS: '2'
@@ -135,7 +128,6 @@ jobs:
 
   verify-windows:
     name: windows-2025 / Node.js 24 / shard ${{ matrix.shard }}
-    needs: [build-coverage]
     runs-on: windows-2025
     env:
       # 只有普通覆盖率使用四槽，原生串行项目和脚本组独立执行。
@@ -153,15 +145,21 @@ jobs:
           cache: pnpm
           registry-url: https://registry.npmjs.org
       - run: pnpm install --frozen-lockfile
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: windows-2025-ci-build-*
-          merge-multiple: true
-          path: tmp/ci-build
-      - run: pnpm check:ci --restore-build tmp/ci-build
+      - run: pnpm build
       - run: pnpm check:ci --coverage-shard ${{ matrix.shard }}/4
         env:
           FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1'
+      # 各片直接开始构建，汇总沿用第一片已通过验证的构建。
+      - if: matrix.shard == 1
+        run: pnpm check:ci --stage-build tmp/ci-build
+      - uses: actions/upload-artifact@v7
+        if: matrix.shard == 1
+        with:
+          name: windows-2025-ci-build-${{ github.run_attempt }}
+          path: tmp/ci-build/
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 1
       - uses: actions/upload-artifact@v7
         with:
           name: windows-2025-coverage-${{ matrix.shard }}-${{ github.run_attempt }}
