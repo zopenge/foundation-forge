@@ -240,7 +240,7 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
   assert.equal(windows['runs-on'], 'windows-2025');
   assert.equal(windows.needs, undefined);
   assert.deepEqual(windows.permissions, { contents: 'read', actions: 'read' });
-  assert.deepEqual(windows.strategy.matrix.shard, [1, 2, 3]);
+  assert.deepEqual(windows.strategy.matrix.shard, [1, 2, 3, 4]);
   assert.equal(Number(workflow.env.FORGE_CI_WINDOWS_SHARDS), windows.strategy.matrix.shard.length);
   const gatesIndex = Number(workflow.env.FORGE_CI_WINDOWS_GATES_INDEX);
   const mergerIndex = Number(workflow.env.FORGE_CI_WINDOWS_MERGE_INDEX);

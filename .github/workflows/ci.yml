@@ -13,9 +13,9 @@ permissions:
 
 env:
   FORGE_CI_NODE_VERSION: '24.22.2'
-  FORGE_CI_WINDOWS_SHARDS: '3'
-  FORGE_CI_WINDOWS_GATES_INDEX: '3'
-  FORGE_CI_WINDOWS_MERGE_INDEX: '1'
+  FORGE_CI_WINDOWS_SHARDS: '4'
+  FORGE_CI_WINDOWS_GATES_INDEX: '4'
+  FORGE_CI_WINDOWS_MERGE_INDEX: '3'
 
 jobs:
   linux-scan-benchmark:
@@ -117,7 +117,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup-windows-ci-pnpm
