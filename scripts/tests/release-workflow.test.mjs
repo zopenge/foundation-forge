@@ -56,8 +56,7 @@ test('a cancelled CI budget probe waits for its actual child close before reject
 
 test('CI worker selections reach the real repository budget and keep common gates serial', async t => {
   const workflow = await readWorkflow(ciWorkflowUrl);
-  for (const [job, expected] of [['build-linux', 2],
-    ['verify', 2], ['verify-windows', 4], ['verify-gates', 1], ['merge', 2]]) {
+  for (const [job, expected] of [['verify', 4], ['verify-windows', 4], ['verify-gates', 1]]) {
     const selected = { ...workflow.jobs[job].env };
     // 在独立子进程中清除外层测试的预算注入，重现 Actions 根命令的实际环境。
     const { completion } = startWorkflowProbe(['--input-type=module', '-e', `
@@ -209,7 +208,7 @@ test('Windows CI installs the pinned pnpm directly before restoring the existing
   assert.doesNotMatch(step.run, /npm install|npm config set|--global|NODE_AUTH_TOKEN/u);
   assert.equal(action.inputs, undefined);
   assert.equal(action.outputs, undefined);
-  assert.equal(workflow.jobs.merge.steps.some(step => step.uses === setup), false);
+  assert.equal(workflow.jobs.verify.steps.some(step => step.uses === setup), false);
 });
 
 test('keeps Node 24 and requires common gates plus complete per-platform coverage without App credentials', async () => {
@@ -219,24 +218,13 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
   ]);
 
   assert.deepEqual(workflow.permissions, { contents: 'read' });
-  assert.deepEqual(workflow.jobs.verify.strategy.matrix['node-version'], [24]);
-  assert.deepEqual(workflow.jobs.verify.strategy.matrix.os, ['ubuntu-24.04']);
-  assert.deepEqual(workflow.jobs.verify.strategy.matrix.shard, [1, 2]);
-  assert.equal(workflow.jobs.verify.strategy.matrix.include, undefined);
-  assert.deepEqual(workflow.jobs.verify.needs, ['build-linux']);
-  const builder = workflow.jobs['build-linux'];
-  assert.equal(builder['runs-on'], 'ubuntu-24.04');
-  const stage = builder.steps.find(step => step.run === 'pnpm check:ci --stage-build tmp/ci-build');
-  const share = builder.steps.find(step => step.uses === 'actions/upload-artifact@v7');
-  assert.ok(builder.steps.findIndex(step => step.run === 'pnpm build') < builder.steps.indexOf(stage));
-  assert.ok(builder.steps.indexOf(stage) < builder.steps.indexOf(share));
-  assert.equal(share.with.name, 'ubuntu-24.04-ci-build-${{ github.run_attempt }}');
-  assert.equal(share.with['retention-days'], 1);
-  const steps = workflow.jobs.verify.steps;
-  assert.ok(steps.some((step) => step.run === 'pnpm install --frozen-lockfile'));
-  assert.equal(steps.some((step) => step.run === 'pnpm build'), false);
-  assert.ok(steps.findIndex(step => step.run === 'pnpm check:ci --restore-build tmp/ci-build')
-    < steps.findIndex(step => step.run === 'pnpm check:ci --coverage-shard ${{ matrix.shard }}/2'));
+  const linux = workflow.jobs.verify;
+  assert.equal(linux['runs-on'], 'ubuntu-24.04');
+  assert.equal(linux.strategy, undefined);
+  assert.equal(linux.needs, undefined);
+  assert.deepEqual(linux.steps.filter(step => step.run).map(step => step.run),
+    ['pnpm install --frozen-lockfile', 'pnpm build', 'pnpm check:ci --coverage']);
+  assert.equal(linux.steps.some(step => /actions\/(?:upload|download)-artifact/u.test(step.uses ?? '')), false);
   const windows = workflow.jobs['verify-windows'];
   assert.equal(windows['runs-on'], 'windows-2025');
   assert.equal(windows.needs, undefined);
@@ -276,39 +264,21 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
   assert.equal(gates['runs-on'], '${{ matrix.os }}');
   const windowsOptIn = "${{ matrix.os == 'windows-2025' && '1' || '0' }}";
   assert.equal(gates.steps.find(step => step.run === 'pnpm check:ci --gates').env.FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS, windowsOptIn);
-  const merge = workflow.jobs.merge;
-  assert.deepEqual(merge.needs, ['verify']);
-  assert.equal(merge['runs-on'], 'ubuntu-24.04');
-  assert.equal(merge.if, undefined);
-  assert.equal(merge.steps.some(step => step.run === 'pnpm build'), false);
-  const combine = merge.steps.find(step => step.run === 'pnpm check:ci --merge tmp/ci-shards');
-  assert.equal(combine.if, undefined);
-  assert.equal(combine.env, undefined);
-  assert.equal(merge.steps.find(step => step.run === 'pnpm check:ci --restore-build tmp/ci-build').if, undefined);
-  const mergeBuild = merge.steps.find(step => step.uses === 'actions/download-artifact@v8' && step.with.path === 'tmp/ci-build');
-  assert.equal(mergeBuild.with.pattern, 'ubuntu-24.04-ci-build-*');
-  assert.ok(merge.steps.indexOf(mergeBuild) < merge.steps.findIndex(step => step.run === 'pnpm check:ci --restore-build tmp/ci-build'));
   assert.doesNotMatch(source, /FORGE_CI_REUSE_COVERAGE_BUILD/u);
-  const download = merge.steps.find(step => step.uses === 'actions/download-artifact@v8' && step.with.path === 'tmp/ci-shards');
-  assert.equal(download.with.pattern, 'ubuntu-24.04-coverage-*');
-  for (const key of ['run-id', 'repository', 'github-token']) assert.equal(download.with[key], undefined);
-  assert.equal(download.with['merge-multiple'], true);
-  assert.equal(download.with.path, 'tmp/ci-shards');
-  assert.ok(merge.steps.indexOf(combine) > merge.steps.indexOf(download));
   const complete = workflow.jobs.complete;
-  assert.deepEqual(complete.needs, ['verify-gates', 'verify', 'verify-windows', 'merge']);
+  assert.deepEqual(complete.needs, ['verify-gates', 'verify', 'verify-windows']);
   assert.equal(complete.if, '${{ always() }}');
   assert.equal(complete['runs-on'], 'ubuntu-24.04');
-  assert.equal(complete.steps[0].run.trim(), "test '${{ needs.verify-gates.result }}' = success\ntest '${{ needs.verify.result }}' = success\ntest '${{ needs.verify-windows.result }}' = success\ntest '${{ needs.merge.result }}' = success");
+  assert.equal(complete.steps[0].run.trim(), "test '${{ needs.verify-gates.result }}' = success\ntest '${{ needs.verify.result }}' = success\ntest '${{ needs.verify-windows.result }}' = success");
   assert.deepEqual(complete.permissions, { contents: 'read', actions: 'read' });
   assert.equal(complete.steps.at(-1).run, `node scripts/ci-windows-coverage.mjs verify ${mergerShard}`);
   assert.deepEqual(complete.steps.at(-1).env, { GH_TOKEN: '${{ github.token }}' });
-  for (const job of [builder, workflow.jobs.verify, windows, gates, merge]) {
+  for (const job of [linux, windows, gates]) {
     assert.equal(job.if, undefined);
     assert.equal(job.steps.find(step => step.uses === 'actions/setup-node@v6').with['node-version'], '${{ env.FORGE_CI_NODE_VERSION }}');
     assert.ok(job.steps.some(step => step.run === 'pnpm install --frozen-lockfile'));
   }
-  for (const job of [builder, workflow.jobs.verify, windows, gates, merge])
+  for (const job of [linux, windows, gates])
     assert.equal(job['continue-on-error'], undefined);
   assert.doesNotMatch(source, /continue-on-error|--no-coverage|--passWithNoTests/u);
   assert.doesNotMatch(source, /RELEASE_APP_|create-github-app-token|permission-contents|permission-pull-requests/u);

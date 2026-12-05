@@ -53,6 +53,12 @@ async function finishCoverageContext(context, own, failures) {
 }
 
 async function publishWorkspaceCoverage(selected, context, logRoot, result, workers = context.budget.limit) {
+    const files = result.testResults.map(value => resolve(value.name)).sort();
+    const allFiles = (await Promise.all(selected.map(async value => (await discoverPackageTestFiles(value.packageRoot))
+      .map(file => resolve(value.packageRoot, file))))).flat().sort();
+    if (new Set(files).size !== files.length || JSON.stringify(files) !== JSON.stringify(allFiles)) {
+      throw new Error('WORKSPACE_COVERAGE_FILES');
+    }
     const rows = partitionWorkspaceReports(selected,
       JSON.parse(await readFile(resolve(logRoot, 'coverage/coverage-final.json'), 'utf8')), result);
     const require = createRequire(import.meta.resolve('@vitest/coverage-v8/package.json'));
@@ -115,11 +121,7 @@ export async function mergeWorkspaceCoverage({ packages, context, blobsDirectory
       args: [...coverageArgs(), '--merge-reports', blobsDirectory], logRoot,
       env: { ...process.env, FORGE_CHECK_COVERAGE_SHARD: '1', FORGE_CHECK_PACKAGE_ROOTS: JSON.stringify(selected.map(value => value.packageRoot)) } });
     result = JSON.parse(await readFile(resolve(logRoot, 'results.json'), 'utf8'));
-    const files = result.testResults.map(value => resolve(value.name)).sort();
-    const allFiles = (await Promise.all(selected.map(async value => (await discoverPackageTestFiles(value.packageRoot))
-      .map(file => resolve(value.packageRoot, file))))).flat().sort();
-    if (new Set(files).size !== files.length || JSON.stringify(files) !== JSON.stringify(allFiles)
-      || (expected && (result.numPassedTests !== expected.passed || result.numPendingTests !== expected.skipped))) {
+    if (expected && (result.numPassedTests !== expected.passed || result.numPendingTests !== expected.skipped)) {
       throw new Error('CI_SHARD_MERGED_FILES');
     }
     await publishWorkspaceCoverage(selected, context, logRoot, result);
