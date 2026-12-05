@@ -11,12 +11,12 @@ const setTestBudget = (t, limit = 8) => {
   t.after(() => { if (previous === undefined) Reflect.deleteProperty(process.env, 'FORGE_CHECK_TEST_WORKERS'); else process.env.FORGE_CHECK_TEST_WORKERS = previous; });
 };
 
-test('Windows shared shard drains consumers and coverage before running its scripts', async t => {
+test('Windows shared shard starts coverage after static checks and drains before running scripts', async t => {
   setTestBudget(t, 4);
-  const install = gate(), consumer = gate(), coverage = gate(), calls = [];
+  const install = gate(), staticChecks = gate(), consumer = gate(), coverage = gate(), calls = [];
   const budget = createTestWorkerBudget({ limit: 4 });
   const context = { budget, finalize: async () => { calls.push('finalize'); } };
-  const work = runFullCheck({ platform: 'win32', run: async () => {}, createContext: async () => context,
+  const work = runFullCheck({ platform: 'win32', run: async () => staticChecks.promise, createContext: async () => context,
     scriptTests: false, overlapCoverageWorkers: 2,
     verify: async ({ onBuilt, onConsumerReady, serialConsumerChecks }) => {
       assert.equal(serialConsumerChecks, true);
@@ -32,10 +32,12 @@ test('Windows shared shard drains consumers and coverage before running its scri
   try {
     await setImmediate(); assert.deepEqual(calls, []);
     install.resolve(); await setImmediate();
+    assert.deepEqual(calls, ['consumer']);
+    staticChecks.resolve(); await setImmediate();
     assert.deepEqual(new Set(calls), new Set(['consumer', 'coverage']));
     assert.equal(budget.summary().activeWorkers, 3);
     consumer.resolve(); await setImmediate(); assert.equal(calls.includes('scripts'), false);
-  } finally { install.resolve(); consumer.resolve(); coverage.resolve(); await settled; }
+  } finally { install.resolve(); staticChecks.resolve(); consumer.resolve(); coverage.resolve(); await settled; }
   await work; assert.deepEqual(calls.slice(-2), ['scripts', 'finalize']);
 });
 

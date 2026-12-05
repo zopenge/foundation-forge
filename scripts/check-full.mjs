@@ -95,13 +95,14 @@ export const runFullCheck = async ({ run = runPnpmScript, verify = verifyLocalPa
   };
   const runScripts = () => scriptTests === false ? Promise.resolve() : timed('test:scripts', () => scriptTests(testRun));
   let built = false;
+  const staticChecks = [];
   const startBuiltChecks = () => {
     const scripts = pipelined ? runScripts() : Promise.resolve();
     scriptCompletion = scripts;
-    if (lateLint) start(async () => { await scripts; await runLint(); });
+    if (lateLint) staticChecks.push(start(async () => { await scripts; await runLint(); }));
     if (pipelined) {
       // build之后产物只读；先避开脚本与tsc的争用，再并行静态检查和coverage。
-      start(async () => { await scripts; await typecheckBuilt(); });
+      staticChecks.push(start(async () => { await scripts; await typecheckBuilt(); }));
       if (coverage !== false && !overlapConsumers) start(async () => {
         await scripts;
         // pnpm安装会大量写文件；避免与仍受原短时限约束的真实文件系统回归重叠。
@@ -133,9 +134,10 @@ export const runFullCheck = async ({ run = runPnpmScript, verify = verifyLocalPa
     // Windows 安装会占用本地文件系统。安装结束后才开始受短时限约束的原生脚本测试。
     if (pipelined && waitForConsumerInstall) startBuiltChecks();
     if (!overlapConsumers) return;
-    // 先完成安装和前置脚本，再让覆盖率与逐个消费者共用同一预算。
+    // CI 共用分片等静态检查排空，避免覆盖率原生进程、编译器和消费者同时争用。
     start(async () => {
       await scriptCompletion;
+      if (trailingScriptTests) await Promise.all(staticChecks);
       await timed('test:coverage', () => coverage({ packages: workspace.packages, context: testRun, workers: consumerCoverageWorkers }));
     });
   };

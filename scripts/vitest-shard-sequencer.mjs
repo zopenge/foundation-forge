@@ -19,11 +19,12 @@ export function balanceCoverageShards(files, weights, count, { exclusiveProject,
   })
     .sort((a, b) => b.weight - a.weight || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const parts = Array.from({ length: count }, (_, index) => ({ weight: 0, files: [], concurrent: index + 1 === concurrentShard }));
+  const concurrentFileLimit = Math.ceil(files.length / count);
   for (const row of ordered) {
     // 与消费者共用 runner 的分片使用一半槽位，并且只执行普通覆盖率。
     let target, fastest = Infinity;
     for (const part of parts) {
-      if (part.concurrent && (row.exclusive || hints.has(row.path))) continue;
+      if (part.concurrent && (row.exclusive || hints.has(row.path) || part.files.length >= concurrentFileLimit)) continue;
       const projected = (part.weight + row.weight) * (part.concurrent ? 2 : 1);
       if (projected < fastest) { target = part; fastest = projected; }
     }
