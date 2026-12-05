@@ -101,7 +101,7 @@ Windows 公共门禁在包构建和干净消费者安装结束后，依次执行
 
 所有生产分片、公共门禁和合并作业从 workflow 顶层 `FORGE_CI_NODE_VERSION` 取得同一精确 Node 24 补丁版本。不能只向 setup-node 传主版本或范围：不同 runner 的预装缓存可能选择不同补丁，从而被 blob 的严格运行时绑定拒绝。升级该值时重新验收整组作业；Linux 仍只有一个 Node 版本，合并校验继续拒绝补丁不同的输入，不通过忽略版本差异恢复。
 
-Windows CI 直接将 `package.json` 固定的 pnpm 安装到 runner 私有临时目录并核对版本。随后仍使用 `setup-node` 的 pnpm 依赖缓存与冻结锁文件安装。Linux 和发布流程继续使用各自原有的 pnpm 初始化。
+Windows CI 从 npm 官方 registry 下载 `package.json` 固定版本的 pnpm 发行包，核对 SHA-512 摘要后解压到 runner 私有临时目录，检查实际版本后才加入作业路径。第一片将官方发行包保存到本轮 artifact；Windows 汇总复用它并从 registry 重新读取摘要进行校验。随后使用 `setup-node` 的 pnpm 依赖缓存与冻结锁文件安装。Linux 和发布流程继续使用各自原有的 pnpm 初始化。
 
 长的 prebuilt publication 和 completion 文件按职责拆成可独立调度的小文件；共享 helper 只集中原夹具、mock 注册与收尾，每个用例仍创建自己的真实资源。原十三个展开用例的完整调用体与断言保持一致，不共享已成功的动态槽位，也不依赖历史 `tmp/`。质量按场景、失败机制、原断言及完整覆盖率共同核对，不能用用例计数单独声称质量百分比。
 

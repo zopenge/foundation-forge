@@ -197,11 +197,35 @@ test('Windows CI installs the pinned pnpm directly before restoring the existing
   const [step] = action.runs.steps;
   assert.equal(step.shell, 'pwsh');
   assert.match(step.run, /packageManager/u);
-  assert.match(step.run, /npm install .*--ignore-scripts/u);
+  assert.match(step.run, /https:\/\/registry\.npmjs\.org\/pnpm\/\$version/u);
+  assert.match(step.run, /https:\/\/registry\.npmjs\.org\/pnpm\/-\/pnpm-\$version\.tgz/u);
+  assert.match(step.run, /Invoke-WebRequest .+-OutFile/u);
+  assert.match(step.run, /CI_PNPM_INTEGRITY_MISMATCH/u);
+  assert.match(step.run, /tar\.exe -xzf/u);
+  assert.ok(step.run.indexOf('CI_PNPM_INTEGRITY_MISMATCH') < step.run.indexOf('tar.exe -xzf'));
+  assert.match(step.run, /CI_PNPM_VERSION_MISMATCH/u);
+  assert.ok(step.run.indexOf('CI_PNPM_VERSION_MISMATCH') < step.run.indexOf('$env:GITHUB_PATH'));
+  assert.match(step.run, /SHA512.*HashData/u);
+  assert.match(step.run, /pnpm\.cmd/u);
   assert.match(step.run, /\$env:RUNNER_TEMP/u);
   assert.match(step.run, /\$env:GITHUB_PATH/u);
   assert.match(step.run, /npm_execpath=\$cli.+\$env:GITHUB_ENV/u);
-  assert.doesNotMatch(step.run, /npm config set|--global|NODE_AUTH_TOKEN/u);
+  assert.doesNotMatch(step.run, /npm install|npm config set|--global|NODE_AUTH_TOKEN/u);
+  assert.equal(step.env.FOUNDATION_CI_PNPM_ARCHIVE, '${{ inputs.archive }}');
+  assert.equal(action.outputs.archive.value, '${{ steps.install.outputs.archive }}');
+  const windows = workflow.jobs['verify-windows'].steps;
+  const pinnedPnpm = windows.find(value => value.uses === setup);
+  const archive = windows.find(value => value.with?.name === 'windows-2025-ci-pnpm-${{ github.run_attempt }}');
+  assert.equal(pinnedPnpm.id, 'pnpm');
+  assert.equal(archive.with.path, '${{ steps.pnpm.outputs.archive }}');
+  assert.equal(archive.if, 'matrix.shard == 1');
+  assert.equal(archive.with['retention-days'], 1);
+  const merge = workflow.jobs.merge.steps;
+  const download = merge.find(value => value.with?.pattern === 'windows-2025-ci-pnpm-*');
+  const installer = merge.find(value => value.uses === setup);
+  assert.equal(download.if, installer.if);
+  assert.equal(installer.with.archive, `${download.with.path}/pnpm.tgz`);
+  assert.ok(merge.indexOf(download) < merge.indexOf(installer));
 });
 
 test('keeps Node 24 and requires common gates plus complete per-platform coverage without App credentials', async () => {
