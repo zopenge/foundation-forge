@@ -154,20 +154,6 @@ export async function runCiCheck(args, signal) {
   process.stdout.write('CI shard merge complete; all current test files and coverage verified.\n');
 }
 
-function reportFailure(error, seen = new Set()) {
-  if (seen.has(error)) return;
-  seen.add(error);
-  let detail = `${error?.stack ?? error}`;
-  const limit = 64 * 1024;
-  if (detail.length > limit) detail = `${detail.slice(0, 1024)}\n[output shortened]\n${detail.slice(1024 - limit)}`;
-  process.stderr.write(`${detail}\n`);
-  if (error?.result) {
-    const { exitCode, closure, error: phase } = error.result;
-    process.stderr.write(`${JSON.stringify({ exitCode, closure: closure?.status, reason: closure?.reason, phase })}\n`);
-  }
-  if (error instanceof AggregateError) for (const failure of error.errors) reportFailure(failure, seen);
-}
-
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   let cancellation;
   try {
@@ -175,6 +161,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     process.stdout.write(`check cancellation file: ${cancellation.path}\n`);
     await runCiCheck(process.argv.slice(2), cancellation.signal);
     cancellation.assertRunning();
-  } catch (error) { reportFailure(error); process.exitCode = 1; }
+  } catch (error) { process.stderr.write(`${error?.stack ?? error}\n`); process.exitCode = 1; }
   finally { cancellation?.close(); }
 }

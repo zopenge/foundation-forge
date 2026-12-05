@@ -20,10 +20,9 @@ const report = await runRelease({ command: 'check', cwd: process.cwd(), configPa
 if (report.ok || report.error?.code !== 'CONFIG_READ') throw new Error('release Node consumer contract failed');
 
 let measuredAt = performance.now();
-const mark = (phase, timing) => {
+const mark = phase => {
   const now = performance.now();
-  process.stdout.write(`${JSON.stringify({ event: 'release-consumer-timing', phase, elapsedMs: Math.round(now - measuredAt),
-    ...(timing ? { timing } : {}) })}\n`);
+  process.stdout.write(`${JSON.stringify({ event: 'release-consumer-timing', phase, elapsedMs: Math.round(now - measuredAt) })}\n`);
   measuredAt = now;
 };
 
@@ -91,7 +90,7 @@ for (const name of ['alpha', 'beta']) {
   const expected = ['check', sha, executionRoot];
   if (JSON.stringify(JSON.parse(first.steps.find(step => step.name === 'check:0')?.stdout ?? 'null')) !== JSON.stringify(expected)) throw new Error('tarball frozen command metadata mismatch');
   if (!(await readFile(resolve(executionRoot, 'pnpm-lock.yaml'))).equals(lock)) throw new Error('frozen lock changed');
-  mark(name === 'alpha' ? 'managed-check' : 'workspace-check', first.timing);
+  mark(name === 'alpha' ? 'managed-check' : 'workspace-check');
   if (name === 'alpha') {
     const before = await readFile(resolve(cwd, 'state/release-slot/state.json'));
     const installs = JSON.parse(before.toString('utf8')).processes.filter(command => command.name === 'install');
