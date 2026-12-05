@@ -105,7 +105,7 @@ Windows 公共门禁在包构建和干净消费者安装结束后，将只读类
 
 包可在自己的 `package.verify.json` 声明 `coverageShardWeights`，将实际存在的相对测试文件路径映射到正的相对耗时权重；未声明的文件按 1 计。调度按权重从大到小，将下一文件放入当前累计权重最小的片，路径顺序用于稳定处理并列；提示仅由所属包维护，中央脚本不保存包名或测试清单。非法、缺失或未进入当前测试集合的提示会失败。权重不是超时、通过条件或缓存，原完整文件并集与覆盖率门禁独立核对。普通本地及发布 full 不启用此 CI 调度器。
 
-单片通过且原 context 最终审计成功后，才生成标为 `ci-coverage-shard` 的报告和官方 blob。报告只包含源码/构建指纹、运行时、workflow run/attempt、文件与计数、blob 摘要及 worker 审计，不保存完整环境或凭据，也不写出 full 发布收据。artifact 只上传该片的两个结果文件，保留一天；不上传整个 `tmp/` 或消费者工作目录。
+单片通过且原 context 最终审计成功后，才生成标为 `ci-coverage-shard` 的报告和官方 blob。报告只包含源码/构建指纹、运行时、workflow run/attempt、文件与计数、blob 摘要及 worker 审计，不保存完整环境或凭据，也不写出 full 发布收据。artifact 保留一天，包含该片的两个结果文件以及 Windows 第一分片供汇总使用的构建。整个 `tmp/` 和消费者工作目录均不上传。
 
 两个平台的必需汇总作业等待所有覆盖率分片成功，从同一提交安装依赖，再按平台下载当前 workflow run 内全部 attempt 的 artifact。每个分片仍从干净 checkout 独立构建，Linux 汇总也独立重建。Windows 第一分片将 `dist` 放在自身的 `part-1-attempt-A/build/`，汇总复用和第一片最新收据一起上传的构建。Windows 汇总在加载产物前核对所有分片的构建摘要、源码、精确运行时及 worker 审计，拒绝覆盖现有 `dist`，恢复后重新核对摘要。上传保留唯一的 `part-N-attempt-A/` 层；每片选择不晚于当前 attempt 的最近一份，并核对 blob 摘要。跨 run、未来 attempt、非法或损坏的旧覆盖率候选仍失败。显式本地运行使用独立的 null/null 绑定，不能与托管 run 混用。
 

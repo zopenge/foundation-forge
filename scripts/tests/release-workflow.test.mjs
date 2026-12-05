@@ -193,7 +193,8 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
   assert.equal(windows.strategy['fail-fast'], false);
   assert.equal(windows.steps.find(step => step.uses === 'actions/setup-node@v6').with['node-version'], '${{ env.FORGE_CI_NODE_VERSION }}');
   assert.ok(windows.steps.some(step => step.run === 'pnpm build'));
-  assert.ok(windows.steps.some(step => step.run === 'pnpm check:ci --coverage-shard ${{ matrix.shard }}/8'));
+  const windowsCoverage = windows.steps.find(step => step.run === 'pnpm check:ci --coverage-shard ${{ matrix.shard }}/8');
+  assert.equal(windowsCoverage.env.FORGE_CI_REUSE_WINDOWS_BUILD, '1');
   const upload = windows.steps.find(step => step.uses === 'actions/upload-artifact@v7');
   assert.equal(upload.with['if-no-files-found'], 'error');
   assert.equal(upload.with['include-hidden-files'], true);
@@ -211,6 +212,7 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
   assert.equal(merge.steps.find(step => step.run === 'pnpm build').if, "matrix.os != 'windows-2025'");
   const combine = merge.steps.find(step => step.run === 'pnpm check:ci --merge tmp/ci-shards');
   assert.equal(combine.if, undefined);
+  assert.equal(combine.env.FORGE_CI_REUSE_WINDOWS_BUILD, "${{ matrix.os == 'windows-2025' && '1' || '0' }}");
   const download = merge.steps.find(step => step.uses === 'actions/download-artifact@v8');
   assert.equal(download.with.pattern, '${{ matrix.os }}-coverage-*');
   for (const key of ['run-id', 'repository', 'github-token']) assert.equal(download.with[key], undefined);

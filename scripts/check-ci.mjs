@@ -16,7 +16,8 @@ import { testWorkerLimit } from './test-worker-budget.mjs';
 
 const repositoryRoot = fileURLToPath(new URL('../', import.meta.url));
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-const usesWindowsCoverageBuild = () => process.platform === 'win32' && process.env.GITHUB_ACTIONS === 'true'
+const usesWindowsCoverageBuild = () => process.env.FORGE_CI_REUSE_WINDOWS_BUILD === '1'
+  && process.platform === 'win32' && process.env.GITHUB_ACTIONS === 'true'
   && process.env.RUNNER_ENVIRONMENT === 'github-hosted';
 
 export function parseCiCheckArguments(args) {
@@ -86,6 +87,7 @@ export async function runCiCheck(args, signal) {
     };
     signal?.throwIfAborted();
     const shardDirectory = await persistCoverageShard({ repositoryRoot, directory, blob, part });
+    signal?.throwIfAborted();
     if (command.kind === 'coverage-shard' && shard.index === 1 && usesWindowsCoverageBuild()) {
       await stageCoverageBuild({ shardDirectory, packages: model.packages, signal });
     }

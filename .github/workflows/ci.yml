@@ -112,6 +112,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: pnpm check:ci --coverage-shard ${{ matrix.shard }}/8
+        env:
+          FORGE_CI_REUSE_WINDOWS_BUILD: '1'
       - uses: actions/upload-artifact@v7
         with:
           name: windows-2025-coverage-${{ matrix.shard }}-${{ github.run_attempt }}
@@ -149,6 +151,8 @@ jobs:
           merge-multiple: true
           path: tmp/ci-shards
       - run: pnpm check:ci --merge tmp/ci-shards
+        env:
+          FORGE_CI_REUSE_WINDOWS_BUILD: ${{ matrix.os == 'windows-2025' && '1' || '0' }}
 
   complete:
     name: Complete CI
