@@ -2,11 +2,24 @@
   "browserExports": [
     "."
   ],
-  "windowsSerialCoverageTests": ["tests/response-pagination.test.ts"],
+  "windowsSerialCoverageTests": [
+    "tests/node-build.test.ts",
+    "tests/node-cli-budget.test.ts",
+    "tests/node-cli-source-range.test.ts",
+    "tests/node-frozen.test.ts",
+    "tests/node-generation-retention.test.ts",
+    "tests/node-safety.test.ts",
+    "tests/node-semantic-build-race.test.ts",
+    "tests/node-semantic-stale.test.ts",
+    "tests/node-stale.test.ts",
+    "tests/node-store-races.test.ts",
+    "tests/response-pagination.test.ts"
+  ],
   "coverageShardWeights": {
     "tests/node-cli-budget.test.ts": 2,
     "tests/node-frozen.test.ts": 6,
     "tests/node-semantic-stale.test.ts": 11,
+    "tests/node-store-races.test.ts": 4,
     "tests/response-pagination.test.ts": 15
   }
 }
