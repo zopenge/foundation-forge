@@ -78,7 +78,7 @@ export async function runCiCheck(args, signal) {
     return;
   }
   if (command.kind === 'gates') {
-    await runFullCheck({ signal, label: 'check:ci-gates', coverage: false, overlapConsumerTypecheck: process.platform === 'win32',
+    await runFullCheck({ signal, label: 'check:ci-gates', coverage: false, overlapConsumerStaticChecks: process.platform === 'win32',
       ...(distributed ? { scriptTests: false } : {}) });
     await assertUnchanged(before); signal?.throwIfAborted();
     process.stdout.write('CI common gates complete; coverage shards and their complete merge are still required.\n');
