@@ -72,3 +72,38 @@ it.runIf(process.platform === 'win32')('rechecks a fixture management path when 
     expect(stream).toHaveBeenCalledTimes(2);
   } finally { restore?.(); vi.restoreAllMocks(); await f.dispose(); }
 });
+
+it('reuses only explicitly scoped source identity reads until real fixture Git metadata changes', async () => {
+  const f = await managedFixture();
+  let other: Awaited<ReturnType<typeof managedFixture>> | undefined;
+  let restore: (() => void) | undefined;
+  try {
+    other = await managedFixture();
+    const observeCheckout = Execution.prototype.observeCheckout;
+    const observed = vi.spyOn(Execution.prototype, 'git');
+    restore = installReadQueryComponentExecution(Execution, {
+      fixtureManagementRoot: f.cwd, managementOnly: true, reuseSourceIdentity: true,
+    });
+    expect(Execution.prototype.observeCheckout).toBe(observeCheckout);
+    const head = ['rev-parse', 'HEAD'], origin = ['config', '--get', 'remote.origin.url'];
+    expect(await f.execution.git(head)).toBe(f.sha);
+    expect(await f.execution.git(head)).toBe(f.sha);
+    expect(await f.execution.git(origin)).toBe(f.remote);
+    expect(await f.execution.git(origin)).toBe(f.remote);
+    await f.execution.git(['diff', '--quiet', '--']);
+    await f.execution.git(['diff', '--quiet', '--']);
+    await other.execution.git(head);
+    await other.execution.git(head);
+    expect(observed.mock.calls.map(([args]) => args)).toEqual([head, origin, ['diff', '--quiet', '--'], ['diff', '--quiet', '--'], head, head]);
+
+    await writeFile(resolve(f.cwd, 'source.txt'), 'new candidate\n');
+    const next = f.commit();
+    expect(await f.execution.git(head)).toBe(next);
+    git(f.cwd, 'remote', 'set-url', 'origin', other.remote);
+    expect(await f.execution.git(origin)).toBe(other.remote);
+    expect(observed).toHaveBeenCalledTimes(8);
+  } finally {
+    restore?.(); vi.restoreAllMocks();
+    await Promise.all([f.dispose(), other?.dispose()]);
+  }
+});

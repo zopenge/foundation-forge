@@ -191,3 +191,37 @@ test('restores the selected first shard build only after every shard binds its b
   assert.deepEqual(evidence.expected, { files, passed: 2, skipped: 0 });
   assert.equal(await readFile(liveFile, 'utf8'), original);
 });
+
+test('an explicit prepared build binds the producer bytes, source, platform and workflow identity before restore', async t => {
+  const { stagePreparedCoverageBuild, restorePreparedCoverageBuild } = await import('../ci-coverage-build.mjs');
+  const { collectDistDigests } = await import('../check-fingerprint.mjs');
+  const workspace = fileURLToPath(new URL('../../', import.meta.url));
+  const base = await ensureTestTemporaryDirectory(workspace, resolve(workspace, 'tmp/ci-shard-tests'));
+  const root = await mkdtemp(resolve(base, 'prepared-')), owned = await lstat(root);
+  t.after(async () => {
+    const current = await lstat(root);
+    if (current.isSymbolicLink() || current.dev !== owned.dev || current.ino !== owned.ino) throw new Error('CI_FIXTURE_IDENTITY_CHANGED');
+    await rm(root, { recursive: true, force: true });
+  });
+  const directory = resolve(root, 'tmp/ci-build');
+  const from = { name: '@fixture/demo', packageRoot: resolve(root, 'producer/packages/demo') };
+  const into = { ...from, packageRoot: resolve(root, 'packages/demo') };
+  const content = 'export const fixture = true;\n', bindingDigest = values => createHash('sha256').update(JSON.stringify(values)).digest('hex');
+  await mkdir(resolve(from.packageRoot, 'dist'), { recursive: true });
+  await mkdir(into.packageRoot, { recursive: true });
+  await writeFile(resolve(from.packageRoot, 'dist/index.js'), content);
+  const published = { ...binding, platform: 'linux', dist: bindingDigest(await collectDistDigests([from])) };
+  await stagePreparedCoverageBuild({ repositoryRoot: root, directory, packages: [from], binding: published });
+  const staged = resolve(directory, 'build-attempt-1/build/demo/dist/index.js');
+  const restore = (changes = {}) => restorePreparedCoverageBuild({ repositoryRoot: root, directory, packages: [into], attempt: '2',
+    bind: async values => ({ ...published, attempt: '2', dist: bindingDigest(values), ...changes }) });
+  for (const changes of [{ run: '43' }, { platform: 'win32' }, { source: 'f'.repeat(64) }]) {
+    await assert.rejects(restore(changes), /CI_(BUILD_ARTIFACT|SHARD)_INVALID/u);
+  }
+  await writeFile(staged, 'changed');
+  await assert.rejects(restore(), /CI_(BUILD_ARTIFACT|SHARD)_INVALID/u);
+  await assert.rejects(lstat(resolve(into.packageRoot, 'dist')), { code: 'ENOENT' });
+  await writeFile(staged, content);
+  await restore();
+  assert.equal(await readFile(resolve(into.packageRoot, 'dist/index.js'), 'utf8'), content);
+});

@@ -1,12 +1,24 @@
 import { boundary, fixture, runRelease } from './helpers/completion-publication-fixture.js';
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
+import { Execution } from '../src/node/execution.js';
+import { installReadQueryComponentExecution } from './helpers/component-command-runtime.mjs';
 import { git } from './helpers/managed-fixture.js';
 import { waitForManagedReady } from './helpers/managed-readiness.js';
 
+let restoreQueries: (() => void) | undefined;
+afterEach(() => { restoreQueries?.(); restoreQueries = undefined; });
+
+function reuseCompletionFixtureQueries(root: string) {
+  if (process.platform === 'win32') restoreQueries = installReadQueryComponentExecution(Execution, {
+    fixtureManagementRoot: root, managementOnly: true, reuseSourceIdentity: true,
+  });
+}
+
 it('executes completion after exact production proof under the original lock, native scope and protected metadata', async () => {
   const value = await fixture({ mode: 'wait' });
+  reuseCompletionFixtureQueries(value.cwd);
   vi.stubEnv('FORGE_RELEASE_COMPLETION_CONTEXT', '{"productionUrl":"https://forged.invalid"}');
   vi.stubEnv('FORGE_RELEASE_URL', 'https://forged.invalid');
   vi.stubEnv('FORGE_RELEASE_DEPLOYMENT_ID', 'dpl_forged');
@@ -57,6 +69,7 @@ it('executes completion after exact production proof under the original lock, na
 
 it('retries a failed production completion through the public entry without repeating publication', async () => {
   const value = await fixture({ mode: 'fail' });
+  reuseCompletionFixtureQueries(value.cwd);
   const failed = await runRelease({ command: 'publish', cwd: value.cwd, transport: value.transport });
   expect(failed, JSON.stringify(failed.error)).toMatchObject({ ok: false, error: { code: 'COMPLETION_FAILED' },
     processes: { status: 'closed' }, prebuilt: { createEffect: 'accepted', promoteEffect: 'accepted', promotionVerified: true },

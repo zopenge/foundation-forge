@@ -13,24 +13,51 @@ export function readOnlyGit(args) {
 
 const checkoutStatus = 'status\0--porcelain=v2\0--branch\0--no-ahead-behind\0-z\0--untracked-files=all';
 const fixtureManagementFiles = 'ls-files\0--cached\0--with-tree=HEAD\0-z\0--\0:(icase,literal)state';
+const fixtureIdentityPaths = ['HEAD', 'refs/heads/dev', 'config'];
+const fixtureIdentityCommands = new Set([
+  ['rev-parse', 'HEAD'], ['rev-parse', '--verify', 'HEAD'], ['rev-parse', '--show-toplevel'],
+  ['branch', '--show-current'], ['config', '--get', 'remote.origin.url'],
+  ['config', '--get-regexp', '^remote\\.origin\\.(url|pushurl)$'],
+].map(args => args.join('\0')));
 
-async function readFixtureIndex(root) {
-  // 仅支持 managedFixture 生成的普通索引和 dev 松散引用，其他形态仍执行原查询。
-  const input = await Promise.all(['HEAD', 'refs/heads/dev', 'index', 'config']
-    .map(path => readFile(resolve(root, '.git', path)))).catch(() => undefined);
+async function readFixtureGitState(root, paths) {
+  // 仅复用 managedFixture 的 dev 松散引用，其他形态仍执行原查询。
+  const input = await Promise.all(paths.map(path => readFile(resolve(root, '.git', path)))).catch(() => undefined);
   if (input?.[0].toString('utf8').trim() === 'ref: refs/heads/dev') return input;
 }
 
 /** 仅在测试子进程内安装；真实公共入口不变，push/fetch/应用命令保留原执行器。 */
-export function installReadQueryComponentExecution(Execution, { readOnlyCheckoutStatus = false, fixtureManagementRoot, managementOnly = false } = {}) {
+export function installReadQueryComponentExecution(Execution, {
+  readOnlyCheckoutStatus = false, fixtureManagementRoot, managementOnly = false, reuseSourceIdentity = false,
+} = {}) {
   const git = Execution.prototype.git, streamGit = Execution.prototype.streamGit, observeCheckout = Execution.prototype.observeCheckout;
   const receiver = value => new Execution(value.cwd, value.config, value.signal, []);
-  let previousIndex;
-  if (!managementOnly) Execution.prototype.git = function (args) { return git.call(readOnlyGit(args) ? receiver(this) : this, args); };
+  let previousIndex, previousIdentity;
+  const identityResults = new Map();
+  const indexPaths = [...fixtureIdentityPaths, 'index'];
+  if (!managementOnly || reuseSourceIdentity) Execution.prototype.git = async function (args) {
+    const run = () => git.call(!managementOnly && readOnlyGit(args) ? receiver(this) : this, args);
+    const invocation = args.join('\0');
+    if (!reuseSourceIdentity || this.cwd !== fixtureManagementRoot || !fixtureIdentityCommands.has(invocation)) return run();
+    const state = await readFixtureGitState(this.cwd, fixtureIdentityPaths);
+    if (!state || this.signal?.aborted) return run();
+    if (!isDeepStrictEqual(previousIdentity, state)) {
+      previousIdentity = state;
+      identityResults.clear();
+    }
+    if (identityResults.has(invocation)) return identityResults.get(invocation);
+    const cachedState = previousIdentity;
+    const result = await run();
+    const currentState = await readFixtureGitState(this.cwd, fixtureIdentityPaths);
+    if (previousIdentity === cachedState && isDeepStrictEqual(state, currentState)) {
+      identityResults.set(invocation, result);
+    }
+    return result;
+  };
   Execution.prototype.streamGit = async function (args, consume, exitCodes) {
     const invocation = args.join('\0');
     if (this.cwd === fixtureManagementRoot && invocation === fixtureManagementFiles && exitCodes === undefined) {
-      const input = await readFixtureIndex(this.cwd);
+      const input = await readFixtureGitState(this.cwd, indexPaths);
       if (input && !this.signal?.aborted) {
         if (previousIndex && isDeepStrictEqual(previousIndex.input, input)) {
           for (const chunk of previousIndex.output) consume(chunk);
@@ -39,7 +66,7 @@ export function installReadQueryComponentExecution(Execution, { readOnlyCheckout
         previousIndex = undefined;
         const output = [];
         await streamGit.call(managementOnly ? this : receiver(this), args, chunk => { output.push(Buffer.from(chunk)); consume(chunk); });
-        if (isDeepStrictEqual(input, await readFixtureIndex(this.cwd))) previousIndex = { input, output };
+        if (isDeepStrictEqual(input, await readFixtureGitState(this.cwd, indexPaths))) previousIndex = { input, output };
         return;
       }
     }

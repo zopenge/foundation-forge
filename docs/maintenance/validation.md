@@ -93,7 +93,7 @@ Vitest调度编号可能在旧worker退出前复用，因此真实fork槽持有�
 
 ## CI 公共门禁与覆盖率分片
 
-两个操作系统分别通过 `pnpm check:ci --gates` 执行一次完整构建、静态检查、真实 tarball、安装和消费者验证。Linux 公共门禁也执行完整脚本测试。覆盖率在独立干净作业中先 `pnpm build`，再调用 `pnpm check:ci --coverage-shard <index/count>`。Windows 八片、Linux 四片，每台机器仍由根预算限制为一个测试 worker。公共门禁与覆盖率分片均不产生 full 收据。旧 `--shard` 保留包含公共门禁的行为，供已有调用使用。用例、断言、隔离、取消、超时及原生关闭规则均不减少。
+两个操作系统分别通过 `pnpm check:ci --gates` 执行一次完整构建、静态检查、真实 tarball、安装和消费者验证。Linux 公共门禁也执行完整脚本测试。覆盖率分片从干净 checkout 安装依赖，取得本平台构建后调用 `pnpm check:ci --coverage-shard <index/count>`。Windows 八片、Linux 三片，每台机器仍由根预算限制为一个测试 worker。公共门禁与覆盖率分片均不产生 full 收据。旧 `--shard` 保留包含公共门禁的行为，供已有调用使用。用例、断言、隔离、取消、超时及原生关闭规则均不减少。
 
 Windows 公共门禁在包构建和干净消费者安装结束后，将只读类型检查及循环依赖检查与消费者验收并行。Windows 的脚本测试按 `script-tests.verify.json` 分配给现有八个覆盖率作业，各自在覆盖率测试结束后逐文件隔离执行。整个分片通过后才写入脚本测试与覆盖率收据。更新 `coverageShardWeights` 时使用可比较的 CI 文件耗时，核对两个平台的最慢分片；汇总独立核验两类测试文件各自的完整并集。
 
@@ -105,9 +105,9 @@ Windows 公共门禁在包构建和干净消费者安装结束后，将只读类
 
 包可在自己的 `package.verify.json` 声明 `coverageShardWeights`，将实际存在的相对测试文件路径映射到正的相对耗时权重；未声明的文件按 1 计。调度按权重从大到小，将下一文件放入当前累计权重最小的片，路径顺序用于稳定处理并列；提示仅由所属包维护，中央脚本不保存包名或测试清单。非法、缺失或未进入当前测试集合的提示会失败。权重不是超时、通过条件或缓存，原完整文件并集与覆盖率门禁独立核对。普通本地及发布 full 不启用此 CI 调度器。
 
-单片通过且原 context 最终审计成功后，才生成标为 `ci-coverage-shard` 的报告和官方 blob。报告只包含源码/构建指纹、运行时、workflow run/attempt、文件与计数、blob 摘要及 worker 审计，不保存完整环境或凭据，也不写出 full 发布收据。artifact 保留一天，包含该片的两个结果文件以及 Windows 第一分片供汇总使用的构建。整个 `tmp/` 和消费者工作目录均不上传。
+单片通过且原 context 最终审计成功后，才生成标为 `ci-coverage-shard` 的报告和官方 blob。报告只包含源码/构建指纹、运行时、workflow run/attempt、文件与计数、blob 摘要及 worker 审计，不保存完整环境或凭据，也不写出 full 发布收据。覆盖率 artifact 保留一天，包含该片的两个结果文件以及 Windows 第一分片供汇总使用的构建。整个 `tmp/` 和消费者工作目录均不上传。
 
-两个平台的必需汇总作业等待所有覆盖率分片成功，从同一提交安装依赖，再按平台下载当前 workflow run 内全部 attempt 的 artifact。每个分片仍从干净 checkout 独立构建，Linux 汇总也独立重建。Windows 第一分片将 `dist` 放在自身的 `part-1-attempt-A/build/`，汇总复用和第一片最新收据一起上传的构建。Windows 汇总在加载产物前核对所有分片的构建摘要、源码、精确运行时及 worker 审计，拒绝覆盖现有 `dist`，恢复后重新核对摘要。上传保留唯一的 `part-N-attempt-A/` 层；每片选择不晚于当前 attempt 的最近一份，并核对 blob 摘要。跨 run、未来 attempt、非法或损坏的旧覆盖率候选仍失败。显式本地运行使用独立的 null/null 绑定，不能与托管 run 混用。
+Linux 覆盖率由独立构建作业从干净 checkout 编译一次。三个分片和 Linux 汇总均复用当前 workflow run 的同一份构建，恢复前核对提交、源码、精确运行时和全部构建摘要。Linux 公共门禁独立构建并验证真实 tarball。Windows 各分片独立构建，第一片把构建随 `part-1-attempt-A/build/` 交给同平台汇总。两个平台的必需汇总作业等待所有覆盖率分片，通过原有分片收据重新核对源码、构建摘要、精确运行时、worker 审计及 blob 摘要。产物恢复拒绝覆盖现有 `dist`，并在加载前再核对摘要。每片选择不晚于当前 attempt 的最近一份。跨 run、未来 attempt、非法或损坏的旧覆盖率候选仍失败。显式本地运行使用独立的 null/null 绑定，不能与托管 run 混用。
 
 人工只重跑一片时，其余片可复用本 run 中绑定完全相同的成功产物；选出的完整并集仍须恰好包含全部当前测试文件，缺片、重复、遗漏及原作业未收尾都失败。真实 Vitest 合并原始覆盖率，核对文件及计数，再沿原覆盖率报告事务发布；不重新执行测试，不把部分成功当完整成功。
 

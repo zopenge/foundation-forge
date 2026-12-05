@@ -181,12 +181,22 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
   assert.deepEqual(workflow.permissions, { contents: 'read' });
   assert.deepEqual(workflow.jobs.verify.strategy.matrix['node-version'], [24]);
   assert.deepEqual(workflow.jobs.verify.strategy.matrix.os, ['ubuntu-24.04']);
-  assert.deepEqual(workflow.jobs.verify.strategy.matrix.shard, [1, 2, 3, 4]);
+  assert.deepEqual(workflow.jobs.verify.strategy.matrix.shard, [1, 2, 3]);
   assert.equal(workflow.jobs.verify.strategy.matrix.include, undefined);
+  assert.deepEqual(workflow.jobs.verify.needs, ['build-linux']);
+  const builder = workflow.jobs['build-linux'];
+  assert.equal(builder['runs-on'], 'ubuntu-24.04');
+  const stage = builder.steps.find(step => step.run === 'pnpm check:ci --stage-build tmp/ci-build');
+  const share = builder.steps.find(step => step.uses === 'actions/upload-artifact@v7');
+  assert.ok(builder.steps.findIndex(step => step.run === 'pnpm build') < builder.steps.indexOf(stage));
+  assert.ok(builder.steps.indexOf(stage) < builder.steps.indexOf(share));
+  assert.equal(share.with.name, 'ubuntu-24.04-ci-build-${{ github.run_attempt }}');
+  assert.equal(share.with['retention-days'], 1);
   const steps = workflow.jobs.verify.steps;
   assert.ok(steps.some((step) => step.run === 'pnpm install --frozen-lockfile'));
-  assert.ok(steps.some((step) => step.run === 'pnpm build'));
-  assert.ok(steps.some((step) => step.run === 'pnpm check:ci --coverage-shard ${{ matrix.shard }}/4'));
+  assert.equal(steps.some((step) => step.run === 'pnpm build'), false);
+  assert.ok(steps.findIndex(step => step.run === 'pnpm check:ci --restore-build tmp/ci-build')
+    < steps.findIndex(step => step.run === 'pnpm check:ci --coverage-shard ${{ matrix.shard }}/3'));
   const windows = workflow.jobs['verify-windows'];
   assert.equal(windows['runs-on'], 'windows-2025');
   assert.deepEqual(windows.strategy.matrix.shard, [1, 2, 3, 4, 5, 6, 7, 8]);
@@ -210,11 +220,14 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
   assert.deepEqual(merge.strategy.matrix.os, ['ubuntu-24.04', 'windows-2025']);
   assert.equal(merge['runs-on'], '${{ matrix.os }}');
   assert.equal(merge.if, undefined);
-  assert.equal(merge.steps.find(step => step.run === 'pnpm build').if, "matrix.os != 'windows-2025'");
+  assert.equal(merge.steps.some(step => step.run === 'pnpm build'), false);
   const combine = merge.steps.find(step => step.run === 'pnpm check:ci --merge tmp/ci-shards');
   assert.equal(combine.if, undefined);
   assert.equal(combine.env.FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS, windowsOptIn);
-  const download = merge.steps.find(step => step.uses === 'actions/download-artifact@v8');
+  assert.equal(combine.env.FORGE_CI_REUSE_COVERAGE_BUILD, windowsOptIn);
+  assert.equal(merge.steps.find(step => step.run === 'pnpm check:ci --restore-build tmp/ci-build').if, "matrix.os == 'ubuntu-24.04'");
+  assert.equal(windowsCoverage.env.FORGE_CI_REUSE_COVERAGE_BUILD, '1');
+  const download = merge.steps.find(step => step.uses === 'actions/download-artifact@v8' && step.with.path === 'tmp/ci-shards');
   assert.equal(download.with.pattern, '${{ matrix.os }}-coverage-*');
   for (const key of ['run-id', 'repository', 'github-token']) assert.equal(download.with[key], undefined);
   assert.equal(download.with['merge-multiple'], true);
@@ -225,12 +238,12 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
   assert.equal(complete.if, '${{ always() }}');
   assert.equal(complete['runs-on'], 'ubuntu-24.04');
   assert.equal(complete.steps[0].run.trim(), "test '${{ needs.verify-gates.result }}' = success\ntest '${{ needs.verify.result }}' = success\ntest '${{ needs.verify-windows.result }}' = success\ntest '${{ needs.merge.result }}' = success");
-  for (const job of [workflow.jobs.verify, windows, gates, merge]) {
+  for (const job of [builder, workflow.jobs.verify, windows, gates, merge]) {
     assert.equal(job.if, undefined);
     assert.equal(job.steps.find(step => step.uses === 'actions/setup-node@v6').with['node-version'], '${{ env.FORGE_CI_NODE_VERSION }}');
     assert.ok(job.steps.some(step => step.run === 'pnpm install --frozen-lockfile'));
   }
-  for (const job of [workflow.jobs.verify, windows, gates, merge])
+  for (const job of [builder, workflow.jobs.verify, windows, gates, merge])
     assert.equal(job['continue-on-error'], undefined);
   assert.doesNotMatch(source, /continue-on-error|--no-coverage|--passWithNoTests/u);
   assert.doesNotMatch(source, /RELEASE_APP_|create-github-app-token|permission-contents|permission-pull-requests/u);

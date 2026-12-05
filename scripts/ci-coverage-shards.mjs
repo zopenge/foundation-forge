@@ -20,7 +20,7 @@ export function coverageShardDirectoryName(index, attempt) {
   return `part-${index}-attempt-${attemptNumber(attempt) === 0 ? 'local' : attempt}`;
 }
 
-function assertBinding(observed, expected) {
+export function assertCoverageBinding(observed, expected) {
   if (!observed || !expected) fail('INVALID');
   const { attempt: observedAttempt, ...observedIdentity } = observed;
   const { attempt: expectedAttempt, ...expectedIdentity } = expected;
@@ -39,7 +39,7 @@ function assertPart(part, binding) {
     || !Array.isArray(part.files) || !part.files.length || !part.files.every(filename)
     || new Set(part.files).size !== part.files.length || !count(part.passed) || !count(part.skipped)
     || !/^[a-f0-9]{64}$/u.test(part.blobSha256 ?? '')) fail('INVALID');
-  const attempt = assertBinding(part.binding, binding);
+  const attempt = assertCoverageBinding(part.binding, binding);
   assertCoverageShardAudit(part.audit, binding.workers);
   return attempt;
 }
@@ -95,7 +95,7 @@ const readBounded = async (path, limit) => {
 export async function persistCoverageShard({ repositoryRoot, directory, part, blob }) {
   const shard = parseCoverageShard(`${part.shard?.index}/${part.shard?.count}`);
   if (part.schemaVersion !== 1 || part.kind !== 'ci-coverage-shard') fail('INVALID');
-  assertBinding(part.binding, part.binding);
+  assertCoverageBinding(part.binding, part.binding);
   assertCoverageShardAudit(part.audit, part.binding.workers);
   const root = await ensureTestTemporaryDirectory(repositoryRoot, directory);
   const target = resolve(root, coverageShardDirectoryName(shard.index, part.binding?.attempt));

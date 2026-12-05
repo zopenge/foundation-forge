@@ -1,8 +1,8 @@
-import { cp, lstat, mkdir, readdir, realpath, rename } from 'node:fs/promises';
+import { cp, lstat, mkdir, readFile, readdir, realpath, rename, writeFile } from 'node:fs/promises';
 import { basename, dirname, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { collectDistDigests } from './check-fingerprint.mjs';
-import { coverageShardDirectoryName } from './ci-coverage-shards.mjs';
+import { assertCoverageBinding, coverageShardDirectoryName } from './ci-coverage-shards.mjs';
 import { ensureTestTemporaryDirectory } from './test-temporary-directory.mjs';
 
 const invalidBuild = () => new Error('CI_BUILD_ARTIFACT_INVALID');
@@ -49,7 +49,48 @@ export async function restoreCoverageBuild({ repositoryRoot, directory, packages
   if (attempts.length === 0 || newest > current) throw invalidBuild();
   const firstShard = resolve(root, coverageShardDirectoryName(1, String(newest)));
   await assertDirectory(firstShard);
-  const snapshot = resolve(firstShard, 'build');
+  return restoreBuildSnapshot({ repositoryRoot, snapshot: resolve(firstShard, 'build'), packages, verify, signal });
+}
+
+export async function stagePreparedCoverageBuild({ repositoryRoot, directory, packages, binding, signal }) {
+  signal?.throwIfAborted();
+  const name = `build-attempt-${attemptNumber(binding.attempt)}`;
+  assertCoverageBinding(binding, binding);
+  const root = await ensureTestTemporaryDirectory(repositoryRoot, directory), prepared = resolve(root, name);
+  await mkdir(prepared);
+  await stageCoverageBuild({ shardDirectory: prepared, packages, signal });
+  signal?.throwIfAborted();
+  const manifest = { kind: 'ci-coverage-build', schemaVersion: 1, binding };
+  await writeFile(resolve(prepared, 'manifest.json'), `${JSON.stringify(manifest)}\n`, { flag: 'wx' });
+}
+
+export async function restorePreparedCoverageBuild({ repositoryRoot, directory, packages, attempt, bind, signal }) {
+  signal?.throwIfAborted();
+  const current = attemptNumber(attempt);
+  await lstat(directory);
+  const root = await ensureTestTemporaryDirectory(repositoryRoot, directory);
+  const attempts = (await readdir(root)).map(name => {
+    const matched = /^build-attempt-([1-9]\d*)$/u.exec(name);
+    if (!matched) throw invalidBuild();
+    return attemptNumber(matched[1]);
+  });
+  const newest = Math.max(...attempts);
+  if (!attempts.length || newest > current) throw invalidBuild();
+  const prepared = resolve(root, `build-attempt-${newest}`);
+  await assertDirectory(prepared);
+  if (!isDeepStrictEqual((await readdir(prepared)).sort(), ['build', 'manifest.json'])) throw invalidBuild();
+  const manifestPath = resolve(prepared, 'manifest.json');
+  const info = await lstat(manifestPath);
+  if (!info.isFile() || info.size > 16_384) throw invalidBuild();
+  const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+  if (manifest?.kind !== 'ci-coverage-build' || manifest.schemaVersion !== 1
+    || manifest.binding?.attempt !== String(newest)) throw invalidBuild();
+  return restoreBuildSnapshot({ repositoryRoot, snapshot: resolve(prepared, 'build'), packages, signal,
+    verify: async digests => assertCoverageBinding(manifest.binding, await bind(digests)) });
+}
+
+async function restoreBuildSnapshot({ repositoryRoot, snapshot, packages, verify, signal }) {
+  signal?.throwIfAborted();
   await assertDirectory(snapshot);
   const packageNames = packages.map(({ packageRoot }) => basename(packageRoot)).sort();
   if (!isDeepStrictEqual((await readdir(snapshot)).sort(), packageNames)) throw invalidBuild();
