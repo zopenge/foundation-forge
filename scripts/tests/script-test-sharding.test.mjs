@@ -11,7 +11,7 @@ const groupScriptTestFiles = (...args) => scriptTests.groupScriptTestFiles(...ar
 
 test('Windows CI distributes all existing script files exactly once across complete shard sets', async () => {
   const expected = await scriptTests.discoverScriptTestFiles();
-  for (const count of [7, 8]) {
+  for (const count of [6, 7, 8]) {
     const shards = await Promise.all(Array.from({ length: count }, (_, index) =>
       scriptTests.selectCiScriptShard({ index: index + 1, count })));
     assert.ok(shards.every(files => files.length > 0));

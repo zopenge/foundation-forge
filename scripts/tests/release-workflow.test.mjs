@@ -226,11 +226,11 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
     < steps.findIndex(step => step.run === 'pnpm check:ci --coverage-shard ${{ matrix.shard }}/3'));
   const windows = workflow.jobs['verify-windows'];
   assert.equal(windows['runs-on'], 'windows-2025');
-  assert.deepEqual(windows.strategy.matrix.shard, [1, 2, 3, 4, 5, 6, 7]);
+  assert.deepEqual(windows.strategy.matrix.shard, [1, 2, 3, 4, 5, 6]);
   assert.equal(windows.strategy['fail-fast'], false);
   assert.equal(windows.steps.find(step => step.uses === 'actions/setup-node@v6').with['node-version'], '${{ env.FORGE_CI_NODE_VERSION }}');
   assert.ok(windows.steps.some(step => step.run === 'pnpm build'));
-  const windowsCoverage = windows.steps.find(step => step.run === 'pnpm check:ci --coverage-shard ${{ matrix.shard }}/7');
+  const windowsCoverage = windows.steps.find(step => step.run === 'pnpm check:ci --coverage-shard ${{ matrix.shard }}/6');
   assert.equal(windowsCoverage.env.FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS, '1');
   const upload = windows.steps.find(step => step.uses === 'actions/upload-artifact@v7');
   assert.equal(upload.with['if-no-files-found'], 'error');

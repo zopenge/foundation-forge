@@ -93,7 +93,7 @@ Vitest调度编号可能在旧worker退出前复用，因此真实fork槽持有�
 
 ## CI 公共门禁与覆盖率分片
 
-两个操作系统分别通过 `pnpm check:ci --gates` 执行一次完整构建、静态检查、真实 tarball、安装和消费者验证。Linux 公共门禁也执行完整脚本测试。覆盖率分片从干净 checkout 安装依赖，取得本平台构建后调用 `pnpm check:ci --coverage-shard <index/count>`。Windows 七片、Linux 三片，每台机器仍由根预算限制为一个测试 worker。公共门禁与覆盖率分片均不产生 full 收据。旧 `--shard` 保留包含公共门禁的行为，供已有调用使用。用例、断言、隔离、取消、超时及原生关闭规则均不减少。
+两个操作系统分别通过 `pnpm check:ci --gates` 执行一次完整构建、静态检查、真实 tarball、安装和消费者验证。Linux 公共门禁也执行完整脚本测试。覆盖率分片从干净 checkout 安装依赖，取得本平台构建后调用 `pnpm check:ci --coverage-shard <index/count>`。Windows 六片、Linux 三片，每台机器仍由根预算限制为一个测试 worker。公共门禁与覆盖率分片均不产生 full 收据。旧 `--shard` 保留包含公共门禁的行为，供已有调用使用。用例、断言、隔离、取消、超时及原生关闭规则均不减少。
 
 Windows 公共门禁在包构建和干净消费者安装结束后，将只读类型检查及循环依赖检查与消费者验收并行。Windows 的脚本测试按 `script-tests.verify.json` 分配给覆盖率作业，各自在覆盖率测试结束后逐文件隔离执行。整个分片通过后才写入脚本测试与覆盖率收据。更新 `coverageShardWeights` 时使用可比较的 CI 文件耗时，核对两个平台的最慢分片；汇总独立核验两类测试文件各自的完整并集。
 
