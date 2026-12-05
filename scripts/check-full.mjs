@@ -28,13 +28,20 @@ const runPnpmScript = (name, { signal } = {}) => new Promise((resolvePromise, re
 
 export const runFullCheck = async ({ run = runPnpmScript, verify = verifyLocalPackages,
   createContext = createTestRunContext, scriptTests = runScriptTestSuite, coverage = runWorkspaceCoverage,
-  signal, label = 'check:full', platform = process.platform, overlapConsumerStaticChecks = false } = {}) => {
+  signal, label = 'check:full', platform = process.platform, overlapConsumerStaticChecks = false,
+  overlapCoverageWorkers, trailingScriptTests } = {}) => {
   const started = performance.now();
   let testRun, workspace;
   const failures = [], background = [], cancellation = new globalThis.AbortController();
-  const lateLint = testWorkerLimit() >= 4;
+  const workerLimit = testWorkerLimit();
+  const lateLint = workerLimit >= 4;
   const lintWithConsumers = overlapConsumerStaticChecks && !lateLint;
-  const overlapConsumers = testWorkerLimit() === 8 && coverage !== false;
+  const consumerCoverageWorkers = overlapCoverageWorkers ?? (workerLimit === 8 && coverage !== false ? 6 : undefined);
+  if (consumerCoverageWorkers !== undefined && (coverage === false || testWorkerLimit(consumerCoverageWorkers) + 2 > workerLimit)) {
+    throw new Error('FULL_CHECK_WORKER_LIMIT');
+  }
+  if (trailingScriptTests && (scriptTests !== false || coverage === false)) throw new Error('FULL_CHECK_SCRIPT_PHASE');
+  const overlapConsumers = consumerCoverageWorkers !== undefined;
   const waitForConsumerInstall = coverage !== false && (platform === 'win32' || overlapConsumers);
   const activeSignal = signal ? globalThis.AbortSignal.any([signal, cancellation.signal]) : cancellation.signal;
   const consumerReadiness = Promise.withResolvers();
@@ -110,7 +117,7 @@ export const runFullCheck = async ({ run = runPnpmScript, verify = verifyLocalPa
     workspace = model;
     testRun = await createContext({ packages: model.packages, signal });
     activeSignal.throwIfAborted();
-    if (overlapConsumers && testRun.budget.limit !== 8) throw new Error('FULL_CHECK_WORKER_LIMIT');
+    if (overlapConsumers && testRun.budget.limit !== workerLimit) throw new Error('FULL_CHECK_WORKER_LIMIT');
     pipelined = testRun.budget.limit >= 4;
     if (!pipelined || !waitForConsumerInstall) startBuiltChecks();
     return testRun;
@@ -126,10 +133,10 @@ export const runFullCheck = async ({ run = runPnpmScript, verify = verifyLocalPa
     // Windows 安装会占用本地文件系统。安装结束后才开始受短时限约束的原生脚本测试。
     if (pipelined && waitForConsumerInstall) startBuiltChecks();
     if (!overlapConsumers) return;
-    // 安装和脚本完成后才让六槽覆盖率与一个消费者重叠，余量仍受同一根审计。
+    // 先完成安装和前置脚本，再让覆盖率与逐个消费者共用同一预算。
     start(async () => {
       await scriptCompletion;
-      await timed('test:coverage', () => coverage({ packages: workspace.packages, context: testRun, workers: 6 }));
+      await timed('test:coverage', () => coverage({ packages: workspace.packages, context: testRun, workers: consumerCoverageWorkers }));
     });
   };
   try {
@@ -146,6 +153,10 @@ export const runFullCheck = async ({ run = runPnpmScript, verify = verifyLocalPa
       await (consumerStaticChecks ?? runConsumerStaticChecks());
       await runScripts();
       if (coverage !== false) await timed('test:coverage', () => coverage({ packages: workspace.packages, context: testRun }));
+    }
+    if (trailingScriptTests) {
+      await Promise.allSettled(background);
+      await timed('test:scripts', () => trailingScriptTests(testRun));
     }
   } catch (error) {
     fail(error);

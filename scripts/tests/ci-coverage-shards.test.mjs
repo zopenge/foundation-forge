@@ -30,6 +30,9 @@ test('Windows coverage waits for the newest sibling result from this run', async
   const merged = job(3, 2, { steps: [{ name: 'Merge Windows coverage', status: 'completed', conclusion: 'success' }] });
   assert.deepEqual(inspectWindowsCoverageJobs(run, [first, second, merged, fourth], true), [1, 1, 2, 1]);
   assert.deepEqual(inspectWindowsCoverageJobs({ ...run, attempt: 3 }, [first, second, merged, fourth], true), [1, 1, 2, 1]);
+  assert.throws(() => inspectWindowsCoverageJobs({ ...run, gatesIndex: 4 }, [first, second, merged, fourth], true), /CI_WINDOWS_GATES_REQUIRED/u);
+  const gated = job(4, 1, { steps: [{ name: 'Run Windows common gates and coverage', status: 'completed', conclusion: 'success' }] });
+  assert.deepEqual(inspectWindowsCoverageJobs({ ...run, gatesIndex: 4 }, [first, second, merged, gated], true), [1, 1, 2, 1]);
   assert.throws(() => inspectWindowsCoverageJobs(run, [first, second, job(3, 2), fourth], true), /CI_WINDOWS_MERGE_REQUIRED/u);
   assert.throws(() => inspectWindowsCoverageJobs({ ...run, attempt: 3 }, [first, second, merged, job(4, 3)], true), /CI_WINDOWS_MERGE_REQUIRED/u);
 });

@@ -1,11 +1,13 @@
 {
   "browserExports": ["."],
+  "windowsSerialCoverageTests": ["tests/packing/large-small-files.test.ts"],
   "coverageShardWeights": {
     "tests/node-cli.test.ts": 5,
     "tests/node-inventory.test.ts": 10,
     "tests/node-pipeline.test.ts": 8,
     "tests/node-retention.test.ts": 6,
     "tests/node/reader-cli.test.ts": 6,
+    "tests/packing/large-small-files.test.ts": 3,
     "tests/snapshot-provenance-node.test.ts": 5,
     "tests/read-catalog.test.ts": 6
   }

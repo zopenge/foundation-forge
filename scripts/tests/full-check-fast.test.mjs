@@ -5,14 +5,42 @@ import { runFullCheck } from '../check-full.mjs';
 import { createTestWorkerBudget } from '../test-worker-budget.mjs';
 
 const gate = () => { let resolve; const promise = new Promise(accept => { resolve = accept; }); return { promise, resolve }; };
-const eight = t => {
+const setTestBudget = (t, limit = 8) => {
   const previous = process.env.FORGE_CHECK_TEST_WORKERS;
-  process.env.FORGE_CHECK_TEST_WORKERS = '8';
+  process.env.FORGE_CHECK_TEST_WORKERS = String(limit);
   t.after(() => { if (previous === undefined) Reflect.deleteProperty(process.env, 'FORGE_CHECK_TEST_WORKERS'); else process.env.FORGE_CHECK_TEST_WORKERS = previous; });
 };
 
+test('Windows shared shard drains consumers and coverage before running its scripts', async t => {
+  setTestBudget(t, 4);
+  const install = gate(), consumer = gate(), coverage = gate(), calls = [];
+  const budget = createTestWorkerBudget({ limit: 4 });
+  const context = { budget, finalize: async () => { calls.push('finalize'); } };
+  const work = runFullCheck({ platform: 'win32', run: async () => {}, createContext: async () => context,
+    scriptTests: false, overlapCoverageWorkers: 2,
+    verify: async ({ onBuilt, onConsumerReady, serialConsumerChecks }) => {
+      assert.equal(serialConsumerChecks, true);
+      await onBuilt({ packages: [] }); await install.promise; await onConsumerReady();
+      await budget.run({ name: 'tarball', workers: 1 }, async () => { calls.push('consumer'); await consumer.promise; });
+    },
+    coverage: ({ workers }) => budget.run({ name: 'coverage', workers }, async () => { calls.push('coverage'); await coverage.promise; }),
+    trailingScriptTests: async value => {
+      assert.equal(value, context); assert.equal(budget.summary().activeWorkers, 0); calls.push('scripts');
+    },
+  });
+  const settled = Promise.allSettled([work]);
+  try {
+    await setImmediate(); assert.deepEqual(calls, []);
+    install.resolve(); await setImmediate();
+    assert.deepEqual(new Set(calls), new Set(['consumer', 'coverage']));
+    assert.equal(budget.summary().activeWorkers, 3);
+    consumer.resolve(); await setImmediate(); assert.equal(calls.includes('scripts'), false);
+  } finally { install.resolve(); consumer.resolve(); coverage.resolve(); await settled; }
+  await work; assert.deepEqual(calls.slice(-2), ['scripts', 'finalize']);
+});
+
 test('eight-slot full starts no script or static I/O while consumer installation is incomplete', async t => {
-  eight(t);
+  setTestBudget(t);
   const installed = gate(), budget = createTestWorkerBudget({ limit: 8 }), calls = [];
   const work = runFullCheck({ run: async name => { calls.push(name); },
     createContext: async () => ({ budget, cancel: async () => {}, finalize: async () => {} }),
@@ -26,7 +54,7 @@ test('eight-slot full starts no script or static I/O while consumer installation
 });
 
 for (const first of ['scripts', 'install']) test(`eight-slot full waits for both readiness conditions when ${first} finishes first`, async t => {
-  eight(t);
+  setTestBudget(t);
   const scripts = gate(), install = gate(), coverageDone = gate(), consumerDone = gate();
   const budget = createTestWorkerBudget({ limit: 8 });
   let coverageStarted = false, consumerStarted = false, coverageClosed = false, consumerClosed = false, finalized = 0, requested;
@@ -64,7 +92,7 @@ for (const first of ['scripts', 'install']) test(`eight-slot full waits for both
 });
 
 test('eight-slot full refuses missing consumer readiness instead of silently skipping coverage', async t => {
-  eight(t);
+  setTestBudget(t);
   const budget = createTestWorkerBudget({ limit: 8 }); let coverageStarted = false, finalized = 0;
   await assert.rejects(runFullCheck({ run: async () => {}, createContext: async () => ({ budget,
     cancel: async () => {}, finalize: async () => { finalized++; } }),
@@ -75,7 +103,7 @@ test('eight-slot full refuses missing consumer readiness instead of silently ski
 });
 
 test('eight-slot full refuses a duplicate readiness signal and joins started work', async t => {
-  eight(t);
+  setTestBudget(t);
   const budget = createTestWorkerBudget({ limit: 8 }); let finalized = 0;
   await assert.rejects(runFullCheck({ run: async () => {}, createContext: async () => ({ budget,
     cancel: async () => {}, finalize: async () => { assert.equal(budget.summary().activeWorkers, 0); finalized++; } }),
@@ -86,7 +114,7 @@ test('eight-slot full refuses a duplicate readiness signal and joins started wor
 });
 
 test('cancellation after readiness cannot complete until active coverage and consumer work drain', async t => {
-  eight(t);
+  setTestBudget(t);
   const controller = new globalThis.AbortController(), closing = gate(), entered = gate(), reason = new Error('cancel full');
   const budget = createTestWorkerBudget({ limit: 8 }); let closed = 0, finalized = false, settled = false;
   const context = { budget, cancel: async () => {}, finalize: async () => { assert.equal(closed, 2); finalized = true; } };
@@ -105,7 +133,7 @@ test('cancellation after readiness cannot complete until active coverage and con
 });
 
 for (const phase of ['scripts', 'install']) test(`eight-slot ${phase} failure prevents coverage and drains cancellation`, async t => {
-  eight(t);
+  setTestBudget(t);
   const failure = new Error(`${phase} failed`), closed = gate(), cancelled = gate();
   const budget = createTestWorkerBudget({ limit: 8 });
   let coverageStarted = false, finalized = false, finished = false;
@@ -127,7 +155,7 @@ for (const phase of ['scripts', 'install']) test(`eight-slot ${phase} failure pr
 });
 
 test('six-slot coverage failure cancels and joins the active consumer before finalization', async t => {
-  eight(t);
+  setTestBudget(t);
   const failure = new Error('coverage failed'), entered = gate(), closed = gate(), cancelled = gate();
   const budget = createTestWorkerBudget({ limit: 8 }); let consumerClosed = false, finalized = false;
   const work = runFullCheck({ run: async () => {}, createContext: async () => ({ budget,
@@ -148,7 +176,7 @@ test('six-slot coverage failure cancels and joins the active consumer before fin
 });
 
 test('consumer cleanup waits for every started check before deleting its directory', async t => {
-  eight(t);
+  setTestBudget(t);
   const coverage = gate(), lint = gate(), entered = gate();
   let cleaned = false, finalized = false, coverageStarted = false;
   const work = runFullCheck({
@@ -171,7 +199,7 @@ test('consumer cleanup waits for every started check before deleting its directo
 });
 
 for (const external of [false, true]) test(`consumer failure notifies cancellation before waiting for cleanup${external ? ' after external abort' : ''}`, async t => {
-  eight(t);
+  setTestBudget(t);
   const entered = gate(), coverage = gate(), closed = gate(), controller = new globalThis.AbortController();
   const failure = new Error('consumer failed before cleanup');
   let cleaned = false, finalized = false, coverageStarted = false, cancelReason;
@@ -197,7 +225,7 @@ for (const external of [false, true]) test(`consumer failure notifies cancellati
 });
 
 test('coverage failure drains cancellation before consumer cleanup', async t => {
-  eight(t);
+  setTestBudget(t);
   const cancelled = gate(), closed = gate(), failure = new Error('coverage failed before cleanup');
   let cleaned = false, cancelStarted = false;
   const work = runFullCheck({ run: async () => {},
@@ -217,7 +245,7 @@ test('coverage failure drains cancellation before consumer cleanup', async t => 
 });
 
 for (const failure of [0, undefined]) test(`consumer cleanup preserves a ${String(failure)} failure and notifies cancellation before draining`, async t => {
-  eight(t);
+  setTestBudget(t);
   const entered = gate(), coverage = gate();
   let cancelled = false, cleaned = false, cancelReason;
   const work = runFullCheck({ run: async () => {},

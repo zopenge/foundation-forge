@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { parseCoverageShard } from './ci-coverage-shards.mjs';
 
 const mergeStepName = 'Merge Windows coverage';
+const gatesStepName = 'Run Windows common gates and coverage';
 const jobName = index => `windows-2025 / Node.js 24 / shard ${index}`;
 const positiveInteger = value => Number.isSafeInteger(value) && value > 0;
 
@@ -27,6 +28,10 @@ export function inspectWindowsCoverageJobs(run, jobs, verifyMerge = false) {
     if (job.conclusion !== 'success') throw new Error(`CI_WINDOWS_SHARD_FAILED: ${job.name}`);
   }
   if (!merger || siblings.some(job => job?.status !== 'completed')) return undefined;
+  if (run.gatesIndex !== undefined && !ordered[run.gatesIndex - 1]?.steps?.some(step =>
+    step.name === gatesStepName && step.status === 'completed' && step.conclusion === 'success')) {
+    throw new Error('CI_WINDOWS_GATES_REQUIRED');
+  }
   if (verifyMerge) {
     if (ordered.some(job => job.run_attempt > merger.run_attempt)
       || !merger.steps?.some(step => step.name === mergeStepName && step.status === 'completed' && step.conclusion === 'success')) {
@@ -62,6 +67,11 @@ async function runCommand([mode, shard], env) {
     || !/^[1-9]\d*$/u.test(id ?? '') || !/^[a-f0-9]{40}$/u.test(revision ?? '')
     || !positiveInteger(attempt) || !token || (mode === 'wait' && !env.GITHUB_OUTPUT)) throw new Error('CI_WINDOWS_JOB_INPUT');
   const run = { id, revision, attempt, ...parseCoverageShard(shard) };
+  if (env.FORGE_CI_WINDOWS_GATES_INDEX !== undefined) {
+    const gatesIndex = Number(env.FORGE_CI_WINDOWS_GATES_INDEX);
+    if (!positiveInteger(gatesIndex) || gatesIndex > run.count || gatesIndex === run.index) throw new Error('CI_WINDOWS_JOB_INPUT');
+    run.gatesIndex = gatesIndex;
+  }
   const deadline = globalThis.AbortSignal.timeout(mode === 'wait' ? 360_000 : 25_000);
   for (;;) {
     const attempts = inspectWindowsCoverageJobs(run, await readJobs(run, repository, token, deadline), mode === 'verify');

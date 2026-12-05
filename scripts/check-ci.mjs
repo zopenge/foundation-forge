@@ -24,7 +24,11 @@ const hostedActions = () => process.env.GITHUB_ACTIONS === 'true'
 const coverageCommands = new Set(['coverage-shard', 'merge', 'stage-build', 'restore-build']);
 
 export function ciWorkerLimit(kind, { workers = testWorkerLimit(), platform = process.platform, hosted = hostedActions() } = {}) {
-  if (kind === 'coverage' && workers === 4 && platform === 'linux' && hosted) return workers;
+  if (kind === 'coverage' && (workers === 2 || workers === 4) && platform === 'linux' && hosted) return workers;
+  if (kind === 'coverage-shard-with-gates') {
+    if (workers === 4 && platform === 'win32' && hosted) return workers;
+    throw new Error('CI_WORKER_BUDGET');
+  }
   const parallel = (workers === 2 && ['linux', 'win32'].includes(platform)) || (workers === 4 && platform === 'win32');
   if (workers === 1 || (parallel && hosted && coverageCommands.has(kind))) return workers;
   throw new Error('CI_WORKER_BUDGET');
@@ -34,8 +38,8 @@ export function parseCiCheckArguments(args) {
   if (args.length === 1 && args[0] === '--gates') return { kind: 'gates' };
   if (args.length === 1 && args[0] === '--coverage') return { kind: 'coverage' };
   if (args.length !== 2) throw new Error('CI_ARGUMENT: --coverage | --shard <index/count> | --merge <directory>');
-  if (['--shard', '--coverage-shard'].includes(args[0])) {
-    parseCoverageShard(args[1]); return { kind: args[0] === '--shard' ? 'shard' : 'coverage-shard', shard: args[1] };
+  if (['--shard', '--coverage-shard', '--coverage-shard-with-gates'].includes(args[0])) {
+    parseCoverageShard(args[1]); return { kind: args[0].slice(2), shard: args[1] };
   }
   if (['--merge', '--stage-build', '--restore-build'].includes(args[0]) && args[1] && !args[1].startsWith('--')) {
     return { kind: args[0].slice(2), directory: args[1] };
@@ -100,7 +104,7 @@ export async function runCiCheck(args, signal) {
   if (command.kind === 'coverage') {
     const prepared = await binding(model, before);
     const context = await withCoverageContext({ packages: model.packages, workers, signal }, async context => {
-      await runWorkspaceCoverageBatch({ packages: model.packages, context });
+      await runWorkspaceCoverageBatch({ packages: model.packages, context, prioritizeLongFiles: true });
     });
     await assertUnchanged(before);
     assertCoverageBinding(await binding(model, before), prepared);
@@ -109,25 +113,33 @@ export async function runCiCheck(args, signal) {
     process.stdout.write('CI complete coverage verified every current test file and audited worker closure.\n');
     return;
   }
-  if (command.kind === 'shard' || command.kind === 'coverage-shard') {
+  const shardWithGates = command.kind === 'coverage-shard-with-gates';
+  if (command.kind === 'shard' || command.kind === 'coverage-shard' || shardWithGates) {
     const shard = parseCoverageShard(command.shard), directory = resolve(repositoryRoot, 'tmp/ci-shards');
+    const gatesIndex = process.env.FORGE_CI_WINDOWS_GATES_INDEX;
+    if ((distributed && gatesIndex === String(shard.index)) !== shardWithGates) throw new Error('CI_WINDOWS_GATES_SHARD');
     try { await lstat(resolve(directory, coverageShardDirectoryName(shard.index, process.env.GITHUB_RUN_ATTEMPT ?? null))); throw new Error('CI_SHARD_OUTPUT_EXISTS'); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
     let partial, context, scriptFiles;
     const coverage = async options => {
-      context = options.context; partial = await runWorkspaceCoverageBatch({ ...options, shard: command.shard });
+      context = options.context;
+      partial = await runWorkspaceCoverageBatch({ ...options, shard: command.shard,
+        concurrentShard: distributed && gatesIndex !== undefined ? Number(gatesIndex) : undefined });
+    };
+    const runShardScripts = async context => {
+      signal?.throwIfAborted();
+      const files = await selectCiScriptShard(shard);
+      await runScriptTestSuite(context, { files, serial: true });
+      scriptFiles = files.map(repoPath);
     };
     if (command.kind === 'shard') await runFullCheck({ signal, label: 'check:ci-shard', coverage });
+    else if (shardWithGates) await runFullCheck({ signal, label: 'check:ci-windows-gates-shard', coverage,
+      scriptTests: false, overlapCoverageWorkers: 2, trailingScriptTests: runShardScripts });
     else {
       // 构建由当前 CI 运行准备。本入口只产出分片证据。
       await withCoverageContext({ packages: model.packages, workers, signal }, async context => {
         await coverage({ packages: model.packages, context });
-        if (distributed) {
-          signal?.throwIfAborted();
-          const files = await selectCiScriptShard(shard);
-          await runScriptTestSuite(context, { files, serial: true });
-          scriptFiles = files.map(repoPath);
-        }
+        if (distributed) await runShardScripts(context);
       });
     }
     if (!partial || !context) throw new Error('CI_SHARD_INCOMPLETE');

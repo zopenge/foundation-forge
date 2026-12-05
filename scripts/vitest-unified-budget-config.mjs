@@ -49,9 +49,13 @@ export async function createUnifiedVitestBudgetConfig({ packages, repositoryRoot
     .map(([path, weight]) => [resolve(value.packageRoot, path), weight])));
   // 合并按 blob 的项目名归集，因此单 worker 的 CI 汇总也加载相同的项目布局。
   const serialProject = serialFiles.length ? `${serialPlatform}-serial` : undefined;
+  const concurrentShard = shardMode && platform === 'win32' && env.FORGE_CHECK_COVERAGE_CONCURRENT_SHARD !== undefined
+    ? Number(env.FORGE_CHECK_COVERAGE_CONCURRENT_SHARD) : undefined;
   const provide = { forgePackageSettings: settings, ...(shardMode || fullOrder ? { forgeCoverageShardWeights: weights } : {}),
     ...(shardMode && platform === 'win32' && workers > 1 ? { forgeCoverageShardOrder: true,
-      forgeCoverageExclusiveProject: serialProject, forgeCoverageShardWorkers: workers } : {}),
+      forgeCoverageExclusiveProject: serialProject,
+      forgeCoverageShardWorkers: testWorkerLimit(env.FORGE_CHECK_COVERAGE_PARTITION_WORKERS ?? workers),
+      ...(concurrentShard === undefined ? {} : { forgeCoverageConcurrentShard: concurrentShard }) } : {}),
     ...(fullOrder ? { forgeCoverageFullOrder: true } : {}) };
   const shared = { pool: createHiddenVitestPool({ workers, exclusiveProject: serialProject }), isolate: true, bail: 1, provide,
     setupFiles: [fileURLToPath(new URL('./vitest-package-setup.mjs', import.meta.url))] };
