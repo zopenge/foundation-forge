@@ -13,8 +13,9 @@ permissions:
 
 env:
   FORGE_CI_NODE_VERSION: '24.22.2'
-  FORGE_CI_WINDOWS_SHARDS: '4'
-  FORGE_CI_WINDOWS_GATES_INDEX: '4'
+  FORGE_CI_WINDOWS_SHARDS: '3'
+  FORGE_CI_WINDOWS_GATES_INDEX: '3'
+  FORGE_CI_WINDOWS_MERGE_INDEX: '1'
 
 jobs:
   linux-scan-benchmark:
@@ -116,7 +117,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup-windows-ci-pnpm
@@ -142,18 +143,18 @@ jobs:
           retention-days: 1
       - name: Wait for Windows coverage siblings
         id: coverage-siblings
-        if: matrix.shard == fromJSON(env.FORGE_CI_WINDOWS_GATES_INDEX)
-        run: node scripts/ci-coverage-jobs.mjs wait windows-2025 ${{ env.FORGE_CI_WINDOWS_GATES_INDEX }}/${{ env.FORGE_CI_WINDOWS_SHARDS }}
+        if: matrix.shard == fromJSON(env.FORGE_CI_WINDOWS_MERGE_INDEX)
+        run: node scripts/ci-coverage-jobs.mjs wait windows-2025 ${{ env.FORGE_CI_WINDOWS_MERGE_INDEX }}/${{ env.FORGE_CI_WINDOWS_SHARDS }}
         env:
           GH_TOKEN: ${{ github.token }}
       - uses: actions/download-artifact@v8
-        if: matrix.shard == fromJSON(env.FORGE_CI_WINDOWS_GATES_INDEX)
+        if: matrix.shard == fromJSON(env.FORGE_CI_WINDOWS_MERGE_INDEX)
         with:
           pattern: windows-2025-coverage-*
           merge-multiple: true
           path: tmp/ci-merge-shards
       - name: Merge Windows coverage
-        if: matrix.shard == fromJSON(env.FORGE_CI_WINDOWS_GATES_INDEX)
+        if: matrix.shard == fromJSON(env.FORGE_CI_WINDOWS_MERGE_INDEX)
         run: pnpm check:ci --merge tmp/ci-merge-shards
         env:
           FORGE_CI_EXPECTED_SHARD_ATTEMPTS: ${{ steps.coverage-siblings.outputs.attempts }}
@@ -179,6 +180,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Require the current Windows coverage merge
-        run: node scripts/ci-coverage-jobs.mjs verify windows-2025 ${{ env.FORGE_CI_WINDOWS_GATES_INDEX }}/${{ env.FORGE_CI_WINDOWS_SHARDS }}
+        run: node scripts/ci-coverage-jobs.mjs verify windows-2025 ${{ env.FORGE_CI_WINDOWS_MERGE_INDEX }}/${{ env.FORGE_CI_WINDOWS_SHARDS }}
         env:
           GH_TOKEN: ${{ github.token }}

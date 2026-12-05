@@ -240,10 +240,13 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
   assert.equal(windows['runs-on'], 'windows-2025');
   assert.equal(windows.needs, undefined);
   assert.deepEqual(windows.permissions, { contents: 'read', actions: 'read' });
-  assert.deepEqual(windows.strategy.matrix.shard, [1, 2, 3, 4]);
+  assert.deepEqual(windows.strategy.matrix.shard, [1, 2, 3]);
   assert.equal(Number(workflow.env.FORGE_CI_WINDOWS_SHARDS), windows.strategy.matrix.shard.length);
   const gatesIndex = Number(workflow.env.FORGE_CI_WINDOWS_GATES_INDEX);
+  const mergerIndex = Number(workflow.env.FORGE_CI_WINDOWS_MERGE_INDEX);
   assert.ok(windows.strategy.matrix.shard.includes(gatesIndex));
+  assert.ok(windows.strategy.matrix.shard.includes(mergerIndex));
+  assert.notEqual(mergerIndex, gatesIndex);
   assert.equal(windows.strategy['fail-fast'], false);
   assert.equal(windows.steps.find(step => step.uses === 'actions/setup-node@v6').with['node-version'], '${{ env.FORGE_CI_NODE_VERSION }}');
   const windowsCoverage = windows.steps.find(step => step.run === 'pnpm check:ci --coverage-shard ${{ matrix.shard }}/${{ env.FORGE_CI_WINDOWS_SHARDS }}');
@@ -262,10 +265,10 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
   const wait = windows.steps.find(step => step.id === 'coverage-siblings');
   const collect = windows.steps.find(step => step.with?.pattern === 'windows-2025-coverage-*');
   const windowsMerge = windows.steps.find(step => step.name === 'Merge Windows coverage');
-  const mergerShard = '${{ env.FORGE_CI_WINDOWS_GATES_INDEX }}/${{ env.FORGE_CI_WINDOWS_SHARDS }}';
+  const mergerShard = '${{ env.FORGE_CI_WINDOWS_MERGE_INDEX }}/${{ env.FORGE_CI_WINDOWS_SHARDS }}';
   assert.equal(wait.run, `node scripts/ci-coverage-jobs.mjs wait windows-2025 ${mergerShard}`);
   assert.deepEqual(wait.env, { GH_TOKEN: '${{ github.token }}' });
-  for (const step of [wait, collect, windowsMerge]) assert.equal(step.if, 'matrix.shard == fromJSON(env.FORGE_CI_WINDOWS_GATES_INDEX)');
+  for (const step of [wait, collect, windowsMerge]) assert.equal(step.if, 'matrix.shard == fromJSON(env.FORGE_CI_WINDOWS_MERGE_INDEX)');
   assert.ok(windows.steps.indexOf(windowsCoverage) < windows.steps.indexOf(upload));
   assert.ok(windows.steps.indexOf(windowsGates) < windows.steps.indexOf(upload));
   assert.ok(windows.steps.indexOf(upload) < windows.steps.indexOf(wait));

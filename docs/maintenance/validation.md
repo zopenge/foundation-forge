@@ -95,7 +95,7 @@ Vitest调度编号可能在旧worker退出前复用，因此真实fork槽持有�
 
 两平台都执行完整构建、静态检查、真实 tarball、安装、消费者验证和脚本测试。Linux 公共门禁执行 `pnpm check:ci --gates`。Linux 的两个覆盖率分片分别构建并以两个 worker 并行运行 `pnpm check:ci --coverage-shard <index/count>`。Windows 的普通分片各自构建并以四个 worker 调用同一命令。根上下文审计实际 worker 预算。这些 CI 入口不产生 full 收据。旧 `--shard` 保留包含公共门禁的行为，供已有调用使用。
 
-`FORGE_CI_WINDOWS_GATES_INDEX` 指定同时执行 Windows 公共门禁和覆盖率汇总的分片。`pnpm check:ci --coverage-shard-with-gates <index/count>` 复用该分片的构建。干净消费者安装与静态检查通过后，最多两个覆盖率 worker 与逐个消费者在同一根预算下运行。这个分片只分配没有显式耗时权重的普通覆盖率用例，数量最多为全量文件数除以分片数后向上取整。带权重和时序敏感的串行用例由其他分片执行，串行用例须等普通测试进程关闭。Windows 的脚本测试仍按 `script-tests.verify.json` 分配，各自在覆盖率测试结束后逐文件执行。共用 runner 的分片等消费者和覆盖率均结束后再运行脚本，全部通过后才写收据。Windows 汇总独立核验两类文件的完整并集。更新 `coverageShardWeights` 时核对两平台真实用例耗时。
+`FORGE_CI_WINDOWS_GATES_INDEX` 指定同时执行 Windows 公共门禁的分片。`pnpm check:ci --coverage-shard-with-gates <index/count>` 复用该分片的构建。干净消费者安装与静态检查通过后，最多两个覆盖率 worker 与逐个消费者在同一根预算下运行。这个分片只分配没有显式耗时权重的普通覆盖率用例，数量最多为全量文件数除以分片数后向上取整。带权重和时序敏感的串行用例由另外两个分片执行，串行用例须等普通测试进程关闭。Windows 的脚本测试仍按 `script-tests.verify.json` 分配，各自在覆盖率测试结束后逐文件执行。共用 runner 的分片等消费者和覆盖率均结束后再运行脚本，全部通过后才写收据。`FORGE_CI_WINDOWS_MERGE_INDEX` 指定负责汇总的普通分片，优先选择实测耗时较长的一片，减少等待期间同时占用两个 runner。Windows 汇总独立核验两类文件的完整并集。更新 `coverageShardWeights` 时核对两平台真实用例耗时。
 
 真实进程集成测试须分别设置操作期限、测试正文和收尾预算。Windows 身份命令保留七秒操作期限。原生身份比对先用独立的真实 PowerShell 进程加载进程 API 并确认关闭，准备限十秒，随后启动新的真实命令做比对，测试正文限二十五秒。CIM 终止用例的首次真实进程查询限二十五秒，后续身份复核、终止与再次读取共用十五秒，外层正文限四十五秒。其他 Windows 身份命令正文为十五秒。真实 Git 集成用例为十五秒，Windows owned scope 的启动和终止各保留十秒，正文为二十五秒，自有资源收尾为十五秒。外层余量覆盖冷启动、调度及实际关闭，不改变生产期限、断言或纯单测默认值。调整预算必须先保留失败阶段证据，再用真实进程回归验证，不能靠重复重跑掩盖问题。
 
@@ -109,7 +109,7 @@ Windows CI 从 npm 官方 registry 下载 `package.json` 固定版本的 pnpm �
 
 单片通过且原 context 最终审计成功后，才生成标为 `ci-coverage-shard` 的报告和官方 blob。报告只包含源码/构建指纹、运行时、workflow run/attempt、文件与计数、blob 摘要及 worker 审计，不保存完整环境或凭据，也不写出 full 发布收据。覆盖率 artifact 保留一天，包含该片的两个结果文件。整个 `tmp/` 和消费者工作目录均不上传。
 
-各分片同时从干净 checkout 开始，并使用本作业构建的产物。Linux 公共门禁独立构建并验证真实 tarball。每个平台负责汇总的分片先上传自己的收据，再用只读 GitHub Actions 凭据等本轮其他分片成功，随后在原工作区完成汇总。Windows 汇总还核对同分片的公共门禁步骤已经通过。
+各分片同时从干净 checkout 开始，并使用本作业构建的产物。Linux 公共门禁独立构建并验证真实 tarball。每个平台负责汇总的分片先上传自己的收据，再用只读 GitHub Actions 凭据等本轮其他分片成功，随后在原工作区完成汇总。Windows 汇总还核对共用分片的公共门禁步骤已经通过。
 
 两平台通过分片收据重新核对源码、构建摘要、精确运行时、worker 审计及 blob 摘要，并要求每份收据对应 GitHub 报告的最新成功 attempt。兄弟分片失败时，负责汇总的分片也会失败，可一起重跑失败作业。单独重跑一个已成功的分片后，还需重跑同平台负责汇总的分片，`Complete CI` 会检查这个条件。跨 run、未来 attempt、非法或损坏的旧覆盖率候选仍失败。显式本地运行使用独立的 null/null 绑定，不能与托管 run 混用。
 
