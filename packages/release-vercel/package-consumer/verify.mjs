@@ -9,13 +9,6 @@ import { verifyCompletionConsumer } from './completion-consumer.mjs';
 import { verifyNotStartedConsumer } from './not-started-consumer.mjs';
 import { verifyUnstartedConsumer } from './unstarted-consumer.mjs';
 
-let measuredAt = performance.now();
-const mark = phase => {
-  const now = performance.now();
-  process.stdout.write(`${JSON.stringify({ event: 'release-consumer-timing', phase, elapsedMs: Math.round(now - measuredAt) })}\n`);
-  measuredAt = now;
-};
-
 if (!releaseErrorCodes.includes('CANDIDATE_CHANGED') || !releaseErrorCodes.includes('ARTIFACT_CHANGED')
   || !releaseErrorCodes.includes('VERSION_ALIAS_CONFLICT') || typeof runRelease !== 'function') throw new Error('release contracts missing');
 try { validateReleaseConfig({ schemaVersion: 9 }); throw new Error('invalid config accepted'); }
@@ -25,7 +18,13 @@ const result = spawnSync(process.execPath, [binaries['forge-vercel-release'], 'p
 if (result.status !== 2 || JSON.parse(result.stdout).error.code !== 'ARGUMENT_INVALID') throw new Error('release CLI consumer contract failed');
 const report = await runRelease({ command: 'check', cwd: process.cwd(), configPath: 'absent-config.json' });
 if (report.ok || report.error?.code !== 'CONFIG_READ') throw new Error('release Node consumer contract failed');
-mark('public-entries');
+
+let measuredAt = performance.now();
+const mark = phase => {
+  const now = performance.now();
+  process.stdout.write(`${JSON.stringify({ event: 'release-consumer-timing', phase, elapsedMs: Math.round(now - measuredAt) })}\n`);
+  measuredAt = now;
+};
 
 // 两个独立 Git 输入根消费已安装 tarball，只经过公开 Node/CLI 入口。
 const execute = (cwd, command, args) => {
