@@ -9,12 +9,14 @@ import { createTestWorkerBudget } from '../test-worker-budget.mjs';
 const { runScriptTestSuite } = scriptTests;
 const groupScriptTestFiles = (...args) => scriptTests.groupScriptTestFiles(...args);
 
-test('Windows CI distributes all existing script files once across the existing eight workers', async () => {
+test('Windows CI distributes all existing script files exactly once across complete shard sets', async () => {
   const expected = await scriptTests.discoverScriptTestFiles();
-  const shards = await Promise.all(Array.from({ length: 8 }, (_, index) =>
-    scriptTests.selectCiScriptShard({ index: index + 1, count: 8 })));
-  assert.ok(shards.every(files => files.length > 0));
-  assert.deepEqual(shards.flat().sort(), expected);
+  for (const count of [7, 8]) {
+    const shards = await Promise.all(Array.from({ length: count }, (_, index) =>
+      scriptTests.selectCiScriptShard({ index: index + 1, count })));
+    assert.ok(shards.every(files => files.length > 0));
+    assert.deepEqual(shards.flat().sort(), expected);
+  }
   await assert.rejects(scriptTests.selectCiScriptShard({ index: 9, count: 8 }), /SCRIPT_TEST_SCHEDULING_INVALID/u);
 });
 

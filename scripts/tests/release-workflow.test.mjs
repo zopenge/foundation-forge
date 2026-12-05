@@ -172,6 +172,33 @@ test('every CI producer and merger uses one exact Node patch instead of a floati
   }
 });
 
+test('Windows CI installs the pinned pnpm directly before restoring the existing dependency cache', async () => {
+  const workflow = await readWorkflow(ciWorkflowUrl);
+  const setup = './.github/actions/setup-windows-ci-pnpm';
+  for (const name of ['verify-windows', 'verify-gates', 'merge']) {
+    const { steps } = workflow.jobs[name];
+    const pnpm = steps.find(step => step.uses === setup);
+    assert.ok(pnpm, name);
+    assert.ok(steps.indexOf(pnpm) < steps.findIndex(step => step.uses === 'actions/setup-node@v6'), name);
+    assert.equal(steps.find(step => step.uses === 'actions/setup-node@v6').with.cache, 'pnpm');
+    if (name === 'verify-windows') assert.equal(steps.some(step => step.uses === 'pnpm/action-setup@v6'), false);
+    else {
+      assert.equal(pnpm.if, "matrix.os == 'windows-2025'");
+      assert.equal(steps.find(step => step.uses === 'pnpm/action-setup@v6').if, "matrix.os != 'windows-2025'");
+    }
+  }
+  const action = await readWorkflow(new URL('../../.github/actions/setup-windows-ci-pnpm/action.yml', import.meta.url));
+  assert.equal(action.runs.using, 'composite');
+  const [step] = action.runs.steps;
+  assert.equal(step.shell, 'pwsh');
+  assert.match(step.run, /packageManager/u);
+  assert.match(step.run, /npm install .*--ignore-scripts/u);
+  assert.match(step.run, /\$env:RUNNER_TEMP/u);
+  assert.match(step.run, /\$env:GITHUB_PATH/u);
+  assert.match(step.run, /npm_execpath=\$cli.+\$env:GITHUB_ENV/u);
+  assert.doesNotMatch(step.run, /npm config set|--global|NODE_AUTH_TOKEN/u);
+});
+
 test('keeps Node 24 and requires common gates plus complete per-platform coverage without App credentials', async () => {
   const [workflow, source] = await Promise.all([
     readWorkflow(ciWorkflowUrl),
@@ -199,11 +226,11 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
     < steps.findIndex(step => step.run === 'pnpm check:ci --coverage-shard ${{ matrix.shard }}/3'));
   const windows = workflow.jobs['verify-windows'];
   assert.equal(windows['runs-on'], 'windows-2025');
-  assert.deepEqual(windows.strategy.matrix.shard, [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.deepEqual(windows.strategy.matrix.shard, [1, 2, 3, 4, 5, 6, 7]);
   assert.equal(windows.strategy['fail-fast'], false);
   assert.equal(windows.steps.find(step => step.uses === 'actions/setup-node@v6').with['node-version'], '${{ env.FORGE_CI_NODE_VERSION }}');
   assert.ok(windows.steps.some(step => step.run === 'pnpm build'));
-  const windowsCoverage = windows.steps.find(step => step.run === 'pnpm check:ci --coverage-shard ${{ matrix.shard }}/8');
+  const windowsCoverage = windows.steps.find(step => step.run === 'pnpm check:ci --coverage-shard ${{ matrix.shard }}/7');
   assert.equal(windowsCoverage.env.FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS, '1');
   const upload = windows.steps.find(step => step.uses === 'actions/upload-artifact@v7');
   assert.equal(upload.with['if-no-files-found'], 'error');

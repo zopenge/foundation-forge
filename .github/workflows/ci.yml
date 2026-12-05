@@ -45,8 +45,11 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6
+        if: matrix.os != 'windows-2025'
         with:
           version: 10.33.2
+      - uses: ./.github/actions/setup-windows-ci-pnpm
+        if: matrix.os == 'windows-2025'
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ env.FORGE_CI_NODE_VERSION }}
@@ -132,12 +135,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 10.33.2
+      - uses: ./.github/actions/setup-windows-ci-pnpm
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ env.FORGE_CI_NODE_VERSION }}
@@ -145,7 +146,7 @@ jobs:
           registry-url: https://registry.npmjs.org
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      - run: pnpm check:ci --coverage-shard ${{ matrix.shard }}/8
+      - run: pnpm check:ci --coverage-shard ${{ matrix.shard }}/7
         env:
           FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1'
           FORGE_CI_REUSE_COVERAGE_BUILD: '1'
@@ -170,8 +171,11 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6
+        if: matrix.os != 'windows-2025'
         with:
           version: 10.33.2
+      - uses: ./.github/actions/setup-windows-ci-pnpm
+        if: matrix.os == 'windows-2025'
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ env.FORGE_CI_NODE_VERSION }}

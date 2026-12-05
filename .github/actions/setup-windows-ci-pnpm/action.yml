@@ -1,0 +1,21 @@
+name: Set up pnpm for Windows CI
+description: Install the repository's pinned pnpm directly in the hosted job's temporary directory
+runs:
+  using: composite
+  steps:
+    - shell: pwsh
+      run: |
+        $requested = node -p "require('./package.json').packageManager"
+        if ($LASTEXITCODE -ne 0 -or $requested -notmatch '^pnpm@([1-9]\d*\.\d+\.\d+)$') { throw 'CI_PNPM_PIN_REQUIRED' }
+        $version = $Matches[1]
+        $prefix = Join-Path $env:RUNNER_TEMP 'foundation-ci-pnpm'
+        $cache = Join-Path $prefix 'cache'
+        New-Item -ItemType Directory -Path $prefix | Out-Null
+        npm install --prefix $prefix --cache $cache --no-save --no-package-lock --ignore-scripts --no-audit --no-fund $requested
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $bin = Join-Path $prefix 'node_modules/.bin'
+        $cli = Join-Path $prefix 'node_modules/pnpm/bin/pnpm.cjs'
+        $installed = node $cli --version
+        if ($LASTEXITCODE -ne 0 -or $installed -ne $version) { throw 'CI_PNPM_VERSION_MISMATCH' }
+        $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+        "npm_execpath=$cli" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
