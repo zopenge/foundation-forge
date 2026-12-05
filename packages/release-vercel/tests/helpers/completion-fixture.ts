@@ -1,29 +1,35 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import type { ReleaseConfig, ReleaseTransport } from '../../src/contracts.js';
+import type { ReleaseTransport } from '../../src/contracts.js';
 import { ReleaseError } from '../../src/node/errors.js';
 import { managedFixture } from './managed-fixture.js';
 
+const completionPaths = (root: string) => ({
+  createCounter: resolve(root, 'creates.txt'), control: resolve(root, 'completion-mode.txt'),
+  proof: resolve(root, 'production-proof.json'), observations: resolve(root, 'completion-observations.jsonl'),
+});
+
 /** 真实独立 Git/checkout 与原 native runner；仅云 API 和部署 CLI 由受控边界提供。 */
 export async function completionFixture({ completion = true, mode = 'ok', jobTimeoutMs }: { completion?: boolean; mode?: string; jobTimeoutMs?: number } = {}) {
-  const value = await managedFixture();
+  const value = await managedFixture(({ root, config }) => {
+    if (config.source.mode !== 'managed-commit') throw new Error('managed source required');
+    const { control, proof, observations } = completionPaths(root);
+    return { ignorePrebuiltOutput: true, config: {
+      ...config, delivery: { mode: 'prebuilt', maxFiles: 100, maxBytes: 1_048_576,
+        versionAlias: { hostnameTemplate: 'fixture-{sha}.vercel.app' },
+        concurrencyControl: { mode: 'external-serialization', scope: 'fixture-project' },
+        admission: [{ command: 'node', args: ['-e', 'process.exit(0)'] }] },
+      source: { ...config.source, prepare: [{ command: 'node', args: ['-e',
+        'const f=require("node:fs");f.mkdirSync(".vercel/output/static",{recursive:true});f.writeFileSync(".vercel/output/config.json",JSON.stringify({version:3}));f.writeFileSync(".vercel/output/static/index.html","candidate");'] }] },
+      ...(completion ? { completion: { idempotent: true, jobs: [{ command: 'node',
+        args: [resolve(import.meta.dirname, '../../package-consumer/completion-job.mjs'), control, proof, observations],
+        ...(jobTimeoutMs === undefined ? {} : { timeoutMs: jobTimeoutMs }) }] } } : {}),
+    } };
+  });
   try {
-    if (value.config.source.mode !== 'managed-commit') throw new Error('managed source required');
-    const createCounter = resolve(value.root, 'creates.txt'), control = resolve(value.root, 'completion-mode.txt');
-    const proof = resolve(value.root, 'production-proof.json'), observations = resolve(value.root, 'completion-observations.jsonl');
-    const config: ReleaseConfig = { ...value.config, delivery: { mode: 'prebuilt', maxFiles: 100, maxBytes: 1_048_576,
-      versionAlias: { hostnameTemplate: 'fixture-{sha}.vercel.app' },
-      concurrencyControl: { mode: 'external-serialization', scope: 'fixture-project' },
-      admission: [{ command: 'node', args: ['-e', 'process.exit(0)'] }] },
-    source: { ...value.config.source, prepare: [{ command: 'node', args: ['-e',
-      'const f=require("node:fs");f.mkdirSync(".vercel/output/static",{recursive:true});f.writeFileSync(".vercel/output/config.json",JSON.stringify({version:3}));f.writeFileSync(".vercel/output/static/index.html","candidate");'] }] },
-    ...(completion ? { completion: { idempotent: true, jobs: [{ command: 'node',
-      args: [resolve(import.meta.dirname, '../../package-consumer/completion-job.mjs'), control, proof, observations],
-      ...(jobTimeoutMs === undefined ? {} : { timeoutMs: jobTimeoutMs }) }] } } : {}) };
+    const { createCounter, control, proof, observations } = completionPaths(value.root);
     await writeFile(control, mode);
-    await writeFile(resolve(value.cwd, '.gitignore'), 'tmp/\nstate/\nnode_modules/\n.vercel/\n');
-    await writeFile(resolve(value.cwd, 'release.config.json'), JSON.stringify(config));
-    const sha = value.commit(), trace: string[] = [];
+    const trace: string[] = [];
     const markers = new Map<string, Record<string, unknown>>(), versions = new Map<string, string>();
     const hooks: { marker?: (value: unknown) => unknown; promotion?: () => void; production?: () => Promise<void> } = {};
     let production: string | undefined, promotions = 0, assignments = 0;
@@ -63,7 +69,7 @@ export async function completionFixture({ completion = true, mode = 'ok', jobTim
         assign: async (id, hostname) => { assignments++; versions.set(hostname, id); return { alias: hostname, uid: 'fixtureAlias' }; },
       },
     };
-    return { ...value, config, sha, createCounter, control, proof, observations, transport, trace, hooks,
+    return { ...value, createCounter, control, proof, observations, transport, trace, hooks,
       counts: async () => ({ creates: Number(await readFile(createCounter, 'utf8')), promotions, assignments }),
       results: async (): Promise<Record<string, unknown>[]> => {
         const text = await readFile(observations, 'utf8').catch((error: unknown) => {

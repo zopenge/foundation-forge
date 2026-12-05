@@ -138,8 +138,8 @@ test('partial reruns keep earlier bytes and select the newest valid artifact for
   await assert.rejects(readCoverageShardArtifacts({ ...options, binding: current, expectedFiles: files }), /CI_SHARD_BLOB/u);
 });
 
-test('restores the selected first shard build only after every shard binds its bytes', async t => {
-  const { restoreCoverageBuild, stageCoverageBuild } = await import('../ci-coverage-build.mjs');
+test('verifies the newest prepared build and checks every shard against its restored bytes', async t => {
+  const { restorePreparedCoverageBuild, stagePreparedCoverageBuild } = await import('../ci-coverage-build.mjs');
   const { collectDistDigests } = await import('../check-fingerprint.mjs');
   const { persistCoverageShard, readCoverageShardArtifacts } = await import('../ci-coverage-shards.mjs');
   const repositoryRoot = fileURLToPath(new URL('../../', import.meta.url));
@@ -161,33 +161,38 @@ test('restores the selected first shard build only after every shard binds its b
   const producingPackages = [{ ...packages[0], packageRoot: producer }];
   const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
   const artifact = { repositoryRoot: root, directory };
+  const prepared = { repositoryRoot: root, directory: resolve(root, 'tmp/ci-build') };
   const dist = digest(await collectDistDigests(producingPackages));
   const saveShard = (index, attempt) => persistCoverageShard({ ...artifact, blob: Buffer.from(`shard-${index}`),
     part: { ...part(index), binding: { ...binding, dist, attempt } } });
-  const firstShard = await saveShard(1, '1');
+  await saveShard(1, '1');
   await saveShard(2, '2');
-  await stageCoverageBuild({ shardDirectory: firstShard, packages: producingPackages });
-  const stagedFile = resolve(firstShard, 'build/demo/dist/index.js');
-  const restore = () => restoreCoverageBuild({ repositoryRoot: root, directory, packages, attempt: '2',
-    verify: digests => readCoverageShardArtifacts({ ...artifact, binding: { ...binding, attempt: '2', dist: digest(digests) },
-      expectedFiles: files }) });
+  const stage = attempt => stagePreparedCoverageBuild({ ...prepared, packages: producingPackages, binding: { ...binding, dist, attempt } });
+  await stage('1');
+  await stage('2');
+  const latest = resolve(prepared.directory, 'build-attempt-2');
+  const stagedFile = resolve(latest, 'build/demo/dist/index.js');
+  const restore = () => restorePreparedCoverageBuild({ ...prepared, packages, attempt: '2',
+    bind: values => ({ ...binding, attempt: '2', dist: digest(values) }) });
   await writeFile(stagedFile, 'tampered');
   await assert.rejects(restore(), /CI_SHARD_INVALID/u);
   await assert.rejects(lstat(liveBuild), { code: 'ENOENT' });
   await writeFile(stagedFile, original);
-  const latest = await saveShard(1, '2');
-  await assert.rejects(restore(), { code: 'ENOENT' });
+  const manifest = resolve(latest, 'manifest.json');
+  const originalManifest = await readFile(manifest);
+  await unlink(manifest);
+  await assert.rejects(restore(), /CI_BUILD_ARTIFACT_INVALID/u);
   await assert.rejects(lstat(liveBuild), { code: 'ENOENT' });
-  await unlink(resolve(latest, 'blob.json'));
-  await unlink(resolve(latest, 'manifest.json'));
-  await rmdir(latest);
+  await writeFile(manifest, originalManifest, { flag: 'wx' });
   await mkdir(liveBuild);
   await writeFile(liveFile, 'existing');
   await assert.rejects(restore(), /CI_BUILD_ARTIFACT_INVALID/u);
   assert.equal(await readFile(liveFile, 'utf8'), 'existing');
   await unlink(liveFile);
   await rmdir(liveBuild);
-  const evidence = await restore();
+  await restore();
+  const evidence = await readCoverageShardArtifacts({ ...artifact,
+    binding: { ...binding, attempt: '2', dist: digest(await collectDistDigests(packages)) }, expectedFiles: files });
   assert.deepEqual(evidence.expected, { files, passed: 2, skipped: 0 });
   assert.equal(await readFile(liveFile, 'utf8'), original);
 });

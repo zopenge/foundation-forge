@@ -7,7 +7,7 @@ import { collectDistDigests, collectWorkspaceFingerprint } from './check-fingerp
 import { runFullCheck } from './check-full.mjs';
 import { openCheckCancellation } from './check-cancellation.mjs';
 import { coverageShardDirectoryName, parseCoverageShard, persistCoverageShard, readCoverageShardArtifacts } from './ci-coverage-shards.mjs';
-import { restoreCoverageBuild, restorePreparedCoverageBuild, stageCoverageBuild, stagePreparedCoverageBuild } from './ci-coverage-build.mjs';
+import { restorePreparedCoverageBuild, stagePreparedCoverageBuild } from './ci-coverage-build.mjs';
 import { discoverScriptTestFiles, runScriptTestSuite, selectCiScriptShard } from './run-script-tests.mjs';
 import { runWorkspaceCoverageBatch, mergeWorkspaceCoverage } from './run-workspace-coverage-batch.mjs';
 import { discoverPackageTestFiles } from './run-workspace-coverage.mjs';
@@ -23,7 +23,7 @@ const hostedActions = () => process.env.GITHUB_ACTIONS === 'true'
 const coverageCommands = new Set(['coverage-shard', 'merge', 'stage-build', 'restore-build']);
 
 export function ciWorkerLimit(kind, { workers = testWorkerLimit(), platform = process.platform, hosted = hostedActions() } = {}) {
-  if (workers === 1 || (workers === 2 && hosted && platform === 'linux' && coverageCommands.has(kind))) return workers;
+  if (workers === 1 || (workers === 2 && hosted && ['linux', 'win32'].includes(platform) && coverageCommands.has(kind))) return workers;
   throw new Error('CI_WORKER_BUDGET');
 }
 
@@ -62,7 +62,6 @@ export async function runCiCheck(args, signal) {
   const model = await discoverWorkspacePackageModel({ repositoryRoot });
   const before = await collectWorkspaceFingerprint(repositoryRoot);
   const distributed = hostedActions() && process.platform === 'win32' && process.env.FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS === '1';
-  const reuseBuild = hostedActions() && process.env.FORGE_CI_REUSE_COVERAGE_BUILD === '1';
   if (command.kind === 'stage-build' || command.kind === 'restore-build') {
     if (!hostedActions()) throw new Error('CI_BUILD_HOST_REQUIRED');
     const directory = resolve(repositoryRoot, command.directory), packages = model.packages;
@@ -121,11 +120,7 @@ export async function runCiCheck(args, signal) {
       environmentDigest: before.environmentDigest,
     };
     signal?.throwIfAborted();
-    const shardDirectory = await persistCoverageShard({ repositoryRoot, directory, blob, part });
-    signal?.throwIfAborted();
-    if (command.kind === 'coverage-shard' && shard.index === 1 && reuseBuild) {
-      await stageCoverageBuild({ shardDirectory, packages: model.packages, signal });
-    }
+    await persistCoverageShard({ repositoryRoot, directory, blob, part });
     signal?.throwIfAborted();
     process.stdout.write(`CI coverage shard ${command.shard} completed; full evidence requires merge.\n`);
     return;
@@ -135,12 +130,8 @@ export async function runCiCheck(args, signal) {
     .map(file => repoPath(resolve(value.packageRoot, file)))))).flat();
   const expectedScripts = distributed ? (await discoverScriptTestFiles()).map(repoPath) : undefined;
   const directory = resolve(repositoryRoot, command.directory);
-  const verify = async dist => readCoverageShardArtifacts({ repositoryRoot, directory,
-    binding: await binding(model, before, dist), expectedFiles, expectedScripts });
-  const artifacts = reuseBuild
-    ? await restoreCoverageBuild({ repositoryRoot, directory, packages: model.packages,
-      attempt: process.env.GITHUB_RUN_ATTEMPT, verify, signal })
-    : await verify();
+  const artifacts = await readCoverageShardArtifacts({ repositoryRoot, directory,
+    binding: await binding(model, before), expectedFiles, expectedScripts });
   signal?.throwIfAborted();
   const context = await createTestRunContext({ packages: model.packages, workers: 1, signal });
   const failures = [];

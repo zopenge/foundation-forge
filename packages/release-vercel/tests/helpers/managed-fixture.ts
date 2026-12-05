@@ -6,7 +6,9 @@ import { git, prepareManagedFixtureHistory } from './managed-fixture-git.js';
 import { ensureTestTemporaryDirectory } from '../../../../scripts/test-temporary-directory.mjs';
 
 export { git } from './managed-fixture-git.js';
-export async function managedFixture() {
+type ConfigureCandidate = (fixture: { root: string; config: ReleaseConfig }) => { config: ReleaseConfig; ignorePrebuiltOutput?: boolean };
+
+export async function managedFixture(configureCandidate?: ConfigureCandidate) {
   const repositoryRoot = resolve(import.meta.dirname, '../../../..');
   const repositoryTemporary = await ensureTestTemporaryDirectory(repositoryRoot, resolve(repositoryRoot, 'tmp'));
   const ownedTemporary = process.env.FORGE_CHECK_JOB_TEMP;
@@ -35,7 +37,7 @@ export async function managedFixture() {
   };
   try {
     await mkdir(cwd);
-    const config: ReleaseConfig = {
+    const baseConfig: ReleaseConfig = {
       schemaVersion: 2, source: { mode: 'managed-commit', slotPath: 'state/release-slot', maxBytes: 2 ** 31,
         minFreeBytes: 5 * 2 ** 30, sampleIntervalMs: 250, install: { packageManager: 'pnpm' }, prepare: [] },
       git: { remote: 'origin', repository: remote, developmentBranch: 'dev', releaseBranch: 'main' },
@@ -45,13 +47,20 @@ export async function managedFixture() {
       buildInfo: { path: '/build-info.json', revisionField: 'revision' },
       limits: { commandMs: 15_000, deploymentMs: 1000, pollMs: 20, requestMs: 1000, maxOutputBytes: 4096 },
     };
-    await writeFile(resolve(cwd, '.gitignore'), 'tmp/\nstate/\nnode_modules/\n');
+    const baseIgnore = 'tmp/\nstate/\nnode_modules/\n';
+    await writeFile(resolve(cwd, '.gitignore'), baseIgnore);
     await writeFile(resolve(cwd, 'package.json'), JSON.stringify({ name: 'managed-fixture', private: true, packageManager: 'pnpm@10.33.2' }));
     await writeFile(resolve(cwd, 'pnpm-workspace.yaml'), 'packages: []\n');
     await writeFile(resolve(cwd, 'pnpm-lock.yaml'), "lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\nimporters:\n\n  .: {}\n");
-    await writeFile(resolve(cwd, 'release.config.json'), JSON.stringify(config));
+    await writeFile(resolve(cwd, 'release.config.json'), JSON.stringify(baseConfig));
     await writeFile(resolve(cwd, 'source.txt'), 'initial\n');
-    const { initial, sha } = await prepareManagedFixtureHistory(root, cwd, remote);
+    const candidate = configureCandidate?.({ root, config: baseConfig });
+    const config = candidate?.config ?? baseConfig;
+    const { initial, sha } = await prepareManagedFixtureHistory(root, cwd, remote, {
+      'source.txt': 'candidate\n',
+      ...(candidate ? { 'release.config.json': JSON.stringify(config) } : {}),
+      ...(candidate?.ignorePrebuiltOutput ? { '.gitignore': `${baseIgnore}.vercel/\n` } : {}),
+    });
     const commit = () => { git(cwd, 'add', '-u'); git(cwd, 'commit', '-m', 'candidate'); return git(cwd, 'rev-parse', 'HEAD'); };
     const execution = createManagedExecution(cwd, config, undefined, []);
     return { root, cwd, remote, config, initial, sha, commit, execution,

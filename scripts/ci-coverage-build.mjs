@@ -2,7 +2,7 @@ import { cp, lstat, mkdir, readFile, readdir, realpath, rename, writeFile } from
 import { basename, dirname, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { collectDistDigests } from './check-fingerprint.mjs';
-import { assertCoverageBinding, coverageShardDirectoryName } from './ci-coverage-shards.mjs';
+import { assertCoverageBinding } from './ci-coverage-shards.mjs';
 import { ensureTestTemporaryDirectory } from './test-temporary-directory.mjs';
 
 const invalidBuild = () => new Error('CI_BUILD_ARTIFACT_INVALID');
@@ -24,8 +24,7 @@ async function assertPlainBuild(directory) {
   }
 }
 
-export async function stageCoverageBuild({ shardDirectory, packages, signal }) {
-  const directory = resolve(shardDirectory, 'build');
+async function stageCoverageBuild({ directory, packages, signal }) {
   await mkdir(directory);
   for (const { packageRoot } of packages) {
     signal?.throwIfAborted();
@@ -35,30 +34,13 @@ export async function stageCoverageBuild({ shardDirectory, packages, signal }) {
   }
 }
 
-/** 复用第一片的构建。全部分片收据先核对摘要，再允许汇总加载产物。 */
-export async function restoreCoverageBuild({ repositoryRoot, directory, packages, attempt, verify, signal }) {
-  signal?.throwIfAborted();
-  const current = attemptNumber(attempt);
-  await lstat(directory);
-  const root = await ensureTestTemporaryDirectory(repositoryRoot, directory);
-  const attempts = (await readdir(root)).flatMap(name => {
-    const match = /^part-1-attempt-([1-9]\d*)$/u.exec(name);
-    return match ? [attemptNumber(match[1])] : [];
-  });
-  const newest = Math.max(...attempts);
-  if (attempts.length === 0 || newest > current) throw invalidBuild();
-  const firstShard = resolve(root, coverageShardDirectoryName(1, String(newest)));
-  await assertDirectory(firstShard);
-  return restoreBuildSnapshot({ repositoryRoot, snapshot: resolve(firstShard, 'build'), packages, verify, signal });
-}
-
 export async function stagePreparedCoverageBuild({ repositoryRoot, directory, packages, binding, signal }) {
   signal?.throwIfAborted();
   const name = `build-attempt-${attemptNumber(binding.attempt)}`;
   assertCoverageBinding(binding, binding);
   const root = await ensureTestTemporaryDirectory(repositoryRoot, directory), prepared = resolve(root, name);
   await mkdir(prepared);
-  await stageCoverageBuild({ shardDirectory: prepared, packages, signal });
+  await stageCoverageBuild({ directory: resolve(prepared, 'build'), packages, signal });
   signal?.throwIfAborted();
   const manifest = { kind: 'ci-coverage-build', schemaVersion: 1, binding };
   await writeFile(resolve(prepared, 'manifest.json'), `${JSON.stringify(manifest)}\n`, { flag: 'wx' });
@@ -107,12 +89,11 @@ async function restoreBuildSnapshot({ repositoryRoot, snapshot, packages, verify
     return { ...item, packageRoot };
   }));
   const digests = await collectDistDigests(inputs);
-  const evidence = await verify(digests);
+  await verify(digests);
   signal?.throwIfAborted();
   for (const [index, item] of inputs.entries()) {
     await rename(resolve(item.packageRoot, 'dist'), resolve(packages[index].packageRoot, 'dist'));
   }
   if (!isDeepStrictEqual(await collectDistDigests(packages), digests)) throw invalidBuild();
   signal?.throwIfAborted();
-  return evidence;
 }

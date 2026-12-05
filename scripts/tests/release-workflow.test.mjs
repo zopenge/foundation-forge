@@ -54,16 +54,10 @@ test('a cancelled CI budget probe waits for its actual child close before reject
   } finally { controller.abort(); await closure; await observed; }
 });
 
-test('CI worker selections reach the real repository budget and keep Windows reservations serial', async t => {
+test('CI worker selections reach the real repository budget and keep common gates serial', async t => {
   const workflow = await readWorkflow(ciWorkflowUrl);
-  for (const [job, expected, platform] of [['build-linux', 2], ['verify', 2], ['verify-windows', 1], ['verify-gates', 1],
-    ['merge', 1, 'windows-2025'], ['merge', 2, 'ubuntu-24.04']]) {
+  for (const [job, expected] of [['build-coverage', 2], ['verify', 2], ['verify-windows', 2], ['verify-gates', 1], ['merge', 2]]) {
     const selected = { ...workflow.jobs[job].env };
-    if (platform) {
-      const choice = selected.FORGE_CHECK_TEST_WORKERS.match(/^\$\{\{ matrix\.os == 'ubuntu-24\.04' && '([12])' \|\| '([12])' \}\}$/u);
-      assert.ok(choice, 'merge bindings must select the explicit platform budget');
-      selected.FORGE_CHECK_TEST_WORKERS = choice[platform === 'ubuntu-24.04' ? 1 : 2];
-    }
     // 在独立子进程中清除外层测试的预算注入，重现 Actions 根命令的实际环境。
     const { completion } = startWorkflowProbe(['--input-type=module', '-e', `
       import {setImmediate} from 'node:timers/promises';
@@ -216,14 +210,15 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
   assert.deepEqual(workflow.jobs.verify.strategy.matrix.os, ['ubuntu-24.04']);
   assert.deepEqual(workflow.jobs.verify.strategy.matrix.shard, [1, 2]);
   assert.equal(workflow.jobs.verify.strategy.matrix.include, undefined);
-  assert.deepEqual(workflow.jobs.verify.needs, ['build-linux']);
-  const builder = workflow.jobs['build-linux'];
-  assert.equal(builder['runs-on'], 'ubuntu-24.04');
+  assert.deepEqual(workflow.jobs.verify.needs, ['build-coverage']);
+  const builder = workflow.jobs['build-coverage'];
+  assert.equal(builder['runs-on'], '${{ matrix.os }}');
+  assert.deepEqual(builder.strategy.matrix.os, ['ubuntu-24.04', 'windows-2025']);
   const stage = builder.steps.find(step => step.run === 'pnpm check:ci --stage-build tmp/ci-build');
   const share = builder.steps.find(step => step.uses === 'actions/upload-artifact@v7');
   assert.ok(builder.steps.findIndex(step => step.run === 'pnpm build') < builder.steps.indexOf(stage));
   assert.ok(builder.steps.indexOf(stage) < builder.steps.indexOf(share));
-  assert.equal(share.with.name, 'ubuntu-24.04-ci-build-${{ github.run_attempt }}');
+  assert.equal(share.with.name, '${{ matrix.os }}-ci-build-${{ github.run_attempt }}');
   assert.equal(share.with['retention-days'], 1);
   const steps = workflow.jobs.verify.steps;
   assert.ok(steps.some((step) => step.run === 'pnpm install --frozen-lockfile'));
@@ -232,12 +227,18 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
     < steps.findIndex(step => step.run === 'pnpm check:ci --coverage-shard ${{ matrix.shard }}/2'));
   const windows = workflow.jobs['verify-windows'];
   assert.equal(windows['runs-on'], 'windows-2025');
-  assert.deepEqual(windows.strategy.matrix.shard, [1, 2, 3, 4, 5, 6, 7]);
+  assert.deepEqual(windows.needs, ['build-coverage']);
+  assert.deepEqual(windows.strategy.matrix.shard, [1, 2, 3, 4, 5]);
   assert.equal(windows.strategy['fail-fast'], false);
   assert.equal(windows.steps.find(step => step.uses === 'actions/setup-node@v6').with['node-version'], '${{ env.FORGE_CI_NODE_VERSION }}');
-  assert.ok(windows.steps.some(step => step.run === 'pnpm build'));
-  const windowsCoverage = windows.steps.find(step => step.run === 'pnpm check:ci --coverage-shard ${{ matrix.shard }}/7');
+  assert.equal(windows.steps.some(step => step.run === 'pnpm build'), false);
+  const windowsCoverage = windows.steps.find(step => step.run === 'pnpm check:ci --coverage-shard ${{ matrix.shard }}/5');
   assert.equal(windowsCoverage.env.FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS, '1');
+  const windowsRestore = windows.steps.find(step => step.run === 'pnpm check:ci --restore-build tmp/ci-build');
+  const windowsBuild = windows.steps.find(step => step.uses === 'actions/download-artifact@v8' && step.with.path === 'tmp/ci-build');
+  assert.equal(windowsBuild.with.pattern, 'windows-2025-ci-build-*');
+  assert.ok(windows.steps.indexOf(windowsBuild) < windows.steps.indexOf(windowsRestore));
+  assert.ok(windows.steps.indexOf(windowsRestore) < windows.steps.indexOf(windowsCoverage));
   const upload = windows.steps.find(step => step.uses === 'actions/upload-artifact@v7');
   assert.equal(upload.with['if-no-files-found'], 'error');
   assert.equal(upload.with['include-hidden-files'], true);
@@ -257,9 +258,11 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
   const combine = merge.steps.find(step => step.run === 'pnpm check:ci --merge tmp/ci-shards');
   assert.equal(combine.if, undefined);
   assert.equal(combine.env.FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS, windowsOptIn);
-  assert.equal(combine.env.FORGE_CI_REUSE_COVERAGE_BUILD, windowsOptIn);
-  assert.equal(merge.steps.find(step => step.run === 'pnpm check:ci --restore-build tmp/ci-build').if, "matrix.os == 'ubuntu-24.04'");
-  assert.equal(windowsCoverage.env.FORGE_CI_REUSE_COVERAGE_BUILD, '1');
+  assert.equal(merge.steps.find(step => step.run === 'pnpm check:ci --restore-build tmp/ci-build').if, undefined);
+  const mergeBuild = merge.steps.find(step => step.uses === 'actions/download-artifact@v8' && step.with.path === 'tmp/ci-build');
+  assert.equal(mergeBuild.with.pattern, '${{ matrix.os }}-ci-build-*');
+  assert.ok(merge.steps.indexOf(mergeBuild) < merge.steps.findIndex(step => step.run === 'pnpm check:ci --restore-build tmp/ci-build'));
+  assert.doesNotMatch(source, /FORGE_CI_REUSE_COVERAGE_BUILD/u);
   const download = merge.steps.find(step => step.uses === 'actions/download-artifact@v8' && step.with.path === 'tmp/ci-shards');
   assert.equal(download.with.pattern, '${{ matrix.os }}-coverage-*');
   for (const key of ['run-id', 'repository', 'github-token']) assert.equal(download.with[key], undefined);

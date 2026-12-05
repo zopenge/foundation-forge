@@ -1,4 +1,4 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { afterEach, vi } from 'vitest';
 import type { ReleaseConfig, ReleaseTransport } from '../../src/contracts.js';
@@ -32,18 +32,20 @@ export function cacheFixtureManagementQueries(root: string) {
 }
 async function fixture(withAlias = false, acceptance?: ReleaseConfig['acceptance'], completion?: ReleaseConfig['completion'],
   limits?: Pick<ReleaseConfig['limits'], 'deploymentMs'>) {
-  const value = await managedFixture(); owned.push(value);
-  if (value.config.source.mode !== 'managed-commit') throw new Error('managed source required');
-  const config = { ...value.config, acceptance: acceptance ?? value.config.acceptance, ...(completion ? { completion } : {}),
-    limits: { ...value.config.limits, ...limits },
-    delivery: { mode: 'prebuilt', maxFiles: 100, maxBytes: 1_048_576,
-    ...(withAlias ? { versionAlias: { hostnameTemplate: 'fixture-{sha}.vercel.app' } } : {}),
-    concurrencyControl: { mode: 'external-serialization', scope: 'fixture-project' },
-    admission: [{ command: 'node', args: ['-e', 'process.exit(0)'] }] },
-  source: { ...value.config.source, prepare: [{ command: 'node', args: ['-e',
-    'const f=require("node:fs");f.mkdirSync(".vercel/output/static",{recursive:true});f.writeFileSync(".vercel/output/config.json",JSON.stringify({version:3}));f.writeFileSync(".vercel/output/static/index.html","candidate");'] }] } };
-  await writeFile(resolve(value.cwd, 'release.config.json'), JSON.stringify(config));
-  await writeFile(resolve(value.cwd, '.gitignore'), 'tmp/\nstate/\nnode_modules/\n.vercel/\n'); const sha = value.commit();
+  const value = await managedFixture(({ config }) => {
+    if (config.source.mode !== 'managed-commit') throw new Error('managed source required');
+    return { ignorePrebuiltOutput: true, config: {
+      ...config, acceptance: acceptance ?? config.acceptance, ...(completion ? { completion } : {}),
+      limits: { ...config.limits, ...limits },
+      delivery: { mode: 'prebuilt', maxFiles: 100, maxBytes: 1_048_576,
+        ...(withAlias ? { versionAlias: { hostnameTemplate: 'fixture-{sha}.vercel.app' } } : {}),
+        concurrencyControl: { mode: 'external-serialization', scope: 'fixture-project' },
+        admission: [{ command: 'node', args: ['-e', 'process.exit(0)'] }] },
+      source: { ...config.source, prepare: [{ command: 'node', args: ['-e',
+        'const f=require("node:fs");f.mkdirSync(".vercel/output/static",{recursive:true});f.writeFileSync(".vercel/output/config.json",JSON.stringify({version:3}));f.writeFileSync(".vercel/output/static/index.html","candidate");'] }] },
+    } };
+  });
+  owned.push(value);
   boundary.counter = resolve(value.root, 'create-count.txt');
   let aliased: string | undefined, promotions = 0, assignments = 0; const paths: string[] = [];
   const versionBindings = new Map<string, string>();
@@ -85,7 +87,7 @@ async function fixture(withAlias = false, acceptance?: ReleaseConfig['acceptance
         return { alias: hostname, uid: 'fixtureAlias' }; },
     } } : {}),
   };
-  return { ...value, sha, transport, hooks, paths, promotions: () => promotions,
+  return { ...value, transport, hooks, paths, promotions: () => promotions,
     assignments: () => assignments, versionBindings,
     creates: async () => Number(await readFile(boundary.counter, 'utf8')) };
 }

@@ -19,17 +19,19 @@ test('CI can run common gates once and explicitly partial coverage on independen
     assert.throws(() => parseCiCheckArguments(args), /CI_/u);
 });
 
-test('the two-worker budget belongs only to hosted Linux coverage and its build evidence', async () => {
+test('the two-worker budget belongs only to hosted coverage and its build evidence', async () => {
   const { ciWorkerLimit } = await import('../check-ci.mjs');
   const hostedLinux = { hosted: true, platform: 'linux', workers: 2 };
   for (const kind of ['coverage-shard', 'stage-build', 'restore-build', 'merge']) {
     assert.equal(ciWorkerLimit(kind, hostedLinux), 2);
-    assert.throws(() => ciWorkerLimit(kind, { ...hostedLinux, platform: 'win32' }), /CI_WORKER_BUDGET/u);
+    assert.equal(ciWorkerLimit(kind, { ...hostedLinux, platform: 'win32' }), 2);
+    assert.throws(() => ciWorkerLimit(kind, { ...hostedLinux, platform: 'darwin' }), /CI_WORKER_BUDGET/u);
     assert.throws(() => ciWorkerLimit(kind, { ...hostedLinux, hosted: false }), /CI_WORKER_BUDGET/u);
     assert.throws(() => ciWorkerLimit(kind, { ...hostedLinux, workers: 4 }), /CI_WORKER_BUDGET/u);
   }
   for (const kind of ['gates', 'shard']) {
     assert.throws(() => ciWorkerLimit(kind, hostedLinux), /CI_WORKER_BUDGET/u);
+    assert.throws(() => ciWorkerLimit(kind, { ...hostedLinux, platform: 'win32' }), /CI_WORKER_BUDGET/u);
     assert.equal(ciWorkerLimit(kind, { ...hostedLinux, workers: 1 }), 1);
   }
 });

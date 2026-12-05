@@ -9,6 +9,22 @@ import { git, managedFixture } from './helpers/managed-fixture.js';
 import { publicationComponentSession } from './helpers/component-session.js';
 import { installReadQueryComponentExecution } from './helpers/component-command-runtime.mjs';
 
+it('prepares fixture-specific candidate files in one commit and retains the real remote baseline', async () => {
+  const f = await managedFixture(({ config }) => ({ config: { ...config, acceptance: [] }, ignorePrebuiltOutput: true }));
+  try {
+    expect(git(f.cwd, 'rev-list', '--count', `${f.initial}..${f.sha}`)).toBe('1');
+    expect(git(f.cwd, 'rev-parse', 'HEAD')).toBe(f.sha);
+    expect(git(f.cwd, 'status', '--porcelain')).toBe('');
+    expect(f.config.acceptance).toEqual([]);
+    expect(JSON.parse(git(f.cwd, 'show', `${f.sha}:release.config.json`))).toEqual(f.config);
+    expect(JSON.parse(git(f.cwd, 'show', `${f.initial}:release.config.json`)).acceptance).toHaveLength(1);
+    expect(git(f.cwd, 'show', `${f.sha}:.gitignore`)).toContain('.vercel/');
+    expect(git(f.cwd, 'show', `${f.initial}:.gitignore`)).not.toContain('.vercel/');
+    expect(f.ref('dev')).toBe(f.initial);
+    expect(f.ref('main')).toBe(f.initial);
+  } finally { await f.dispose(); }
+});
+
 it.each(['session', 'worker', 'worker with read-only checkout status'])('keeps mutations, unknown Git commands and application commands managed in the %s component boundary', async mode => {
   const f = await managedFixture(); let release: (() => Promise<void>) | undefined;
   let restoreComponent: (() => void) | undefined;

@@ -51,7 +51,8 @@ export async function createUnifiedVitestBudgetConfig({ packages, repositoryRoot
     setupFiles: [fileURLToPath(new URL('./vitest-package-setup.mjs', import.meta.url))] };
   const parallel = { ...shared, include, maxWorkers: workers, fileParallelism: workers > 1 };
   // 同一个覆盖率进程先排空普通文件，再用一个 worker 运行依赖原生 Windows 进程的场景。
-  const projects = platform === 'win32' && workers > 1 && !shardMode && serialFiles.length
+  // 合并按 blob 的项目名归集，因此单 worker 的 CI 汇总也加载相同的项目布局。
+  const projects = platform === 'win32' && (workers > 1 || shardMode) && serialFiles.length
     ? [{ root: repositoryRoot, cacheDir: resolve(jobRoot, 'cache', 'parallel'), test: { ...parallel, name: 'workspace',
         exclude: [...defaultExclude, ...serialFiles], sequence: { groupOrder: 0 } } },
       { root: repositoryRoot, cacheDir: resolve(jobRoot, 'cache', 'windows-serial'), test: { ...shared, name: 'windows-serial',

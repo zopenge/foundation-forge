@@ -30,7 +30,7 @@ test('real isolated Vitest shards retain branch coverage across a partial rerun'
   context = await createTestRunContext({ packages: model.packages, workers: 1, signal: t.signal });
   const packageRoot = resolve(root, 'fixture');
   const packages = [{ name: 'ci-shard-fixture', packageRoot, verification: { coverageWorkers: 1,
-    coverageShardWeights: { 'tests/positive.test.ts': 900 } },
+    coverageShardWeights: { 'tests/positive.test.ts': 900 }, windowsSerialCoverageTests: ['tests/negative.test.ts'] },
     manifest: { scripts: { 'test:coverage': 'vitest run --coverage' } } }];
   const configPath = resolve(root, 'fixture.config.mjs');
   const adapt = current => ({ ...current, run: spec => {
@@ -52,12 +52,13 @@ it(${JSON.stringify(name)}, () => expect(sign(${argument})).toBe(${JSON.stringif
 import { createUnifiedVitestBudgetConfig } from ${JSON.stringify(new URL('../vitest-unified-budget-config.mjs', import.meta.url).href)};
 export default configEnv => createUnifiedVitestBudgetConfig({ repositoryRoot: ${JSON.stringify(repositoryRoot)},
 packages: ${JSON.stringify(packages.map(value => ({ packageRoot: value.packageRoot, verification: value.verification })))},
-jobRoot: process.env.FORGE_CHECK_JOB_ROOT, workers: 1, configEnv,
+jobRoot: process.env.FORGE_CHECK_JOB_ROOT, workers: 1, platform: 'win32', configEnv,
 load: async () => ({ root: ${JSON.stringify(packageRoot)}, test: { testTimeout: 5000,
 coverage: { provider: 'v8', reporter: ['json'], reportsDirectory: resolve(process.env.FORGE_CHECK_JOB_ROOT, 'coverage') } } }) });
 `);
     const one = await runWorkspaceCoverageBatch({ packages, context: adapted, shard: '1/2' });
     const two = await runWorkspaceCoverageBatch({ packages, context: adapted, shard: '2/2' });
+    assert.match(await readFile(two.blobPath, 'utf8'), /windows-serial/u);
     const originalAudit = await context.finalize();
     context = await createTestRunContext({ packages: model.packages, workers: 1, signal: t.signal });
     const repeated = await runWorkspaceCoverageBatch({ packages, context: adapt(context), shard: '1/2' });
