@@ -20,9 +20,6 @@ export async function createUnifiedVitestBudgetConfig({ packages, repositoryRoot
     if (!relative(value.packageRoot, other.packageRoot) || inside(value.packageRoot, other.packageRoot) || inside(other.packageRoot, value.packageRoot)) throw unsupported();
   }
   if (env.VITEST_MAX_WORKERS !== undefined && (!Reflect.deleteProperty(env, 'VITEST_MAX_WORKERS') || env.VITEST_MAX_WORKERS !== undefined)) throw unsupported();
-  const shardMode = env.FORGE_CHECK_COVERAGE_SHARD === '1';
-  const fullOrder = env.FORGE_CHECK_COVERAGE_FULL_ORDER === '1';
-  const serialWindowsCoverage = platform === 'win32' && (workers > 1 || shardMode);
   const settings = [], include = [], coverageInclude = [], serialFiles = [];
   for (const [index, value] of packages.entries()) {
     if (Math.min(workers, value.verification?.coverageWorkers ?? workers) !== workers) throw unsupported();
@@ -41,25 +38,23 @@ export async function createUnifiedVitestBudgetConfig({ packages, repositoryRoot
     const prefix = relative(repositoryRoot, value.packageRoot).replaceAll('\\', '/');
     include.push(...defaultInclude.map(pattern => `${prefix}/${pattern}`));
     coverageInclude.push(`${prefix}/src/**/*.ts`);
-    if (serialWindowsCoverage) serialFiles.push(...(value.verification?.windowsSerialCoverageTests ?? []).map(path => `${prefix}/${path}`));
+    serialFiles.push(...(value.verification?.windowsSerialCoverageTests ?? []).map(path => `${prefix}/${path}`));
   }
+  const shardMode = env.FORGE_CHECK_COVERAGE_SHARD === '1';
+  const fullOrder = env.FORGE_CHECK_COVERAGE_FULL_ORDER === '1';
   const sequencer = shardMode || fullOrder ? (await import('./vitest-shard-sequencer.mjs')).default : undefined;
   const weights = Object.fromEntries(packages.flatMap(value => Object.entries(value.verification?.coverageShardWeights ?? {})
     .map(([path, weight]) => [resolve(value.packageRoot, path), weight])));
   // 合并按 blob 的项目名归集，因此单 worker 的 CI 汇总也加载相同的项目布局。
-  const serialProject = serialFiles.length ? 'windows-serial' : undefined;
-  const concurrentShard = shardMode && platform === 'win32' && env.FORGE_CHECK_COVERAGE_CONCURRENT_SHARD !== undefined
-    ? Number(env.FORGE_CHECK_COVERAGE_CONCURRENT_SHARD) : undefined;
+  const serialProject = platform === 'win32' && (workers > 1 || shardMode) && serialFiles.length ? 'windows-serial' : undefined;
   const provide = { forgePackageSettings: settings, ...(shardMode || fullOrder ? { forgeCoverageShardWeights: weights } : {}),
     ...(shardMode && platform === 'win32' && workers > 1 ? { forgeCoverageShardOrder: true,
-      forgeCoverageExclusiveProject: serialProject,
-      forgeCoverageShardWorkers: testWorkerLimit(env.FORGE_CHECK_COVERAGE_PARTITION_WORKERS ?? workers),
-      ...(concurrentShard === undefined ? {} : { forgeCoverageConcurrentShard: concurrentShard }) } : {}),
+      forgeCoverageExclusiveProject: serialProject, forgeCoverageShardWorkers: workers } : {}),
     ...(fullOrder ? { forgeCoverageFullOrder: true } : {}) };
   const shared = { pool: createHiddenVitestPool({ workers, exclusiveProject: serialProject }), isolate: true, bail: 1, provide,
     setupFiles: [fileURLToPath(new URL('./vitest-package-setup.mjs', import.meta.url))] };
   const parallel = { ...shared, include, maxWorkers: workers, fileParallelism: workers > 1 };
-  // 独占项目在普通 worker 的进程关闭后单路运行。
+  // 同一个覆盖率进程先排空普通文件，再用一个 worker 运行依赖原生 Windows 进程的场景。
   const projects = serialProject
     ? [{ root: repositoryRoot, cacheDir: resolve(jobRoot, 'cache', 'parallel'), test: { ...parallel, name: 'workspace',
         exclude: [...defaultExclude, ...serialFiles], sequence: { groupOrder: 0 } } },

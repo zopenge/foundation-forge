@@ -53,12 +53,6 @@ async function finishCoverageContext(context, own, failures) {
 }
 
 async function publishWorkspaceCoverage(selected, context, logRoot, result, workers = context.budget.limit) {
-    const files = result.testResults.map(value => resolve(value.name)).sort();
-    const allFiles = (await Promise.all(selected.map(async value => (await discoverPackageTestFiles(value.packageRoot))
-      .map(file => resolve(value.packageRoot, file))))).flat().sort();
-    if (new Set(files).size !== files.length || JSON.stringify(files) !== JSON.stringify(allFiles)) {
-      throw new Error('WORKSPACE_COVERAGE_FILES');
-    }
     const rows = partitionWorkspaceReports(selected,
       JSON.parse(await readFile(resolve(logRoot, 'coverage/coverage-final.json'), 'utf8')), result);
     const require = createRequire(import.meta.resolve('@vitest/coverage-v8/package.json'));
@@ -77,8 +71,7 @@ async function publishWorkspaceCoverage(selected, context, logRoot, result, work
     await publishCoverageReports({ reports: outputs, root: context.root, summary });
 }
 
-export async function runWorkspaceCoverageBatch({ packages, context, signal, shard, concurrentShard,
-  workers = context?.budget.limit ?? testWorkerLimit() } = {}) {
+export async function runWorkspaceCoverageBatch({ packages, context, signal, shard, workers = context?.budget.limit ?? testWorkerLimit() } = {}) {
   workers = testWorkerLimit(workers);
   if (context && workers > context.budget.limit) throw new Error('WORKSPACE_COVERAGE_WORKERS');
   const selection = shard === undefined ? undefined : parseCoverageShard(shard);
@@ -95,8 +88,6 @@ export async function runWorkspaceCoverageBatch({ packages, context, signal, sha
     await context.run({ name: 'workspace coverage', workers, command: process.execPath,
       args,
       cwd: repositoryRoot, logRoot, env: { ...process.env, FORGE_CHECK_COVERAGE_SHARD: selection ? '1' : undefined,
-        FORGE_CHECK_COVERAGE_PARTITION_WORKERS: selection ? String(context.budget.limit) : undefined,
-        FORGE_CHECK_COVERAGE_CONCURRENT_SHARD: concurrentShard === undefined ? undefined : String(concurrentShard),
         FORGE_CHECK_COVERAGE_FULL_ORDER: !selection && ((context.budget.limit === 4 && workers === 4)
           || (context.budget.limit === 8 && workers === 6)) ? '1' : undefined,
         FORGE_CHECK_PACKAGE_ROOTS: JSON.stringify(selected.map(value => value.packageRoot)) } });
@@ -124,7 +115,11 @@ export async function mergeWorkspaceCoverage({ packages, context, blobsDirectory
       args: [...coverageArgs(), '--merge-reports', blobsDirectory], logRoot,
       env: { ...process.env, FORGE_CHECK_COVERAGE_SHARD: '1', FORGE_CHECK_PACKAGE_ROOTS: JSON.stringify(selected.map(value => value.packageRoot)) } });
     result = JSON.parse(await readFile(resolve(logRoot, 'results.json'), 'utf8'));
-    if (expected && (result.numPassedTests !== expected.passed || result.numPendingTests !== expected.skipped)) {
+    const files = result.testResults.map(value => resolve(value.name)).sort();
+    const allFiles = (await Promise.all(selected.map(async value => (await discoverPackageTestFiles(value.packageRoot))
+      .map(file => resolve(value.packageRoot, file))))).flat().sort();
+    if (new Set(files).size !== files.length || JSON.stringify(files) !== JSON.stringify(allFiles)
+      || (expected && (result.numPassedTests !== expected.passed || result.numPendingTests !== expected.skipped))) {
       throw new Error('CI_SHARD_MERGED_FILES');
     }
     await publishWorkspaceCoverage(selected, context, logRoot, result);

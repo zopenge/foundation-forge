@@ -21,13 +21,8 @@ const repoPath = file => relative(repositoryRoot, file).replaceAll('\\', '/');
 const hostedActions = () => process.env.GITHUB_ACTIONS === 'true'
   && process.env.RUNNER_ENVIRONMENT === 'github-hosted';
 const coverageCommands = new Set(['coverage-shard', 'merge', 'stage-build', 'restore-build']);
-const windowsCoverageWorkers = 2;
 
 export function ciWorkerLimit(kind, { workers = testWorkerLimit(), platform = process.platform, hosted = hostedActions() } = {}) {
-  if (kind === 'coverage-shard-with-gates') {
-    if (workers === 4 && platform === 'win32' && hosted) return workers;
-    throw new Error('CI_WORKER_BUDGET');
-  }
   const parallel = (workers === 2 && ['linux', 'win32'].includes(platform)) || (workers === 4 && platform === 'win32');
   if (workers === 1 || (parallel && hosted && coverageCommands.has(kind))) return workers;
   throw new Error('CI_WORKER_BUDGET');
@@ -36,8 +31,8 @@ export function ciWorkerLimit(kind, { workers = testWorkerLimit(), platform = pr
 export function parseCiCheckArguments(args) {
   if (args.length === 1 && args[0] === '--gates') return { kind: 'gates' };
   if (args.length !== 2) throw new Error('CI_ARGUMENT: --shard <index/count> | --merge <directory>');
-  if (['--shard', '--coverage-shard', '--coverage-shard-with-gates'].includes(args[0])) {
-    parseCoverageShard(args[1]); return { kind: args[0].slice(2), shard: args[1] };
+  if (['--shard', '--coverage-shard'].includes(args[0])) {
+    parseCoverageShard(args[1]); return { kind: args[0] === '--shard' ? 'shard' : 'coverage-shard', shard: args[1] };
   }
   if (['--merge', '--stage-build', '--restore-build'].includes(args[0]) && args[1] && !args[1].startsWith('--')) {
     return { kind: args[0].slice(2), directory: args[1] };
@@ -59,16 +54,6 @@ async function binding(model, input, distDigests) {
 async function assertUnchanged(before) {
   const after = await collectWorkspaceFingerprint(repositoryRoot);
   if (JSON.stringify(before) !== JSON.stringify(after)) throw new Error('CI_SOURCE_CHANGED');
-}
-
-async function withCoverageContext({ packages, workers, signal }, run) {
-  const context = await createTestRunContext({ packages, workers, signal });
-  const failures = [];
-  try { await run(context); } catch (error) { failures.push(error); }
-  try { await context.finalize(); } catch (error) { failures.push(error); }
-  if (failures.length === 1) throw failures[0];
-  if (failures.length > 1) throw new AggregateError(failures, 'CI coverage and cleanup failed', { cause: failures[0] });
-  return context;
 }
 
 export async function runCiCheck(args, signal) {
@@ -99,35 +84,31 @@ export async function runCiCheck(args, signal) {
     process.stdout.write('CI common gates complete; coverage shards and their complete merge are still required.\n');
     return;
   }
-  const shardWithGates = command.kind === 'coverage-shard-with-gates';
-  if (command.kind === 'shard' || command.kind === 'coverage-shard' || shardWithGates) {
+  if (command.kind === 'shard' || command.kind === 'coverage-shard') {
     const shard = parseCoverageShard(command.shard), directory = resolve(repositoryRoot, 'tmp/ci-shards');
-    const gatesIndex = process.env.FORGE_CI_WINDOWS_GATES_INDEX;
-    const windowsLimitedShard = distributed && process.env.FORGE_CI_WINDOWS_LIMITED_COVERAGE_INDEX === String(shard.index);
-    if ((distributed && gatesIndex === String(shard.index)) !== shardWithGates) throw new Error('CI_WINDOWS_GATES_SHARD');
     try { await lstat(resolve(directory, coverageShardDirectoryName(shard.index, process.env.GITHUB_RUN_ATTEMPT ?? null))); throw new Error('CI_SHARD_OUTPUT_EXISTS'); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
     let partial, context, scriptFiles;
     const coverage = async options => {
-      context = options.context;
-      partial = await runWorkspaceCoverageBatch({ ...options, shard: command.shard,
-        concurrentShard: distributed && gatesIndex !== undefined ? Number(gatesIndex) : undefined });
-    };
-    const runShardScripts = async context => {
-      signal?.throwIfAborted();
-      const files = await selectCiScriptShard(shard);
-      await runScriptTestSuite(context, { files, serial: true });
-      scriptFiles = files.map(repoPath);
+      context = options.context; partial = await runWorkspaceCoverageBatch({ ...options, shard: command.shard });
     };
     if (command.kind === 'shard') await runFullCheck({ signal, label: 'check:ci-shard', coverage });
-    else if (shardWithGates) await runFullCheck({ signal, label: 'check:ci-windows-gates-shard', coverage,
-      scriptTests: false, overlapCoverageWorkers: windowsCoverageWorkers, trailingScriptTests: runShardScripts });
     else {
       // 构建由当前 CI 运行准备。本入口只产出分片证据。
-      await withCoverageContext({ packages: model.packages, workers, signal }, async context => {
-        await coverage({ packages: model.packages, context, workers: windowsLimitedShard ? windowsCoverageWorkers : workers });
-        if (distributed) await runShardScripts(context);
-      });
+      context = await createTestRunContext({ packages: model.packages, workers, signal });
+      const failures = [];
+      try {
+        await coverage({ packages: model.packages, context });
+        if (distributed) {
+          signal?.throwIfAborted();
+          const files = await selectCiScriptShard(shard);
+          await runScriptTestSuite(context, { files, serial: true });
+          scriptFiles = files.map(repoPath);
+        }
+      } catch (error) { failures.push(error); }
+      try { await context.finalize(); } catch (error) { failures.push(error); }
+      if (failures.length === 1) throw failures[0];
+      if (failures.length > 1) throw new AggregateError(failures, 'CI coverage and cleanup failed', { cause: failures[0] });
     }
     if (!partial || !context) throw new Error('CI_SHARD_INCOMPLETE');
     await assertUnchanged(before);
@@ -150,7 +131,7 @@ export async function runCiCheck(args, signal) {
     .map(file => repoPath(resolve(value.packageRoot, file)))))).flat();
   const expectedScripts = distributed ? (await discoverScriptTestFiles()).map(repoPath) : undefined;
   const latestAttempts = process.env.FORGE_CI_EXPECTED_SHARD_ATTEMPTS;
-  if (latestAttempts !== undefined && (!hostedActions() || !/^[1-9]\d*(?:,[1-9]\d*){1,7}$/u.test(latestAttempts))) {
+  if (latestAttempts !== undefined && (!distributed || !/^[1-9]\d*(?:,[1-9]\d*){1,7}$/u.test(latestAttempts))) {
     throw new Error('CI_SHARD_ATTEMPT');
   }
   const expectedAttempts = latestAttempts?.split(',').map(Number);

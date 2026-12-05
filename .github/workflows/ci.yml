@@ -14,9 +14,7 @@ permissions:
 env:
   FORGE_CI_NODE_VERSION: '24.22.2'
   FORGE_CI_WINDOWS_SHARDS: '4'
-  FORGE_CI_WINDOWS_GATES_INDEX: '4'
   FORGE_CI_WINDOWS_MERGE_INDEX: '3'
-  FORGE_CI_WINDOWS_LIMITED_COVERAGE_INDEX: '2'
 
 jobs:
   linux-scan-benchmark:
@@ -38,15 +36,22 @@ jobs:
           FORGE_LINUX_SCAN_BENCHMARK: '1'
 
   verify-gates:
-    name: ubuntu-24.04 / Node.js 24 / common gates
-    runs-on: ubuntu-24.04
+    name: ${{ matrix.os }} / Node.js 24 / common gates
+    runs-on: ${{ matrix.os }}
     env:
       FORGE_CHECK_TEST_WORKERS: '1'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6
+        if: matrix.os != 'windows-2025'
         with:
           version: 10.33.2
+      - uses: ./.github/actions/setup-windows-ci-pnpm
+        if: matrix.os == 'windows-2025'
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ env.FORGE_CI_NODE_VERSION }}
@@ -54,19 +59,14 @@ jobs:
           registry-url: https://registry.npmjs.org
       - run: pnpm install --frozen-lockfile
       - run: pnpm check:ci --gates
+        env:
+          FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: ${{ matrix.os == 'windows-2025' && '1' || '0' }}
 
-  verify:
-    name: ubuntu-24.04 / Node.js 24 / shard ${{ matrix.shard }}
+  build-linux:
+    name: ubuntu-24.04 / Node.js 24 / shared coverage build
     runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      actions: read
     env:
       FORGE_CHECK_TEST_WORKERS: '2'
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2]
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6
@@ -79,6 +79,46 @@ jobs:
           registry-url: https://registry.npmjs.org
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+      - run: pnpm check:ci --stage-build tmp/ci-build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ubuntu-24.04-ci-build-${{ github.run_attempt }}
+          path: tmp/ci-build/
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 1
+
+  verify:
+    name: ${{ matrix.os }} / Node.js ${{ matrix.node-version }} / shard ${{ matrix.shard }}
+    needs: [build-linux]
+    runs-on: ${{ matrix.os }}
+    env:
+      FORGE_CHECK_TEST_WORKERS: '2'
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-24.04
+        node-version:
+          - 24
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.33.2
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.FORGE_CI_NODE_VERSION }}
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: ubuntu-24.04-ci-build-*
+          merge-multiple: true
+          path: tmp/ci-build
+      - run: pnpm check:ci --restore-build tmp/ci-build
       - run: pnpm check:ci --coverage-shard ${{ matrix.shard }}/2
       - uses: actions/upload-artifact@v7
         with:
@@ -87,23 +127,6 @@ jobs:
           if-no-files-found: error
           include-hidden-files: true
           retention-days: 1
-      - name: Wait for Linux coverage siblings
-        id: coverage-siblings
-        if: matrix.shard == 2
-        run: node scripts/ci-coverage-jobs.mjs wait ubuntu-24.04 2/2
-        env:
-          GH_TOKEN: ${{ github.token }}
-      - uses: actions/download-artifact@v8
-        if: matrix.shard == 2
-        with:
-          pattern: ubuntu-24.04-coverage-*
-          merge-multiple: true
-          path: tmp/ci-merge-shards
-      - name: Merge Linux coverage
-        if: matrix.shard == 2
-        run: pnpm check:ci --merge tmp/ci-merge-shards
-        env:
-          FORGE_CI_EXPECTED_SHARD_ATTEMPTS: ${{ steps.coverage-siblings.outputs.attempts }}
 
   verify-windows:
     name: windows-2025 / Node.js 24 / shard ${{ matrix.shard }}
@@ -112,9 +135,8 @@ jobs:
       contents: read
       actions: read
     env:
-      # 四槽根预算固定分片映射和审计，个别分片使用较低的运行并发。
+      # 只有普通覆盖率使用四槽，原生串行项目和脚本组独立执行。
       FORGE_CHECK_TEST_WORKERS: '4'
-      FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1'
     strategy:
       fail-fast: false
       matrix:
@@ -128,13 +150,10 @@ jobs:
           cache: pnpm
           registry-url: https://registry.npmjs.org
       - run: pnpm install --frozen-lockfile
-      - if: matrix.shard != fromJSON(env.FORGE_CI_WINDOWS_GATES_INDEX)
-        run: pnpm build
-      - if: matrix.shard != fromJSON(env.FORGE_CI_WINDOWS_GATES_INDEX)
-        run: pnpm check:ci --coverage-shard ${{ matrix.shard }}/${{ env.FORGE_CI_WINDOWS_SHARDS }}
-      - name: Run Windows common gates and coverage
-        if: matrix.shard == fromJSON(env.FORGE_CI_WINDOWS_GATES_INDEX)
-        run: pnpm check:ci --coverage-shard-with-gates ${{ matrix.shard }}/${{ env.FORGE_CI_WINDOWS_SHARDS }}
+      - run: pnpm build
+      - run: pnpm check:ci --coverage-shard ${{ matrix.shard }}/${{ env.FORGE_CI_WINDOWS_SHARDS }}
+        env:
+          FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1'
       - uses: actions/upload-artifact@v7
         with:
           name: windows-2025-coverage-${{ matrix.shard }}-${{ github.run_attempt }}
@@ -145,7 +164,7 @@ jobs:
       - name: Wait for Windows coverage siblings
         id: coverage-siblings
         if: matrix.shard == fromJSON(env.FORGE_CI_WINDOWS_MERGE_INDEX)
-        run: node scripts/ci-coverage-jobs.mjs wait windows-2025 ${{ env.FORGE_CI_WINDOWS_MERGE_INDEX }}/${{ env.FORGE_CI_WINDOWS_SHARDS }}
+        run: node scripts/ci-windows-coverage.mjs wait ${{ env.FORGE_CI_WINDOWS_MERGE_INDEX }}/${{ env.FORGE_CI_WINDOWS_SHARDS }}
         env:
           GH_TOKEN: ${{ github.token }}
       - uses: actions/download-artifact@v8
@@ -158,12 +177,43 @@ jobs:
         if: matrix.shard == fromJSON(env.FORGE_CI_WINDOWS_MERGE_INDEX)
         run: pnpm check:ci --merge tmp/ci-merge-shards
         env:
+          FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1'
           FORGE_CI_EXPECTED_SHARD_ATTEMPTS: ${{ steps.coverage-siblings.outputs.attempts }}
+
+  merge:
+    name: ubuntu-24.04 / Node.js 24 / complete coverage
+    needs: [verify]
+    runs-on: ubuntu-24.04
+    env:
+      FORGE_CHECK_TEST_WORKERS: '2'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.33.2
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.FORGE_CI_NODE_VERSION }}
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: ubuntu-24.04-coverage-*
+          merge-multiple: true
+          path: tmp/ci-shards
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: ubuntu-24.04-ci-build-*
+          merge-multiple: true
+          path: tmp/ci-build
+      - run: pnpm check:ci --restore-build tmp/ci-build
+      - run: pnpm check:ci --merge tmp/ci-shards
 
   complete:
     name: Complete CI
     if: ${{ always() }}
-    needs: [verify-gates, verify, verify-windows]
+    needs: [verify-gates, verify, verify-windows, merge]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -175,12 +225,9 @@ jobs:
           test '${{ needs.verify-gates.result }}' = success
           test '${{ needs.verify.result }}' = success
           test '${{ needs.verify-windows.result }}' = success
+          test '${{ needs.merge.result }}' = success
       - uses: actions/checkout@v6
-      - name: Require the current Linux coverage merge
-        run: node scripts/ci-coverage-jobs.mjs verify ubuntu-24.04 2/2
-        env:
-          GH_TOKEN: ${{ github.token }}
       - name: Require the current Windows coverage merge
-        run: node scripts/ci-coverage-jobs.mjs verify windows-2025 ${{ env.FORGE_CI_WINDOWS_MERGE_INDEX }}/${{ env.FORGE_CI_WINDOWS_SHARDS }}
+        run: node scripts/ci-windows-coverage.mjs verify ${{ env.FORGE_CI_WINDOWS_MERGE_INDEX }}/${{ env.FORGE_CI_WINDOWS_SHARDS }}
         env:
           GH_TOKEN: ${{ github.token }}

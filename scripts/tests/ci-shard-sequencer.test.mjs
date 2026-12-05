@@ -55,22 +55,6 @@ test('CI shard hints cannot omit, duplicate, invent or invalidate a test specifi
   assert.throws(() => balanceCoverageShards(files, {}, 3), /CI_SHARD_/u);
 });
 
-test('the shard sharing a runner with consumers excludes exclusive and profiled expensive tests', async () => {
-  const { balanceCoverageShards } = await import('../vitest-shard-sequencer.mjs');
-  const files = ['native', 'ordinary', 'fast', 'expensive'].map((name, index) => ({ moduleId: resolve('tmp', `${name}.test.ts`),
-    project: { name: index ? 'workspace' : 'windows-serial' } }));
-  const weights = { [files[0].moduleId]: 200, [files[3].moduleId]: 100 };
-  const config = { exclusiveProject: 'windows-serial', workers: 4, concurrentShard: 1 };
-  const parts = balanceCoverageShards(files, weights, 2, config);
-  assert.deepEqual(new Set(parts[0]), new Set(files.slice(1, 3)));
-  assert.deepEqual(parts[1], [files[0], files[3]]);
-  const regular = Array.from({ length: 8 }, (_, index) => ({ moduleId: resolve('tmp', `regular-${index}.test.ts`) }));
-  const shared = balanceCoverageShards([...files, ...regular], weights, 3, config);
-  assert.equal(shared[0].length, 4);
-  assert.equal(shared.flat().length, files.length + regular.length);
-  assert.throws(() => balanceCoverageShards(files, weights, 2, { ...config, concurrentShard: 3 }), /CI_SHARD_ARGUMENT/u);
-});
-
 test('Windows CI accounts for exclusive native files and runs known slow files first inside a shard', async () => {
   const { default: Sequencer } = await import('../vitest-shard-sequencer.mjs');
   const files = ['ordinary-large', 'ordinary-small', 'native', 'fast'].map((name, index) => ({
