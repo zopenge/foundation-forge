@@ -93,7 +93,7 @@ Vitest调度编号可能在旧worker退出前复用，因此真实fork槽持有�
 
 ## CI 公共门禁与覆盖率分片
 
-两平台都执行完整构建、静态检查、真实 tarball、安装、消费者验证和脚本测试。Linux 公共门禁执行 `pnpm check:ci --gates`。Linux 的两个覆盖率分片分别构建并以两个 worker 并行运行 `pnpm check:ci --coverage-shard <index/count>`。Windows 的普通分片各自构建并调用同一命令，在统一的四槽根预算内启动两个覆盖率 worker。根上下文保持分片映射一致并审计实际 worker。这些 CI 入口不产生 full 收据。旧 `--shard` 保留包含公共门禁的行为，供已有调用使用。
+两平台都执行完整构建、静态检查、真实 tarball、安装、消费者验证和脚本测试。Linux 公共门禁执行 `pnpm check:ci --gates`。Linux 的两个覆盖率分片分别构建并以两个 worker 并行运行 `pnpm check:ci --coverage-shard <index/count>`。Windows 的普通分片各自构建并调用同一命令，`FORGE_CI_WINDOWS_LIMITED_COVERAGE_INDEX` 指定在四槽根预算内只启动两个 worker 的普通分片。根据实测耗时选择该分片，其他普通分片使用四槽。根上下文保持分片映射一致并审计实际 worker。这些 CI 入口不产生 full 收据。旧 `--shard` 保留包含公共门禁的行为，供已有调用使用。
 
 `FORGE_CI_WINDOWS_GATES_INDEX` 指定同时执行 Windows 公共门禁的分片。`pnpm check:ci --coverage-shard-with-gates <index/count>` 复用该分片的构建。干净消费者安装与静态检查通过后，最多两个覆盖率 worker 与逐个消费者在同一根预算下运行。这个分片只分配没有显式耗时权重的普通覆盖率用例，数量最多为全量文件数除以分片数后向上取整。带权重和时序敏感的串行用例由其他分片执行，串行用例须等普通测试进程关闭。Windows 的脚本测试仍按 `script-tests.verify.json` 分配，各自在覆盖率测试结束后逐文件执行。共用 runner 的分片等消费者和覆盖率均结束后再运行脚本，全部通过后才写收据。`FORGE_CI_WINDOWS_MERGE_INDEX` 指定负责汇总的普通分片，优先选择实测耗时较长的一片，减少等待期间同时占用两个 runner。Windows 汇总独立核验两类文件的完整并集。更新 `coverageShardWeights` 时核对两平台真实用例耗时。
 

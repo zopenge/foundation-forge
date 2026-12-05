@@ -15,7 +15,8 @@ env:
   FORGE_CI_NODE_VERSION: '24.22.2'
   FORGE_CI_WINDOWS_SHARDS: '4'
   FORGE_CI_WINDOWS_GATES_INDEX: '4'
-  FORGE_CI_WINDOWS_MERGE_INDEX: '2'
+  FORGE_CI_WINDOWS_MERGE_INDEX: '3'
+  FORGE_CI_WINDOWS_LIMITED_COVERAGE_INDEX: '2'
 
 jobs:
   linux-scan-benchmark:
@@ -111,7 +112,7 @@ jobs:
       contents: read
       actions: read
     env:
-      # 四槽根预算固定分片映射和审计，覆盖率运行只启用两个槽。
+      # 四槽根预算固定分片映射和审计，个别分片使用较低的运行并发。
       FORGE_CHECK_TEST_WORKERS: '4'
       FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1'
     strategy:

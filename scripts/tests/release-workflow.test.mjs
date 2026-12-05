@@ -244,9 +244,12 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
   assert.equal(Number(workflow.env.FORGE_CI_WINDOWS_SHARDS), windows.strategy.matrix.shard.length);
   const gatesIndex = Number(workflow.env.FORGE_CI_WINDOWS_GATES_INDEX);
   const mergerIndex = Number(workflow.env.FORGE_CI_WINDOWS_MERGE_INDEX);
+  const limitedIndex = Number(workflow.env.FORGE_CI_WINDOWS_LIMITED_COVERAGE_INDEX);
   assert.ok(windows.strategy.matrix.shard.includes(gatesIndex));
   assert.ok(windows.strategy.matrix.shard.includes(mergerIndex));
+  assert.ok(windows.strategy.matrix.shard.includes(limitedIndex));
   assert.notEqual(mergerIndex, gatesIndex);
+  assert.notEqual(limitedIndex, gatesIndex);
   assert.equal(windows.strategy['fail-fast'], false);
   assert.equal(windows.steps.find(step => step.uses === 'actions/setup-node@v6').with['node-version'], '${{ env.FORGE_CI_NODE_VERSION }}');
   const windowsCoverage = windows.steps.find(step => step.run === 'pnpm check:ci --coverage-shard ${{ matrix.shard }}/${{ env.FORGE_CI_WINDOWS_SHARDS }}');
