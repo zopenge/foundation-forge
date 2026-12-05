@@ -12,6 +12,15 @@ import { observeChildClose } from './helpers/child-close.js';
 const supported = process.platform === 'win32' && process.arch === 'x64', scopes: OwnedProcessScope[] = [];
 afterEach(async () => { for (const scope of scopes.splice(0)) await scope.dispose(); }, 15_000);
 test.runIf(supported)('matches the public command reader for this known live process', async context => {
+  // 先加载真实 PowerShell 及 .NET 进程 API，再对新进程中的公开读取保留七秒操作预算。
+  const preparation = startIdentityCommand({ command: 'powershell.exe', args: ['-NoProfile', '-NonInteractive', '-Command',
+    '$probe = [System.Diagnostics.Process]::GetProcessById($PID); try { $null = $probe.StartTime.ToUniversalTime() } finally { $probe.Dispose() }'],
+  signal: AbortSignal.any([context.signal, AbortSignal.timeout(10_000)]) });
+  onTestFailed(() => {
+    process.stderr.write(`${JSON.stringify({ kind: 'WINDOWS_NATIVE_IDENTITY_PREPARATION', events: preparation.events })}\n`);
+  });
+  expect(await preparation.completion).toEqual({ exitCode: 0, stdout: '', stderr: '' });
+  expect(preparation.events.at(-1)?.phase).toBe('close');
   const controller = new AbortController(), signal = AbortSignal.any([context.signal, controller.signal, AbortSignal.timeout(7_000)]);
   const commands: ReturnType<typeof startIdentityCommand>[] = [];
   const commandReader = createWindowsProcessIdentityReader({ runner: request => {
@@ -28,7 +37,7 @@ test.runIf(supported)('matches the public command reader for this known live pro
   expect(native).toMatchObject({ status: 'FOUND', identity: { pid: process.pid } });
   expect(native).toEqual(command);
   expect(commands).toHaveLength(1); expect(commands[0]?.events.at(-1)?.phase).toBe('close');
-}, 15_000);
+}, 25_000);
 test.runIf(supported)('binds a real owned scope with the native identity and retains independent Job closure', async context => {
   const scope = createWindowsOwnedProcessScopeProvider().start({ command: process.execPath, args: ['-e', 'process.exit(0)'], environment: process.env,
     binding: 'native-identity', startupTimeoutMs: 10_000, terminationTimeoutMs: 10_000 }); scopes.push(scope);
