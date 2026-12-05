@@ -25,6 +25,8 @@ test('the two-worker budget belongs only to hosted coverage and its build eviden
   for (const kind of ['coverage-shard', 'stage-build', 'restore-build', 'merge']) {
     assert.equal(ciWorkerLimit(kind, hostedLinux), 2);
     assert.equal(ciWorkerLimit(kind, { ...hostedLinux, platform: 'win32' }), 2);
+    assert.equal(ciWorkerLimit(kind, { ...hostedLinux, platform: 'win32', workers: 4 }), 4);
+    assert.throws(() => ciWorkerLimit(kind, { ...hostedLinux, platform: 'win32', workers: 4, hosted: false }), /CI_WORKER_BUDGET/u);
     assert.throws(() => ciWorkerLimit(kind, { ...hostedLinux, platform: 'darwin' }), /CI_WORKER_BUDGET/u);
     assert.throws(() => ciWorkerLimit(kind, { ...hostedLinux, hosted: false }), /CI_WORKER_BUDGET/u);
     assert.throws(() => ciWorkerLimit(kind, { ...hostedLinux, workers: 4 }), /CI_WORKER_BUDGET/u);
@@ -32,6 +34,7 @@ test('the two-worker budget belongs only to hosted coverage and its build eviden
   for (const kind of ['gates', 'shard']) {
     assert.throws(() => ciWorkerLimit(kind, hostedLinux), /CI_WORKER_BUDGET/u);
     assert.throws(() => ciWorkerLimit(kind, { ...hostedLinux, platform: 'win32' }), /CI_WORKER_BUDGET/u);
+    assert.throws(() => ciWorkerLimit(kind, { ...hostedLinux, platform: 'win32', workers: 4 }), /CI_WORKER_BUDGET/u);
     assert.equal(ciWorkerLimit(kind, { ...hostedLinux, workers: 1 }), 1);
   }
 });

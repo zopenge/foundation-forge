@@ -11,7 +11,7 @@ const groupScriptTestFiles = (...args) => scriptTests.groupScriptTestFiles(...ar
 
 test('Windows CI distributes all existing script files exactly once across complete shard sets', async () => {
   const expected = await scriptTests.discoverScriptTestFiles();
-  for (const count of [5, 6, 7, 8]) {
+  for (const count of [4, 5, 6, 7, 8]) {
     const shards = await Promise.all(Array.from({ length: count }, (_, index) =>
       scriptTests.selectCiScriptShard({ index: index + 1, count })));
     assert.ok(shards.every(files => files.length > 0));
@@ -93,6 +93,14 @@ test('script groups reserve both parent and nested slots and cover selected file
   assert.deepEqual([...files].sort(), fixtures.map(value => fileURLToPath(new URL(`../../${value}`, import.meta.url))).sort());
   assert.equal(new Set(files).size, fixtures.length);
   for (const call of calls) { assert.equal(call.nestedWorkerLimit, 1); assert.ok(call.args.length > 1); }
+});
+
+test('Windows CI scripts stay sequential within a four-slot coverage job', async () => {
+  const groups = [];
+  await runScriptTestSuite({ budget: { limit: 4, run: (spec, task) => {
+    assert.equal(spec.workers, 2); return task({ workers: 2 });
+  } }, execute: async spec => { groups.push(spec.args.slice(1).map(file => basename(file))); } }, { files: fixtures, serial: true });
+  assert.deepEqual(groups, [fixtures.map(file => basename(file))]);
 });
 
 test('one actual worker keeps the existing single supervised script group', async () => {

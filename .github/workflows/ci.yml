@@ -64,7 +64,7 @@ jobs:
     name: ${{ matrix.os }} / Node.js 24 / shared coverage build
     runs-on: ${{ matrix.os }}
     env:
-      FORGE_CHECK_TEST_WORKERS: '2'
+      FORGE_CHECK_TEST_WORKERS: ${{ matrix.os == 'windows-2025' && '4' || '2' }}
     strategy:
       fail-fast: false
       matrix:
@@ -138,12 +138,12 @@ jobs:
     needs: [build-coverage]
     runs-on: windows-2025
     env:
-      # 普通覆盖率最多使用两个 worker，原生串行项目及脚本组各自隔离。
-      FORGE_CHECK_TEST_WORKERS: '2'
+      # 只有普通覆盖率使用四槽，原生串行项目和脚本组独立执行。
+      FORGE_CHECK_TEST_WORKERS: '4'
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup-windows-ci-pnpm
@@ -159,7 +159,7 @@ jobs:
           merge-multiple: true
           path: tmp/ci-build
       - run: pnpm check:ci --restore-build tmp/ci-build
-      - run: pnpm check:ci --coverage-shard ${{ matrix.shard }}/5
+      - run: pnpm check:ci --coverage-shard ${{ matrix.shard }}/4
         env:
           FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1'
       - uses: actions/upload-artifact@v7
@@ -175,7 +175,7 @@ jobs:
     needs: [verify, verify-windows]
     runs-on: ${{ matrix.os }}
     env:
-      FORGE_CHECK_TEST_WORKERS: '2'
+      FORGE_CHECK_TEST_WORKERS: ${{ matrix.os == 'windows-2025' && '4' || '2' }}
     strategy:
       fail-fast: false
       matrix:

@@ -42,15 +42,15 @@ export async function selectCiScriptShard({ index, count }) {
   return shards[index - 1].map(file => resolve(directory, file));
 }
 
-export const runScriptTestSuite = async (context, { files: selected, scheduling: suppliedScheduling } = {}) => {
+export const runScriptTestSuite = async (context, { files: selected, scheduling: suppliedScheduling, serial = false } = {}) => {
   const available = await discoverScriptTestFiles();
   const files = selected ? selected.map(path => resolve(repositoryRoot, path)) : available;
   if (!files.length || files.some(path => !available.includes(path)) || new Set(files).size !== files.length) throw new Error('QUICK_SCRIPT_SELECTION_INVALID');
   // 每组预约父测试CLI和一个既有嵌套worker；单槽模式沿用原有嵌套例外。
   const workers = Math.min(2, context.budget.limit);
   const scheduling = suppliedScheduling === undefined ? await readScheduling() : suppliedScheduling;
-  const groups = groupScriptTestFiles(files.map(file => basename(file)), scheduling,
-    Math.min(files.length, Math.max(1, Math.floor(context.budget.limit / workers))), available.map(file => basename(file)))
+  const count = serial ? 1 : Math.min(files.length, Math.max(1, Math.floor(context.budget.limit / workers)));
+  const groups = groupScriptTestFiles(files.map(file => basename(file)), scheduling, count, available.map(file => basename(file)))
     .map(group => group.map(file => resolve(directory, file)));
   const failures = []; let cancelling;
   const results = await Promise.allSettled(groups.map((group, index) => context.budget.run({ name: 'test:scripts', workers }, async lease => {

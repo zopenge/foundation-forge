@@ -54,3 +54,20 @@ test('CI shard hints cannot omit, duplicate, invent or invalidate a test specifi
   for (const weight of [0, -1, Infinity, '1']) assert.throws(() => balanceCoverageShards(files, { [files[0].moduleId]: weight }, 2), /CI_SHARD_/u);
   assert.throws(() => balanceCoverageShards(files, {}, 3), /CI_SHARD_/u);
 });
+
+test('Windows CI accounts for exclusive native files and runs known slow files first inside a shard', async () => {
+  const { default: Sequencer } = await import('../vitest-shard-sequencer.mjs');
+  const files = ['ordinary-large', 'ordinary-small', 'native', 'fast'].map((name, index) => ({
+    moduleId: resolve('tmp', `${name}.test.ts`), project: { name: index === 2 ? 'windows-serial' : 'workspace',
+      config: { sequence: { groupOrder: index === 2 ? 1 : 0 }, isolate: true } },
+  }));
+  const context = { config: { root: resolve('tmp'), shard: { index: 1, count: 2 }, provide: {
+    forgeCoverageShardOrder: true, forgeCoverageExclusiveProject: 'windows-serial', forgeCoverageShardWorkers: 2,
+    forgeCoverageShardWeights: { [files[0].moduleId]: 70, [files[1].moduleId]: 50, [files[2].moduleId]: 60 },
+  } }, cache: { getFileTestResults: () => undefined, getFileStats: () => undefined } };
+  const sequencer = new Sequencer(context);
+  assert.deepEqual(await sequencer.shard(files), [files[2], files[3]]);
+  context.config.shard.index = 2;
+  assert.deepEqual(await sequencer.shard(files), [files[0], files[1]]);
+  assert.deepEqual(await sequencer.sort([files[3], files[1], files[0]]), [files[0], files[1], files[3]]);
+});

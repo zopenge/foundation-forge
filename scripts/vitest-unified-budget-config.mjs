@@ -45,10 +45,12 @@ export async function createUnifiedVitestBudgetConfig({ packages, repositoryRoot
   const sequencer = shardMode || fullOrder ? (await import('./vitest-shard-sequencer.mjs')).default : undefined;
   const weights = Object.fromEntries(packages.flatMap(value => Object.entries(value.verification?.coverageShardWeights ?? {})
     .map(([path, weight]) => [resolve(value.packageRoot, path), weight])));
-  const provide = { forgePackageSettings: settings, ...(shardMode || fullOrder ? { forgeCoverageShardWeights: weights } : {}),
-    ...(fullOrder ? { forgeCoverageFullOrder: true } : {}) };
   // 合并按 blob 的项目名归集，因此单 worker 的 CI 汇总也加载相同的项目布局。
   const serialProject = platform === 'win32' && (workers > 1 || shardMode) && serialFiles.length ? 'windows-serial' : undefined;
+  const provide = { forgePackageSettings: settings, ...(shardMode || fullOrder ? { forgeCoverageShardWeights: weights } : {}),
+    ...(shardMode && platform === 'win32' && workers > 1 ? { forgeCoverageShardOrder: true,
+      forgeCoverageExclusiveProject: serialProject, forgeCoverageShardWorkers: workers } : {}),
+    ...(fullOrder ? { forgeCoverageFullOrder: true } : {}) };
   const shared = { pool: createHiddenVitestPool({ workers, exclusiveProject: serialProject }), isolate: true, bail: 1, provide,
     setupFiles: [fileURLToPath(new URL('./vitest-package-setup.mjs', import.meta.url))] };
   const parallel = { ...shared, include, maxWorkers: workers, fileParallelism: workers > 1 };

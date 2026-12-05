@@ -56,14 +56,19 @@ test('a cancelled CI budget probe waits for its actual child close before reject
 
 test('CI worker selections reach the real repository budget and keep common gates serial', async t => {
   const workflow = await readWorkflow(ciWorkflowUrl);
-  for (const [job, expected] of [['build-coverage', 2], ['verify', 2], ['verify-windows', 2], ['verify-gates', 1], ['merge', 2]]) {
+  for (const [job, expected, os] of [['build-coverage', 2, 'ubuntu-24.04'], ['build-coverage', 4, 'windows-2025'],
+    ['verify', 2], ['verify-windows', 4], ['verify-gates', 1], ['merge', 2, 'ubuntu-24.04'], ['merge', 4, 'windows-2025']]) {
     const selected = { ...workflow.jobs[job].env };
+    if (os) {
+      assert.equal(selected.FORGE_CHECK_TEST_WORKERS, "${{ matrix.os == 'windows-2025' && '4' || '2' }}");
+      selected.FORGE_CHECK_TEST_WORKERS = os === 'windows-2025' ? '4' : '2';
+    }
     // 在独立子进程中清除外层测试的预算注入，重现 Actions 根命令的实际环境。
     const { completion } = startWorkflowProbe(['--input-type=module', '-e', `
       import {setImmediate} from 'node:timers/promises';
       import {createTestWorkerBudget} from ${JSON.stringify(new URL('../test-worker-budget.mjs', import.meta.url).href)};
       const budget=createTestWorkerBudget(), gate=Promise.withResolvers(); let running=0, peak=0;
-      const tasks=[0,1].map(index=>budget.run({name:String(index),workers:1},async()=>{
+      const tasks=[0,1,2,3].map(index=>budget.run({name:String(index),workers:1},async()=>{
         running++;peak=Math.max(peak,running);await gate.promise;running--;
       }));
       await setImmediate(); const observed=peak; gate.resolve(); await Promise.all(tasks);
@@ -228,11 +233,11 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
   const windows = workflow.jobs['verify-windows'];
   assert.equal(windows['runs-on'], 'windows-2025');
   assert.deepEqual(windows.needs, ['build-coverage']);
-  assert.deepEqual(windows.strategy.matrix.shard, [1, 2, 3, 4, 5]);
+  assert.deepEqual(windows.strategy.matrix.shard, [1, 2, 3, 4]);
   assert.equal(windows.strategy['fail-fast'], false);
   assert.equal(windows.steps.find(step => step.uses === 'actions/setup-node@v6').with['node-version'], '${{ env.FORGE_CI_NODE_VERSION }}');
   assert.equal(windows.steps.some(step => step.run === 'pnpm build'), false);
-  const windowsCoverage = windows.steps.find(step => step.run === 'pnpm check:ci --coverage-shard ${{ matrix.shard }}/5');
+  const windowsCoverage = windows.steps.find(step => step.run === 'pnpm check:ci --coverage-shard ${{ matrix.shard }}/4');
   assert.equal(windowsCoverage.env.FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS, '1');
   const windowsRestore = windows.steps.find(step => step.run === 'pnpm check:ci --restore-build tmp/ci-build');
   const windowsBuild = windows.steps.find(step => step.uses === 'actions/download-artifact@v8' && step.with.path === 'tmp/ci-build');

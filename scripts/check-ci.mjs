@@ -23,7 +23,8 @@ const hostedActions = () => process.env.GITHUB_ACTIONS === 'true'
 const coverageCommands = new Set(['coverage-shard', 'merge', 'stage-build', 'restore-build']);
 
 export function ciWorkerLimit(kind, { workers = testWorkerLimit(), platform = process.platform, hosted = hostedActions() } = {}) {
-  if (workers === 1 || (workers === 2 && hosted && ['linux', 'win32'].includes(platform) && coverageCommands.has(kind))) return workers;
+  const parallel = (workers === 2 && ['linux', 'win32'].includes(platform)) || (workers === 4 && platform === 'win32');
+  if (workers === 1 || (parallel && hosted && coverageCommands.has(kind))) return workers;
   throw new Error('CI_WORKER_BUDGET');
 }
 
@@ -101,7 +102,7 @@ export async function runCiCheck(args, signal) {
         if (distributed) {
           signal?.throwIfAborted();
           const files = await selectCiScriptShard(shard);
-          await runScriptTestSuite(context, { files });
+          await runScriptTestSuite(context, { files, serial: true });
           scriptFiles = files.map(repoPath);
         }
       } catch (error) { failures.push(error); }
