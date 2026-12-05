@@ -57,7 +57,7 @@ it('journals identity before a short real command runs and proves foreground clo
   expect(f.session.budget.summary().sampleCount).toBeGreaterThanOrEqual(2);
   await f.slot.lock.release();
 });
-it.skipIf(process.platform !== 'linux')('shares Linux intent, identified and stopped journal scans with their admissions', async () => {
+it('shares intent, identified and stopped journal scans with their guarded admissions', async () => {
   const f = await fixture(), startingSamples = f.session.budget.summary().sampleCount;
   const timing = await withManagedTiming(async timeline => {
     await f.session.execution.run('shared-journal', { command: 'node', args: ['-e',

@@ -78,7 +78,7 @@ export async function verifyCompletionConsumer({ cwd, config, git, binary }) {
   const timings = [];
   const measure = async (phase, mode, binding) => {
     const result = await run(mode, binding);
-    timings.push({ phase, elapsedMs: result.elapsedMs });
+    timings.push({ phase, elapsedMs: result.elapsedMs, ...(result.report.timing ? { timing: result.report.timing } : {}) });
     return result;
   };
   try {

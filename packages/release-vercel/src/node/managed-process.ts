@@ -26,6 +26,8 @@ import { isKnownProcessFailureCode, summarizeProcessFailure } from './managed-pr
 import { ManagedStartupTiming, type CommandPreparationReport } from './managed-startup-timing.js';
 import { enterManagedStage, timeManagedObservation } from './managed-timing.js';
 
+const sharedJournalBudget = process.platform === 'linux' || process.platform === 'win32';
+
 function lifecycleError(error: unknown, reason: string, step: string, phase?: string, preparation?: CommandPreparationReport): ReleaseError {
   if (error instanceof ReleaseError) return error;
   const value = record(error), code = value.code;
@@ -89,13 +91,13 @@ class ManagedProcess implements ExecutionLifecycle {
     if (!restored.state.processes.every(hasVerifiedManagedStop)) throw new ReleaseError('PROCESS_STATE_UNKNOWN');
   }
   async observeCheckout<T>(operation: () => Promise<T>, signal?: AbortSignal): Promise<T> {
-    if (this.observation || this.startingObservation || this.requestActive || (process.platform === 'linux' && this.commandStarts))
+    if (this.observation || this.startingObservation || this.requestActive || (sharedJournalBudget && this.commandStarts))
       throw new ReleaseError('PROCESS_STATE_UNKNOWN', { reason: 'OBSERVATION_NESTED' });
     this.startingObservation = true;
     const command: ManagedCommand = { id: randomUUID(), name: 'checkout-frozen', kind: 'checkout-observation',
       plan: checkoutObservationPlan(this.slot.source), observations: [], status: 'intent', descendants: [], observationComplete: false };
     const batch: CheckoutObservation = { command, executing: false, closing: false };
-    const shareBoundary = process.platform === 'linux';
+    const shareBoundary = sharedJournalBudget;
     let terminal: TerminalWriter, intentPersisted = false;
     try {
       await this.guard(); await this.assertClosed();
@@ -171,7 +173,7 @@ class ManagedProcess implements ExecutionLifecycle {
     } finally { this.requestActive = false; }
   }
   async execute(runner: CommandRunner, name: string, spec: CommandSpec, observer?: CommandObserver): Promise<ExecutionResult> {
-    if (this.startingObservation || this.requestActive || (process.platform === 'linux' && !this.observation && this.commandStarts))
+    if (this.startingObservation || this.requestActive || (sharedJournalBudget && !this.observation && this.commandStarts))
       throw new ReleaseError('PROCESS_STATE_UNKNOWN', { reason: 'OBSERVATION_NESTED' });
     // 第一次异步准入前预约，HTTP 不能在命令意图尚未入列时抢占同一预算。
     this.commandStarts++;
@@ -196,7 +198,7 @@ class ManagedProcess implements ExecutionLifecycle {
     const binding = `${this.state.runId}:${command.id}:${randomUUID()}`;
     const terminal = batch ? this.terminal : await createTerminalWriter(this.slot, this.state, command);
     if (!terminal) throw new ReleaseError('PROCESS_STATE_UNKNOWN', { reason: 'OBSERVATION_TERMINAL' });
-    const shareBoundary = !batch && process.platform === 'linux';
+    const shareBoundary = !batch && sharedJournalBudget;
     let intentPersisted = false;
     if (batch) batch.command.observations?.push(command);
     else {
