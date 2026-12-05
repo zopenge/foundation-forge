@@ -54,6 +54,8 @@ jobs:
           registry-url: https://registry.npmjs.org
       - run: pnpm install --frozen-lockfile
       - run: pnpm check:ci --gates
+        env:
+          FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: ${{ matrix.os == 'windows-2025' && '1' || '0' }}
 
   verify:
     name: ${{ matrix.os }} / Node.js ${{ matrix.node-version }} / shard ${{ matrix.shard }}
@@ -113,7 +115,7 @@ jobs:
       - run: pnpm build
       - run: pnpm check:ci --coverage-shard ${{ matrix.shard }}/8
         env:
-          FORGE_CI_REUSE_WINDOWS_BUILD: '1'
+          FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1'
       - uses: actions/upload-artifact@v7
         with:
           name: windows-2025-coverage-${{ matrix.shard }}-${{ github.run_attempt }}
@@ -152,7 +154,7 @@ jobs:
           path: tmp/ci-shards
       - run: pnpm check:ci --merge tmp/ci-shards
         env:
-          FORGE_CI_REUSE_WINDOWS_BUILD: ${{ matrix.os == 'windows-2025' && '1' || '0' }}
+          FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: ${{ matrix.os == 'windows-2025' && '1' || '0' }}
 
   complete:
     name: Complete CI

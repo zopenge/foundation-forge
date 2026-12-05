@@ -194,7 +194,7 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
   assert.equal(windows.steps.find(step => step.uses === 'actions/setup-node@v6').with['node-version'], '${{ env.FORGE_CI_NODE_VERSION }}');
   assert.ok(windows.steps.some(step => step.run === 'pnpm build'));
   const windowsCoverage = windows.steps.find(step => step.run === 'pnpm check:ci --coverage-shard ${{ matrix.shard }}/8');
-  assert.equal(windowsCoverage.env.FORGE_CI_REUSE_WINDOWS_BUILD, '1');
+  assert.equal(windowsCoverage.env.FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS, '1');
   const upload = windows.steps.find(step => step.uses === 'actions/upload-artifact@v7');
   assert.equal(upload.with['if-no-files-found'], 'error');
   assert.equal(upload.with['include-hidden-files'], true);
@@ -203,7 +203,8 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
   const gates = workflow.jobs['verify-gates'];
   assert.deepEqual(gates.strategy.matrix.os, ['ubuntu-24.04', 'windows-2025']);
   assert.equal(gates['runs-on'], '${{ matrix.os }}');
-  assert.ok(gates.steps.some(step => step.run === 'pnpm check:ci --gates'));
+  const windowsOptIn = "${{ matrix.os == 'windows-2025' && '1' || '0' }}";
+  assert.equal(gates.steps.find(step => step.run === 'pnpm check:ci --gates').env.FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS, windowsOptIn);
   const merge = workflow.jobs.merge;
   assert.deepEqual(merge.needs, ['verify', 'verify-windows']);
   assert.deepEqual(merge.strategy.matrix.os, ['ubuntu-24.04', 'windows-2025']);
@@ -212,7 +213,7 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
   assert.equal(merge.steps.find(step => step.run === 'pnpm build').if, "matrix.os != 'windows-2025'");
   const combine = merge.steps.find(step => step.run === 'pnpm check:ci --merge tmp/ci-shards');
   assert.equal(combine.if, undefined);
-  assert.equal(combine.env.FORGE_CI_REUSE_WINDOWS_BUILD, "${{ matrix.os == 'windows-2025' && '1' || '0' }}");
+  assert.equal(combine.env.FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS, windowsOptIn);
   const download = merge.steps.find(step => step.uses === 'actions/download-artifact@v8');
   assert.equal(download.with.pattern, '${{ matrix.os }}-coverage-*');
   for (const key of ['run-id', 'repository', 'github-token']) assert.equal(download.with[key], undefined);

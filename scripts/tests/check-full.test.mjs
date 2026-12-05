@@ -25,6 +25,16 @@ test('explicit CI gates retain all non-coverage stages and finalization for seri
   }
 });
 
+test('CI gates can delegate only the script suite and still execute every static and tarball stage', async () => {
+  const calls = [];
+  const context = { budget: createTestWorkerBudget({ limit: 1 }), finalize: async () => { calls.push('finalize'); } };
+  await runFullCheck({ label: 'check:ci-gates', coverage: false, scriptTests: false,
+    run: async name => { calls.push(name); }, createContext: async () => context,
+    verify: async ({ onBuilt }) => { calls.push('pack:check'); await onBuilt({ packages: [] }); },
+  });
+  assert.deepEqual(calls, ['lint', 'pack:check', 'typecheck:built', 'packages:check-cycles:built', 'finalize']);
+});
+
 test('Windows CI gates run static checks during consumer verification and wait before native script tests', async () => {
   const calls = [], consumer = pending(), typecheck = pending();
   const context = { budget: createTestWorkerBudget({ limit: 1 }), finalize: async () => { calls.push('finalize'); } };

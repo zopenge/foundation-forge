@@ -5,8 +5,10 @@ import { discoverWorkspacePackageModel } from './workspace-packages.mjs';
 import { createTestRunContext } from './test-run-context.mjs';
 
 const repositoryRoot = fileURLToPath(new URL('../', import.meta.url));
+const directory = resolve(repositoryRoot, 'scripts/tests');
 const invalidScheduling = () => new Error('SCRIPT_TEST_SCHEDULING_INVALID');
 const validWeight = value => typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= 86_400;
+const readScheduling = async () => JSON.parse(await readFile(new URL('./script-tests.verify.json', import.meta.url), 'utf8'));
 
 /** 权重只影响分组；每个文件仍在原监督Job中逐文件隔离执行。 */
 export const groupScriptTestFiles = (files, scheduling, count, available = files) => {
@@ -30,15 +32,23 @@ export const groupScriptTestFiles = (files, scheduling, count, available = files
   return groups.map(group => group.files.sort((left, right) => left.index - right.index).map(value => value.file));
 };
 
+export const discoverScriptTestFiles = async () => (await readdir(directory)).filter(name => name.endsWith('.test.mjs'))
+  .sort().map(name => resolve(directory, name));
+
+export async function selectCiScriptShard({ index, count }) {
+  if (!Number.isInteger(index) || index < 1 || index > count) throw invalidScheduling();
+  const [files, scheduling] = await Promise.all([discoverScriptTestFiles(), readScheduling()]);
+  const shards = groupScriptTestFiles(files.map(file => basename(file)), scheduling, count);
+  return shards[index - 1].map(file => resolve(directory, file));
+}
+
 export const runScriptTestSuite = async (context, { files: selected, scheduling: suppliedScheduling } = {}) => {
-  const directory = resolve(repositoryRoot, 'scripts/tests');
-  const available = (await readdir(directory)).filter(name => name.endsWith('.test.mjs')).sort().map(name => resolve(directory, name));
+  const available = await discoverScriptTestFiles();
   const files = selected ? selected.map(path => resolve(repositoryRoot, path)) : available;
   if (!files.length || files.some(path => !available.includes(path)) || new Set(files).size !== files.length) throw new Error('QUICK_SCRIPT_SELECTION_INVALID');
   // 每组预约父测试CLI和一个既有嵌套worker；单槽模式沿用原有嵌套例外。
   const workers = Math.min(2, context.budget.limit);
-  const scheduling = suppliedScheduling === undefined
-    ? JSON.parse(await readFile(new URL('./script-tests.verify.json', import.meta.url), 'utf8')) : suppliedScheduling;
+  const scheduling = suppliedScheduling === undefined ? await readScheduling() : suppliedScheduling;
   const groups = groupScriptTestFiles(files.map(file => basename(file)), scheduling,
     Math.min(files.length, Math.max(1, Math.floor(context.budget.limit / workers))), available.map(file => basename(file)))
     .map(group => group.map(file => resolve(directory, file)));

@@ -8,6 +8,7 @@ import { runFullCheck } from './check-full.mjs';
 import { openCheckCancellation } from './check-cancellation.mjs';
 import { coverageShardDirectoryName, parseCoverageShard, persistCoverageShard, readCoverageShardArtifacts } from './ci-coverage-shards.mjs';
 import { restoreCoverageBuild, stageCoverageBuild } from './ci-coverage-build.mjs';
+import { discoverScriptTestFiles, runScriptTestSuite, selectCiScriptShard } from './run-script-tests.mjs';
 import { runWorkspaceCoverageBatch, mergeWorkspaceCoverage } from './run-workspace-coverage-batch.mjs';
 import { discoverPackageTestFiles } from './run-workspace-coverage.mjs';
 import { discoverWorkspacePackageModel } from './workspace-packages.mjs';
@@ -16,7 +17,8 @@ import { testWorkerLimit } from './test-worker-budget.mjs';
 
 const repositoryRoot = fileURLToPath(new URL('../', import.meta.url));
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-const usesWindowsCoverageBuild = () => process.env.FORGE_CI_REUSE_WINDOWS_BUILD === '1'
+const repoPath = file => relative(repositoryRoot, file).replaceAll('\\', '/');
+const usesWindowsDistributedChecks = () => process.env.FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS === '1'
   && process.platform === 'win32' && process.env.GITHUB_ACTIONS === 'true'
   && process.env.RUNNER_ENVIRONMENT === 'github-hosted';
 
@@ -52,8 +54,10 @@ export async function runCiCheck(args, signal) {
   if (testWorkerLimit() !== 1) throw new Error('CI_SINGLE_WORKER_REQUIRED');
   const model = await discoverWorkspacePackageModel({ repositoryRoot });
   const before = await collectWorkspaceFingerprint(repositoryRoot);
+  const distributed = usesWindowsDistributedChecks();
   if (command.kind === 'gates') {
-    await runFullCheck({ signal, label: 'check:ci-gates', coverage: false, overlapConsumerTypecheck: process.platform === 'win32' });
+    await runFullCheck({ signal, label: 'check:ci-gates', coverage: false, overlapConsumerTypecheck: process.platform === 'win32',
+      ...(distributed ? { scriptTests: false } : {}) });
     await assertUnchanged(before); signal?.throwIfAborted();
     process.stdout.write('CI common gates complete; coverage shards and their complete merge are still required.\n');
     return;
@@ -62,7 +66,7 @@ export async function runCiCheck(args, signal) {
     const shard = parseCoverageShard(command.shard), directory = resolve(repositoryRoot, 'tmp/ci-shards');
     try { await lstat(resolve(directory, coverageShardDirectoryName(shard.index, process.env.GITHUB_RUN_ATTEMPT ?? null))); throw new Error('CI_SHARD_OUTPUT_EXISTS'); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
-    let partial, context;
+    let partial, context, scriptFiles;
     const coverage = async options => {
       context = options.context; partial = await runWorkspaceCoverageBatch({ ...options, shard: command.shard });
     };
@@ -71,7 +75,15 @@ export async function runCiCheck(args, signal) {
       // build由同一干净CI作业显式执行；本入口只产出部分coverage，不代替公共门禁或full收据。
       context = await createTestRunContext({ packages: model.packages, workers: 1, signal });
       const failures = [];
-      try { await coverage({ packages: model.packages, context }); } catch (error) { failures.push(error); }
+      try {
+        await coverage({ packages: model.packages, context });
+        if (distributed) {
+          signal?.throwIfAborted();
+          const files = await selectCiScriptShard(shard);
+          await runScriptTestSuite(context, { files });
+          scriptFiles = files.map(repoPath);
+        }
+      } catch (error) { failures.push(error); }
       try { await context.finalize(); } catch (error) { failures.push(error); }
       if (failures.length === 1) throw failures[0];
       if (failures.length > 1) throw new AggregateError(failures, 'CI coverage and cleanup failed', { cause: failures[0] });
@@ -80,7 +92,8 @@ export async function runCiCheck(args, signal) {
     await assertUnchanged(before);
     const blob = await readFile(partial.blobPath), part = {
       schemaVersion: 1, kind: 'ci-coverage-shard', shard, binding: await binding(model, before),
-      files: partial.result.testResults.map(value => relative(repositoryRoot, value.name).replaceAll('\\', '/')),
+      files: partial.result.testResults.map(value => repoPath(value.name)),
+      ...(scriptFiles ? { scriptFiles } : {}),
       passed: partial.result.numPassedTests, skipped: partial.result.numPendingTests,
       audit: JSON.parse(await readFile(resolve(context.root, 'summary.json'), 'utf8')),
       environmentDigest: before.environmentDigest,
@@ -88,7 +101,7 @@ export async function runCiCheck(args, signal) {
     signal?.throwIfAborted();
     const shardDirectory = await persistCoverageShard({ repositoryRoot, directory, blob, part });
     signal?.throwIfAborted();
-    if (command.kind === 'coverage-shard' && shard.index === 1 && usesWindowsCoverageBuild()) {
+    if (command.kind === 'coverage-shard' && shard.index === 1 && distributed) {
       await stageCoverageBuild({ shardDirectory, packages: model.packages, signal });
     }
     signal?.throwIfAborted();
@@ -97,11 +110,12 @@ export async function runCiCheck(args, signal) {
   }
   const selected = model.packages.filter(value => value.manifest.scripts?.['test:coverage']);
   const expectedFiles = (await Promise.all(selected.map(async value => (await discoverPackageTestFiles(value.packageRoot))
-    .map(file => relative(repositoryRoot, resolve(value.packageRoot, file)).replaceAll('\\', '/'))))).flat();
+    .map(file => repoPath(resolve(value.packageRoot, file)))))).flat();
+  const expectedScripts = distributed ? (await discoverScriptTestFiles()).map(repoPath) : undefined;
   const directory = resolve(repositoryRoot, command.directory);
   const verify = async dist => readCoverageShardArtifacts({ repositoryRoot, directory,
-    binding: await binding(model, before, dist), expectedFiles });
-  const artifacts = usesWindowsCoverageBuild()
+    binding: await binding(model, before, dist), expectedFiles, expectedScripts });
+  const artifacts = distributed
     ? await restoreCoverageBuild({ repositoryRoot, directory, packages: model.packages,
       attempt: process.env.GITHUB_RUN_ATTEMPT, verify, signal })
     : await verify();

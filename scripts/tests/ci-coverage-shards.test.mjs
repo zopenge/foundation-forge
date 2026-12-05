@@ -28,6 +28,18 @@ test('complete CI shard evidence covers each current test file exactly once and 
   assert.deepEqual(validateCoverageShards([part(2), part(1)], binding, files), { files, passed: 2, skipped: 0 });
 });
 
+test('Windows CI merge independently requires every delegated script test exactly once', async () => {
+  const { validateCoverageShards } = await import('../ci-coverage-shards.mjs');
+  const expectedScripts = ['scripts/tests/first.test.mjs', 'scripts/tests/second.test.mjs'];
+  const completed = [part(1), part(2)].map((value, index) => ({ ...value, scriptFiles: [expectedScripts[index]] }));
+  assert.deepEqual(validateCoverageShards(completed, binding, files, expectedScripts), { files, passed: 2, skipped: 0 });
+  for (const scripts of [undefined, [], [expectedScripts[0]], ['scripts/tests/unexpected.test.mjs']]) {
+    const changed = [completed[0], { ...completed[1], scriptFiles: scripts }];
+    assert.throws(() => validateCoverageShards(changed, binding, files, expectedScripts), /CI_SHARD_SCRIPT_FILES/u);
+  }
+  assert.throws(() => validateCoverageShards(completed, binding, files), /CI_SHARD_SCRIPT_FILES/u);
+});
+
 test('CI merge reuses unchanged successful shards from earlier attempts of the same run', async () => {
   const { validateCoverageShards } = await import('../ci-coverage-shards.mjs');
   const current = { ...binding, attempt: '2' };

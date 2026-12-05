@@ -80,9 +80,10 @@ export const runFullCheck = async ({ run = runPnpmScript, verify = verifyLocalPa
     await timed('typecheck:built', () => run('typecheck:built', { signal: activeSignal }));
     await timed('packages:check-cycles:built', () => run('packages:check-cycles:built', { signal: activeSignal }));
   };
+  const runScripts = () => scriptTests === false ? Promise.resolve() : timed('test:scripts', () => scriptTests(testRun));
   let built = false;
   const startBuiltChecks = () => {
-    const scripts = pipelined ? timed('test:scripts', () => scriptTests(testRun)) : Promise.resolve();
+    const scripts = pipelined ? runScripts() : Promise.resolve();
     scriptCompletion = scripts;
     if (lateLint) start(async () => { await scripts; await timed('lint', () => run('lint', { signal: activeSignal })); });
     if (pipelined) {
@@ -137,7 +138,7 @@ export const runFullCheck = async ({ run = runPnpmScript, verify = verifyLocalPa
     if (pipelined && coverage !== false && !consumerReady) throw new Error('CONSUMER_READY_REQUIRED');
     if (!pipelined) {
       await (consumerTypecheck ?? typecheckBuilt());
-      await timed('test:scripts', () => scriptTests(testRun));
+      await runScripts();
       if (coverage !== false) await timed('test:coverage', () => coverage({ packages: workspace.packages, context: testRun }));
     }
   } catch (error) {
