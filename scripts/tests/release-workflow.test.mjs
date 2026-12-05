@@ -54,10 +54,16 @@ test('a cancelled CI budget probe waits for its actual child close before reject
   } finally { controller.abort(); await closure; await observed; }
 });
 
-test('CI worker selections reach the real repository budget and serialize Windows reservations', async t => {
+test('CI worker selections reach the real repository budget and keep Windows reservations serial', async t => {
   const workflow = await readWorkflow(ciWorkflowUrl);
-  for (const [job, expected] of [['verify', 1], ['verify-windows', 1], ['verify-gates', 1], ['merge', 1]]) {
-    const selected = workflow.jobs[job].env;
+  for (const [job, expected, platform] of [['build-linux', 2], ['verify', 2], ['verify-windows', 1], ['verify-gates', 1],
+    ['merge', 1, 'windows-2025'], ['merge', 2, 'ubuntu-24.04']]) {
+    const selected = { ...workflow.jobs[job].env };
+    if (platform) {
+      const choice = selected.FORGE_CHECK_TEST_WORKERS.match(/^\$\{\{ matrix\.os == 'ubuntu-24\.04' && '([12])' \|\| '([12])' \}\}$/u);
+      assert.ok(choice, 'merge bindings must select the explicit platform budget');
+      selected.FORGE_CHECK_TEST_WORKERS = choice[platform === 'ubuntu-24.04' ? 1 : 2];
+    }
     // 在独立子进程中清除外层测试的预算注入，重现 Actions 根命令的实际环境。
     const { completion } = startWorkflowProbe(['--input-type=module', '-e', `
       import {setImmediate} from 'node:timers/promises';
@@ -208,7 +214,7 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
   assert.deepEqual(workflow.permissions, { contents: 'read' });
   assert.deepEqual(workflow.jobs.verify.strategy.matrix['node-version'], [24]);
   assert.deepEqual(workflow.jobs.verify.strategy.matrix.os, ['ubuntu-24.04']);
-  assert.deepEqual(workflow.jobs.verify.strategy.matrix.shard, [1, 2, 3]);
+  assert.deepEqual(workflow.jobs.verify.strategy.matrix.shard, [1, 2]);
   assert.equal(workflow.jobs.verify.strategy.matrix.include, undefined);
   assert.deepEqual(workflow.jobs.verify.needs, ['build-linux']);
   const builder = workflow.jobs['build-linux'];
@@ -223,14 +229,14 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
   assert.ok(steps.some((step) => step.run === 'pnpm install --frozen-lockfile'));
   assert.equal(steps.some((step) => step.run === 'pnpm build'), false);
   assert.ok(steps.findIndex(step => step.run === 'pnpm check:ci --restore-build tmp/ci-build')
-    < steps.findIndex(step => step.run === 'pnpm check:ci --coverage-shard ${{ matrix.shard }}/3'));
+    < steps.findIndex(step => step.run === 'pnpm check:ci --coverage-shard ${{ matrix.shard }}/2'));
   const windows = workflow.jobs['verify-windows'];
   assert.equal(windows['runs-on'], 'windows-2025');
-  assert.deepEqual(windows.strategy.matrix.shard, [1, 2, 3, 4, 5, 6]);
+  assert.deepEqual(windows.strategy.matrix.shard, [1, 2, 3, 4, 5, 6, 7, 8]);
   assert.equal(windows.strategy['fail-fast'], false);
   assert.equal(windows.steps.find(step => step.uses === 'actions/setup-node@v6').with['node-version'], '${{ env.FORGE_CI_NODE_VERSION }}');
   assert.ok(windows.steps.some(step => step.run === 'pnpm build'));
-  const windowsCoverage = windows.steps.find(step => step.run === 'pnpm check:ci --coverage-shard ${{ matrix.shard }}/6');
+  const windowsCoverage = windows.steps.find(step => step.run === 'pnpm check:ci --coverage-shard ${{ matrix.shard }}/8');
   assert.equal(windowsCoverage.env.FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS, '1');
   const upload = windows.steps.find(step => step.uses === 'actions/upload-artifact@v7');
   assert.equal(upload.with['if-no-files-found'], 'error');

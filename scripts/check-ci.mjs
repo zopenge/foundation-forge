@@ -20,6 +20,12 @@ const digest = value => createHash('sha256').update(JSON.stringify(value)).diges
 const repoPath = file => relative(repositoryRoot, file).replaceAll('\\', '/');
 const hostedActions = () => process.env.GITHUB_ACTIONS === 'true'
   && process.env.RUNNER_ENVIRONMENT === 'github-hosted';
+const coverageCommands = new Set(['coverage-shard', 'merge', 'stage-build', 'restore-build']);
+
+export function ciWorkerLimit(kind, { workers = testWorkerLimit(), platform = process.platform, hosted = hostedActions() } = {}) {
+  if (workers === 1 || (workers === 2 && hosted && platform === 'linux' && coverageCommands.has(kind))) return workers;
+  throw new Error('CI_WORKER_BUDGET');
+}
 
 export function parseCiCheckArguments(args) {
   if (args.length === 1 && args[0] === '--gates') return { kind: 'gates' };
@@ -52,7 +58,7 @@ async function assertUnchanged(before) {
 export async function runCiCheck(args, signal) {
   signal?.throwIfAborted();
   const command = parseCiCheckArguments(args);
-  if (testWorkerLimit() !== 1) throw new Error('CI_SINGLE_WORKER_REQUIRED');
+  const workers = ciWorkerLimit(command.kind);
   const model = await discoverWorkspacePackageModel({ repositoryRoot });
   const before = await collectWorkspaceFingerprint(repositoryRoot);
   const distributed = hostedActions() && process.platform === 'win32' && process.env.FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS === '1';
@@ -88,8 +94,8 @@ export async function runCiCheck(args, signal) {
     };
     if (command.kind === 'shard') await runFullCheck({ signal, label: 'check:ci-shard', coverage });
     else {
-      // build由同一干净CI作业显式执行；本入口只产出部分coverage，不代替公共门禁或full收据。
-      context = await createTestRunContext({ packages: model.packages, workers: 1, signal });
+      // 构建由当前 CI 运行准备。本入口只产出分片证据。
+      context = await createTestRunContext({ packages: model.packages, workers, signal });
       const failures = [];
       try {
         await coverage({ packages: model.packages, context });

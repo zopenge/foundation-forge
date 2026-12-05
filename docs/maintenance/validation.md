@@ -84,7 +84,7 @@ Vitest调度编号可能在旧worker退出前复用，因此真实fork槽持有�
 1. 确认候选提交已推送，工作区干净，并记录 `git rev-parse HEAD` 与 `git ls-remote origin refs/heads/<branch>` 返回的精确 SHA，两者必须一致。
 2. 在 GitHub Actions 的 CI 页面选择验收分支并执行 Run workflow，或显式运行 `gh workflow run ci.yml --ref <branch>`。默认分支必须已包含 `workflow_dispatch` 配置。不要自动重试或用占位成功状态替代验收。
 3. 使用 `gh run list --workflow ci.yml --branch <branch> --event workflow_dispatch --json databaseId,headSha,event,status,conclusion` 找到本次运行，再用 `gh run view <run-id> --json headSha,event,status,conclusion,jobs` 核对事件、精确 SHA 和结果。必须是候选 SHA，所有矩阵任务均成功，不能接受旧运行、跳过任务或仅有部分平台通过。
-4. 保留运行链接和候选 SHA 作为验收证据。Linux Ubuntu 24.04 与 Windows 2025 都只使用 Node.js 24，各自执行公共门禁和下述单 worker 覆盖率分片及必需汇总，完整保留构建、lint、类型检查、循环依赖、覆盖率、浏览器边界和真实 tarball 消费验证。CI 矩阵收敛不修改公开包的 Node.js 兼容范围；矩阵外版本不再具有每轮完整 CI 的兼容性证据。
+4. 保留运行链接和候选 SHA 作为验收证据。Linux Ubuntu 24.04 与 Windows 2025 都只使用 Node.js 24，各自执行公共门禁、覆盖率分片和必需汇总，完整保留构建、lint、类型检查、循环依赖、覆盖率、浏览器边界和真实 tarball 消费验证。CI 矩阵收敛不修改公开包的 Node.js 兼容范围；矩阵外版本不再具有每轮完整 CI 的兼容性证据。
 5. 候选提交发生任何变化后重新验收并核对新 SHA；合并或发布时再次确认实际交付 SHA 与验收证据一致。
 
 切换前只读核实目标分支的 required status checks、规则集及合并队列。手动运行绑定候选提交；若保护要求其他提交或自动事件的检查，先明确满足方式和所需最小规则调整，再由维护者确认。不得自行降低保护、伪造状态或绕过权限错误；未解决的 required checks 应作为合并阻塞报告，避免永久 pending。
@@ -93,7 +93,7 @@ Vitest调度编号可能在旧worker退出前复用，因此真实fork槽持有�
 
 ## CI 公共门禁与覆盖率分片
 
-两个操作系统分别通过 `pnpm check:ci --gates` 执行一次完整构建、静态检查、真实 tarball、安装和消费者验证。Linux 公共门禁也执行完整脚本测试。覆盖率分片从干净 checkout 安装依赖，取得本平台构建后调用 `pnpm check:ci --coverage-shard <index/count>`。Windows 六片、Linux 三片，每台机器仍由根预算限制为一个测试 worker。公共门禁与覆盖率分片均不产生 full 收据。旧 `--shard` 保留包含公共门禁的行为，供已有调用使用。用例、断言、隔离、取消、超时及原生关闭规则均不减少。
+两个操作系统分别通过 `pnpm check:ci --gates` 执行一次完整构建、静态检查、真实 tarball、安装和消费者验证。Linux 公共门禁也执行完整脚本测试。覆盖率分片从干净 checkout 安装依赖，取得本平台构建后调用 `pnpm check:ci --coverage-shard <index/count>`。Windows 八片每台一个测试 worker，Linux 两片每台两个测试 worker。两种预算均由根上下文审计，公共门禁与覆盖率汇总仍各以一个 worker 执行。公共门禁与覆盖率分片均不产生 full 收据。旧 `--shard` 保留包含公共门禁的行为，供已有调用使用。用例、断言、隔离、取消、超时及原生关闭规则均不减少。
 
 Windows 公共门禁在包构建和干净消费者安装结束后，将只读类型检查及循环依赖检查与消费者验收并行。Windows 的脚本测试按 `script-tests.verify.json` 分配给覆盖率作业，各自在覆盖率测试结束后逐文件隔离执行。整个分片通过后才写入脚本测试与覆盖率收据。更新 `coverageShardWeights` 时使用可比较的 CI 文件耗时，核对两个平台的最慢分片；汇总独立核验两类测试文件各自的完整并集。
 
@@ -109,7 +109,7 @@ Windows CI 直接将 `package.json` 固定的 pnpm 安装到 runner 私有临时
 
 单片通过且原 context 最终审计成功后，才生成标为 `ci-coverage-shard` 的报告和官方 blob。报告只包含源码/构建指纹、运行时、workflow run/attempt、文件与计数、blob 摘要及 worker 审计，不保存完整环境或凭据，也不写出 full 发布收据。覆盖率 artifact 保留一天，包含该片的两个结果文件以及 Windows 第一分片供汇总使用的构建。整个 `tmp/` 和消费者工作目录均不上传。
 
-Linux 覆盖率由独立构建作业从干净 checkout 编译一次。三个分片和 Linux 汇总均复用当前 workflow run 的同一份构建，恢复前核对提交、源码、精确运行时和全部构建摘要。Linux 公共门禁独立构建并验证真实 tarball。Windows 各分片独立构建，第一片把构建随 `part-1-attempt-A/build/` 交给同平台汇总。两个平台的必需汇总作业等待所有覆盖率分片，通过原有分片收据重新核对源码、构建摘要、精确运行时、worker 审计及 blob 摘要。产物恢复拒绝覆盖现有 `dist`，并在加载前再核对摘要。每片选择不晚于当前 attempt 的最近一份。跨 run、未来 attempt、非法或损坏的旧覆盖率候选仍失败。显式本地运行使用独立的 null/null 绑定，不能与托管 run 混用。
+Linux 覆盖率由独立构建作业从干净 checkout 编译一次。两个分片和 Linux 汇总均复用当前 workflow run 的同一份构建，恢复前核对提交、源码、精确运行时和全部构建摘要。Linux 公共门禁独立构建并验证真实 tarball。Windows 各分片独立构建，第一片把构建随 `part-1-attempt-A/build/` 交给同平台汇总。两个平台的必需汇总作业等待所有覆盖率分片，通过原有分片收据重新核对源码、构建摘要、精确运行时、worker 审计及 blob 摘要。产物恢复拒绝覆盖现有 `dist`，并在加载前再核对摘要。每片选择不晚于当前 attempt 的最近一份。跨 run、未来 attempt、非法或损坏的旧覆盖率候选仍失败。显式本地运行使用独立的 null/null 绑定，不能与托管 run 混用。
 
 人工只重跑一片时，其余片可复用本 run 中绑定完全相同的成功产物；选出的完整并集仍须恰好包含全部当前测试文件，缺片、重复、遗漏及原作业未收尾都失败。真实 Vitest 合并原始覆盖率，核对文件及计数，再沿原覆盖率报告事务发布；不重新执行测试，不把部分成功当完整成功。
 
