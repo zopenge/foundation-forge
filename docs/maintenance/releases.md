@@ -72,7 +72,7 @@ npm publish 继续只使用 `npm` environment 约束的 OIDC Trusted Publishing�
 
 配置完成后的发布事件验收应由一次新的 `main` push 触发，确认 Release workflow
 生成或更新 `Version Packages` PR。独立 CI 只由维护者显式手动启动，使用 Node 24
-验证 Linux 四片、Windows 八片的单 worker 覆盖率及两个必需汇总；不通过关闭/重开 PR、手工批准或跳过 CI 来制造成功。定向重跑后仍须通过完整汇总，复用边界见[验证契约](validation.md#ci-公共门禁与覆盖率分片)。
+运行 Linux 和 Windows 的公共门禁与完整覆盖率汇总。不通过关闭或重开 PR、手工批准或跳过 CI 来制造成功。定向重跑、分片设置和结果复用遵循[验证契约](validation.md#ci-公共门禁与覆盖率分片)。
 本地 YAML 与测试通过只能证明配置结构和凭据映射正确，不能替代这次 GitHub 事件验收。
 
 仓库、package、版本、public exports、内部依赖和发布顺序均从 workspace、
