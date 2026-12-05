@@ -1,4 +1,4 @@
-import { fixture } from './helpers/prebuilt-publication-fixture.js';
+import { fixtureWithManagementCache } from './helpers/prebuilt-publication-fixture.js';
 import { readFile } from 'node:fs/promises';
 import { createServer as httpServer, request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http';
 import { createServer as httpsServer } from 'node:https';
@@ -95,7 +95,7 @@ it('binds credentials after native candidate observation and shares them through
   const acceptance = [{ command: 'node', args: ['-e',
     `const samples = ${JSON.stringify([token, cookie].map(value => Buffer.from(value).toString('base64')))}.map(value => Buffer.from(value, 'base64').toString()); if (Object.values(process.env).some(value => samples.some(sample => value.includes(sample)))) process.exit(1);`] }];
   // 两次受管别名查询和两次真实 TLS 读取共用阶段预算，单次请求仍限 1 秒。
-  const value = await fixture(true, acceptance, { idempotent: true, jobs: [{ command: 'node', args: ['-e', 'process.exit(0)'] }] },
+  const value = await fixtureWithManagementCache(true, acceptance, { idempotent: true, jobs: [{ command: 'node', args: ['-e', 'process.exit(0)'] }] },
     { deploymentMs: 10_000 });
   const versionHost = `fixture-${value.sha}.vercel.app`;
   const networkFixture = await network(async (request, response) => {
@@ -156,7 +156,7 @@ it('binds credentials after native candidate observation and shares them through
 }, 300_000);
 
 it('waits for the staged predecessor to leave the public edge before completing a promotion', async () => {
-  const value = await fixture(false, undefined, { idempotent: true, jobs: [{ command: 'node', args: ['-e', 'process.exit(0)'] }] },
+  const value = await fixtureWithManagementCache(false, undefined, { idempotent: true, jobs: [{ command: 'node', args: ['-e', 'process.exit(0)'] }] },
     { deploymentMs: 10_000 });
   const previous = { schemaVersion: 1, sourceSha: 'd'.repeat(40), configSha256: 'e'.repeat(64), artifactSha256: 'f'.repeat(64) };
   const publicReads: string[] = [];

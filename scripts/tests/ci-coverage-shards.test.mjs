@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { lstat, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, readdir, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ensureTestTemporaryDirectory } from '../test-temporary-directory.mjs';
@@ -123,4 +124,58 @@ test('partial reruns keep earlier bytes and select the newest valid artifact for
   const previous = contents.find(value => value.bytes === 'older');
   await writeFile(resolve(root, previous.name, 'blob.json'), 'corrupt');
   await assert.rejects(readCoverageShardArtifacts({ ...options, binding: current, expectedFiles: files }), /CI_SHARD_BLOB/u);
+});
+
+test('restores the selected first shard build only after every shard binds its bytes', async t => {
+  const { restoreCoverageBuild, stageCoverageBuild } = await import('../ci-coverage-build.mjs');
+  const { collectDistDigests } = await import('../check-fingerprint.mjs');
+  const { persistCoverageShard, readCoverageShardArtifacts } = await import('../ci-coverage-shards.mjs');
+  const repositoryRoot = fileURLToPath(new URL('../../', import.meta.url));
+  const base = await ensureTestTemporaryDirectory(repositoryRoot, resolve(repositoryRoot, 'tmp/ci-shard-tests'));
+  const root = await mkdtemp(resolve(base, 'build-')), owned = await lstat(root);
+  t.after(async () => {
+    const current = await lstat(root);
+    if (current.isSymbolicLink() || current.dev !== owned.dev || current.ino !== owned.ino) throw new Error('CI_FIXTURE_IDENTITY_CHANGED');
+    await rm(root, { recursive: true, force: true });
+  });
+  const directory = resolve(root, 'tmp/ci-shards'), producer = resolve(root, 'producer/packages/demo');
+  const packageRoot = resolve(root, 'packages/demo'), liveBuild = resolve(packageRoot, 'dist');
+  const liveFile = resolve(liveBuild, 'index.js');
+  await mkdir(resolve(producer, 'dist'), { recursive: true });
+  await mkdir(packageRoot, { recursive: true });
+  const original = 'export const bound = true;\n';
+  await writeFile(resolve(producer, 'dist/index.js'), original);
+  const packages = [{ name: '@fixture/demo', packageRoot }];
+  const producingPackages = [{ ...packages[0], packageRoot: producer }];
+  const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+  const artifact = { repositoryRoot: root, directory };
+  const dist = digest(await collectDistDigests(producingPackages));
+  const saveShard = (index, attempt) => persistCoverageShard({ ...artifact, blob: Buffer.from(`shard-${index}`),
+    part: { ...part(index), binding: { ...binding, dist, attempt } } });
+  const firstShard = await saveShard(1, '1');
+  await saveShard(2, '2');
+  await stageCoverageBuild({ shardDirectory: firstShard, packages: producingPackages });
+  const stagedFile = resolve(firstShard, 'build/demo/dist/index.js');
+  const restore = () => restoreCoverageBuild({ repositoryRoot: root, directory, packages, attempt: '2',
+    verify: digests => readCoverageShardArtifacts({ ...artifact, binding: { ...binding, attempt: '2', dist: digest(digests) },
+      expectedFiles: files }) });
+  await writeFile(stagedFile, 'tampered');
+  await assert.rejects(restore(), /CI_SHARD_INVALID/u);
+  await assert.rejects(lstat(liveBuild), { code: 'ENOENT' });
+  await writeFile(stagedFile, original);
+  const latest = await saveShard(1, '2');
+  await assert.rejects(restore(), { code: 'ENOENT' });
+  await assert.rejects(lstat(liveBuild), { code: 'ENOENT' });
+  await unlink(resolve(latest, 'blob.json'));
+  await unlink(resolve(latest, 'manifest.json'));
+  await rmdir(latest);
+  await mkdir(liveBuild);
+  await writeFile(liveFile, 'existing');
+  await assert.rejects(restore(), /CI_BUILD_ARTIFACT_INVALID/u);
+  assert.equal(await readFile(liveFile, 'utf8'), 'existing');
+  await unlink(liveFile);
+  await rmdir(liveBuild);
+  const evidence = await restore();
+  assert.deepEqual(evidence.expected, { files, passed: 2, skipped: 0 });
+  assert.equal(await readFile(liveFile, 'utf8'), original);
 });

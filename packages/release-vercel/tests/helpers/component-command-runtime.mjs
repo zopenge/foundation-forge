@@ -22,11 +22,11 @@ async function readFixtureIndex(root) {
 }
 
 /** 仅在测试子进程内安装；真实公共入口不变，push/fetch/应用命令保留原执行器。 */
-export function installReadQueryComponentExecution(Execution, { readOnlyCheckoutStatus = false, fixtureManagementRoot } = {}) {
+export function installReadQueryComponentExecution(Execution, { readOnlyCheckoutStatus = false, fixtureManagementRoot, managementOnly = false } = {}) {
   const git = Execution.prototype.git, streamGit = Execution.prototype.streamGit, observeCheckout = Execution.prototype.observeCheckout;
   const receiver = value => new Execution(value.cwd, value.config, value.signal, []);
   let previousIndex;
-  Execution.prototype.git = function (args) { return git.call(readOnlyGit(args) ? receiver(this) : this, args); };
+  if (!managementOnly) Execution.prototype.git = function (args) { return git.call(readOnlyGit(args) ? receiver(this) : this, args); };
   Execution.prototype.streamGit = async function (args, consume, exitCodes) {
     const invocation = args.join('\0');
     if (this.cwd === fixtureManagementRoot && invocation === fixtureManagementFiles && exitCodes === undefined) {
@@ -38,11 +38,12 @@ export function installReadQueryComponentExecution(Execution, { readOnlyCheckout
         }
         previousIndex = undefined;
         const output = [];
-        await streamGit.call(receiver(this), args, chunk => { output.push(Buffer.from(chunk)); consume(chunk); });
+        await streamGit.call(managementOnly ? this : receiver(this), args, chunk => { output.push(Buffer.from(chunk)); consume(chunk); });
         if (isDeepStrictEqual(input, await readFixtureIndex(this.cwd))) previousIndex = { input, output };
         return;
       }
     }
+    if (managementOnly) return streamGit.call(this, args, consume, exitCodes);
     // 指定的状态查询保留实际读取和结果解析，禁止可选的 Git 索引刷新写入。
     if (readOnlyCheckoutStatus && invocation === checkoutStatus) {
       return streamGit.call(receiver(this), ['--no-optional-locks', ...args], consume, exitCodes);
@@ -50,6 +51,6 @@ export function installReadQueryComponentExecution(Execution, { readOnlyCheckout
     return streamGit.call(readOnlyGit(args) ? receiver(this) : this, args, consume, exitCodes);
   };
   // 组件只接入部分查询；其余查询仍逐命令受管，不声明完整生产批次。
-  Execution.prototype.observeCheckout = function (operation) { return operation(); };
+  if (!managementOnly) Execution.prototype.observeCheckout = function (operation) { return operation(); };
   return () => { Execution.prototype.git = git; Execution.prototype.streamGit = streamGit; Execution.prototype.observeCheckout = observeCheckout; };
 }

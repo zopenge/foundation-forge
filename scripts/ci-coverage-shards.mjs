@@ -92,6 +92,7 @@ export async function persistCoverageShard({ repositoryRoot, directory, part, bl
   await mkdir(target); // 不覆盖上一次或其他作业的结果。
   await writeFile(resolve(target, 'blob.json'), blob, { flag: 'wx' });
   await writeFile(resolve(target, 'manifest.json'), `${JSON.stringify({ ...part, blobSha256: digest(blob) }, null, 2)}\n`, { flag: 'wx' });
+  return target;
 }
 
 export async function readCoverageShardArtifacts({ repositoryRoot, directory, binding, expectedFiles }) {

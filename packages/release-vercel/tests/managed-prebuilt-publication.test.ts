@@ -1,4 +1,4 @@
-import { fixture } from './helpers/prebuilt-publication-fixture.js';
+import { cacheFixtureManagementQueries, fixtureWithManagementCache } from './helpers/prebuilt-publication-fixture.js';
 import { git } from './helpers/managed-fixture.js';
 import { preparePrebuiltRelease, publishPreparedPrebuiltRelease, runRelease } from '../src/node.js';
 import { ReleaseError } from '../src/node/errors.js';
@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 
 describe('managed prebuilt candidate recovery through public entry', () => {
   it('re-seals the prepared artifact on a fresh checkout and promotes only the original deployment', async () => {
-    const value = await fixture();
+    const value = await fixtureWithManagementCache();
     const transport = { ...value.transport, api: async (path: string, signal: AbortSignal) => {
       if (path.startsWith('/v4/aliases/') && value.promotions() === 0)
         return { alias: 'fixture.example.invalid', projectId: 'prj_fixture', deploymentId: 'dpl_previous' };
@@ -27,6 +27,7 @@ describe('managed prebuilt candidate recovery through public entry', () => {
       const cwd = resolve(value.root, name);
       git(value.root, 'clone', '--branch', 'dev', '--', value.cwd, cwd);
       git(cwd, 'remote', 'set-url', 'origin', value.remote);
+      cacheFixtureManagementQueries(cwd);
       return cwd;
     };
     const copyOutput = async (target: string) => {
@@ -49,7 +50,7 @@ describe('managed prebuilt candidate recovery through public entry', () => {
     expect(value.promotions()).toBe(1);
   }, 300_000);
 it('publishes once and observes the saved exact ID through status and verify without Git integration', async () => {
-    const value = await fixture();
+    const value = await fixtureWithManagementCache();
     const published = await runRelease({ command: 'publish', cwd: value.cwd, transport: value.transport });
     expect(published, JSON.stringify(published.error)).toMatchObject({ ok: true, processes: { status: 'closed' },
       prebuilt: { deploymentId: 'dpl_candidate', promotionVerified: true } });
@@ -64,7 +65,7 @@ it('publishes once and observes the saved exact ID through status and verify wit
     expect(value.ref('dev')).toBe(value.initial); expect(value.ref('main')).toBe(value.initial);
   }, 300_000);
 it('observes an accepted promotion with a lost response and never promotes the candidate twice', async () => {
-    const value = await fixture(); value.hooks.promote = () => { throw new ReleaseError('VERCEL_API'); };
+    const value = await fixtureWithManagementCache(); value.hooks.promote = () => { throw new ReleaseError('VERCEL_API'); };
     const failed = await runRelease({ command: 'publish', cwd: value.cwd, transport: value.transport });
     let receiptDiagnostic: unknown;
     // 只在未到达预期阶段时读取本fixture回执，保留锁释放等收尾之前的主体首错。

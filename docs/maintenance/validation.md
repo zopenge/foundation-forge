@@ -107,7 +107,7 @@ Windows 公共门禁在包构建和干净消费者安装结束后，将只读类
 
 单片通过且原 context 最终审计成功后，才生成标为 `ci-coverage-shard` 的报告和官方 blob。报告只包含源码/构建指纹、运行时、workflow run/attempt、文件与计数、blob 摘要及 worker 审计，不保存完整环境或凭据，也不写出 full 发布收据。artifact 只上传该片的两个结果文件，保留一天；不上传整个 `tmp/` 或消费者工作目录。
 
-两个平台的必需汇总作业等待所有覆盖率分片成功，重新从同一提交安装和构建，再按平台下载当前 workflow run 内全部 attempt 的 artifact。上传保留唯一的 `part-N-attempt-A/` 层，合并下载不会覆盖其他片或旧 attempt。每份候选均校验同一 run、源码、构建、精确运行时、平台、worker 审计及 blob 摘要，再为每片选择不晚于当前 attempt 的最近一份。跨 run、未来 attempt、非法或损坏的旧候选仍失败，不能用新版结果掩盖损坏输入。显式本地运行使用独立的 null/null 绑定，不能与托管 run 混用。
+两个平台的必需汇总作业等待所有覆盖率分片成功，从同一提交安装依赖，再按平台下载当前 workflow run 内全部 attempt 的 artifact。每个分片仍从干净 checkout 独立构建，Linux 汇总也独立重建。Windows 第一分片将 `dist` 放在自身的 `part-1-attempt-A/build/`，汇总复用和第一片最新收据一起上传的构建。Windows 汇总在加载产物前核对所有分片的构建摘要、源码、精确运行时及 worker 审计，拒绝覆盖现有 `dist`，恢复后重新核对摘要。上传保留唯一的 `part-N-attempt-A/` 层；每片选择不晚于当前 attempt 的最近一份，并核对 blob 摘要。跨 run、未来 attempt、非法或损坏的旧覆盖率候选仍失败。显式本地运行使用独立的 null/null 绑定，不能与托管 run 混用。
 
 人工只重跑一片时，其余片可复用本 run 中绑定完全相同的成功产物；选出的完整并集仍须恰好包含全部当前测试文件，缺片、重复、遗漏及原作业未收尾都失败。真实 Vitest 合并原始覆盖率，核对文件及计数，再沿原覆盖率报告事务发布；不重新执行测试，不把部分成功当完整成功。
 

@@ -7,6 +7,7 @@ import { collectDistDigests, collectWorkspaceFingerprint } from './check-fingerp
 import { runFullCheck } from './check-full.mjs';
 import { openCheckCancellation } from './check-cancellation.mjs';
 import { coverageShardDirectoryName, parseCoverageShard, persistCoverageShard, readCoverageShardArtifacts } from './ci-coverage-shards.mjs';
+import { restoreCoverageBuild, stageCoverageBuild } from './ci-coverage-build.mjs';
 import { runWorkspaceCoverageBatch, mergeWorkspaceCoverage } from './run-workspace-coverage-batch.mjs';
 import { discoverPackageTestFiles } from './run-workspace-coverage.mjs';
 import { discoverWorkspacePackageModel } from './workspace-packages.mjs';
@@ -15,6 +16,8 @@ import { testWorkerLimit } from './test-worker-budget.mjs';
 
 const repositoryRoot = fileURLToPath(new URL('../', import.meta.url));
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const usesWindowsCoverageBuild = () => process.platform === 'win32' && process.env.GITHUB_ACTIONS === 'true'
+  && process.env.RUNNER_ENVIRONMENT === 'github-hosted';
 
 export function parseCiCheckArguments(args) {
   if (args.length === 1 && args[0] === '--gates') return { kind: 'gates' };
@@ -26,12 +29,12 @@ export function parseCiCheckArguments(args) {
   throw new Error('CI_ARGUMENT');
 }
 
-async function binding(model, input) {
+async function binding(model, input, distDigests) {
   const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: repositoryRoot, encoding: 'utf8', windowsHide: true });
   if (head.status !== 0 || !/^[a-f0-9]{40}$/u.test(head.stdout.trim())) throw new Error('CI_SOURCE_UNKNOWN');
   const commit = head.stdout.trim();
   if (process.env.GITHUB_SHA && process.env.GITHUB_SHA !== commit) throw new Error('CI_SOURCE_CHANGED');
-  return { commit, source: digest(input.files), dist: digest(await collectDistDigests(model.packages)),
+  return { commit, source: digest(input.files), dist: digest(distDigests ?? await collectDistDigests(model.packages)),
     node: process.version, platform: process.platform, architecture: process.arch, workers: testWorkerLimit(), repositoryRoot,
     vitest: JSON.parse(await readFile(resolve(repositoryRoot, 'node_modules/vitest/package.json'), 'utf8')).version,
     run: process.env.GITHUB_RUN_ID ?? null, attempt: process.env.GITHUB_RUN_ATTEMPT ?? null };
@@ -82,7 +85,10 @@ export async function runCiCheck(args, signal) {
       environmentDigest: before.environmentDigest,
     };
     signal?.throwIfAborted();
-    await persistCoverageShard({ repositoryRoot, directory, blob, part });
+    const shardDirectory = await persistCoverageShard({ repositoryRoot, directory, blob, part });
+    if (command.kind === 'coverage-shard' && shard.index === 1 && usesWindowsCoverageBuild()) {
+      await stageCoverageBuild({ shardDirectory, packages: model.packages, signal });
+    }
     signal?.throwIfAborted();
     process.stdout.write(`CI coverage shard ${command.shard} completed; full evidence requires merge.\n`);
     return;
@@ -90,8 +96,13 @@ export async function runCiCheck(args, signal) {
   const selected = model.packages.filter(value => value.manifest.scripts?.['test:coverage']);
   const expectedFiles = (await Promise.all(selected.map(async value => (await discoverPackageTestFiles(value.packageRoot))
     .map(file => relative(repositoryRoot, resolve(value.packageRoot, file)).replaceAll('\\', '/'))))).flat();
-  const artifacts = await readCoverageShardArtifacts({ repositoryRoot, directory: resolve(repositoryRoot, command.directory),
-    binding: await binding(model, before), expectedFiles });
+  const directory = resolve(repositoryRoot, command.directory);
+  const verify = async dist => readCoverageShardArtifacts({ repositoryRoot, directory,
+    binding: await binding(model, before, dist), expectedFiles });
+  const artifacts = usesWindowsCoverageBuild()
+    ? await restoreCoverageBuild({ repositoryRoot, directory, packages: model.packages,
+      attempt: process.env.GITHUB_RUN_ATTEMPT, verify, signal })
+    : await verify();
   signal?.throwIfAborted();
   const context = await createTestRunContext({ packages: model.packages, workers: 1, signal });
   const failures = [];

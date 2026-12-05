@@ -141,7 +141,8 @@ jobs:
           cache: pnpm
           registry-url: https://registry.npmjs.org
       - run: pnpm install --frozen-lockfile
-      - run: pnpm build
+      - if: matrix.os != 'windows-2025'
+        run: pnpm build
       - uses: actions/download-artifact@v8
         with:
           pattern: ${{ matrix.os }}-coverage-*

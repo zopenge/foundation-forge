@@ -2,8 +2,9 @@
   "browserExports": [],
   "windowsSerialCoverageTests": ["tests/owned-scope-windows.test.ts", "tests/owned-close-drain.test.mjs"],
   "coverageShardWeights": {
-    "tests/owned-job-exit-accounting.test.mjs": 7,
-    "tests/owned-nested-git.test.mjs": 16,
-    "tests/owned-scope-windows.test.ts": 9
+    "tests/owned-job-exit-accounting.test.mjs": 8,
+    "tests/owned-nested-git.test.mjs": 18,
+    "tests/owned-scope-windows.test.ts": 9,
+    "tests/windows-termination-live.test.ts": 6
   }
 }

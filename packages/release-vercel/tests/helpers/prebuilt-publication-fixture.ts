@@ -4,7 +4,7 @@ import { afterEach, vi } from 'vitest';
 import type { ReleaseConfig, ReleaseTransport } from '../../src/contracts.js';
 
 const boundary = vi.hoisted(() => ({ counter: '', mode: 'ok' }));
-// 只有创建部署的外部 CLI 被换成随仓库维护的真实 Node 子进程；Git、槽位、锁、事务及关闭协议均真实运行。
+// 创建部署使用受控 Node 子进程。Git、槽位、锁、事务及关闭协议真实运行；指定的 Windows 夹具可复用同一状态的只读 Git 查询。
 vi.mock('../../src/node/execution.js', async importOriginal => {
   const original = await importOriginal<typeof import('../../src/node/execution.js')>();
   return { ...original, vercelInvocation: vi.fn((args: readonly string[]) => {
@@ -13,10 +13,23 @@ vi.mock('../../src/node/execution.js', async importOriginal => {
   }) };
 });
 import { ReleaseError } from '../../src/node/errors.js';
+import { Execution } from '../../src/node/execution.js';
 import { managedFixture } from './managed-fixture.js';
+import { installReadQueryComponentExecution } from './component-command-runtime.mjs';
 
 const owned: Awaited<ReturnType<typeof managedFixture>>[] = [];
-afterEach(async () => { for (const fixture of owned.splice(0)) await fixture.dispose(); boundary.counter = ''; boundary.mode = 'ok'; });
+const restoreQueries: (() => void)[] = [];
+afterEach(async () => {
+  for (const restore of restoreQueries.splice(0).reverse()) restore();
+  for (const fixture of owned.splice(0)) await fixture.dispose();
+  boundary.counter = ''; boundary.mode = 'ok';
+});
+
+export function cacheFixtureManagementQueries(root: string) {
+  if (process.platform === 'win32') restoreQueries.push(installReadQueryComponentExecution(Execution, {
+    fixtureManagementRoot: root, managementOnly: true,
+  }));
+}
 async function fixture(withAlias = false, acceptance?: ReleaseConfig['acceptance'], completion?: ReleaseConfig['completion'],
   limits?: Pick<ReleaseConfig['limits'], 'deploymentMs'>) {
   const value = await managedFixture(); owned.push(value);
@@ -77,5 +90,10 @@ async function fixture(withAlias = false, acceptance?: ReleaseConfig['acceptance
     creates: async () => Number(await readFile(boundary.counter, 'utf8')) };
 }
 
+export async function fixtureWithManagementCache(...args: Parameters<typeof fixture>) {
+  const value = await fixture(...args);
+  cacheFixtureManagementQueries(value.cwd);
+  return value;
+}
 
 export { boundary, fixture };

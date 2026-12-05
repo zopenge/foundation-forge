@@ -208,13 +208,15 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
   assert.deepEqual(merge.strategy.matrix.os, ['ubuntu-24.04', 'windows-2025']);
   assert.equal(merge['runs-on'], '${{ matrix.os }}');
   assert.equal(merge.if, undefined);
-  assert.ok(merge.steps.some(step => step.run === 'pnpm build'));
-  assert.ok(merge.steps.some(step => step.run === 'pnpm check:ci --merge tmp/ci-shards'));
+  assert.equal(merge.steps.find(step => step.run === 'pnpm build').if, "matrix.os != 'windows-2025'");
+  const combine = merge.steps.find(step => step.run === 'pnpm check:ci --merge tmp/ci-shards');
+  assert.equal(combine.if, undefined);
   const download = merge.steps.find(step => step.uses === 'actions/download-artifact@v8');
   assert.equal(download.with.pattern, '${{ matrix.os }}-coverage-*');
   for (const key of ['run-id', 'repository', 'github-token']) assert.equal(download.with[key], undefined);
   assert.equal(download.with['merge-multiple'], true);
   assert.equal(download.with.path, 'tmp/ci-shards');
+  assert.ok(merge.steps.indexOf(combine) > merge.steps.indexOf(download));
   const complete = workflow.jobs.complete;
   assert.deepEqual(complete.needs, ['verify-gates', 'verify', 'verify-windows', 'merge']);
   assert.equal(complete.if, '${{ always() }}');

@@ -54,8 +54,11 @@ it.runIf(process.platform === 'win32')('rechecks a fixture management path when 
   let restore: (() => void) | undefined;
   try {
     const source = await freezeManagedSource(f.cwd, 'release.config.json', f.execution);
+    const { git: gitMethod, observeCheckout } = Execution.prototype;
     const stream = vi.spyOn(Execution.prototype, 'streamGit');
-    restore = installReadQueryComponentExecution(Execution, { fixtureManagementRoot: f.cwd });
+    restore = installReadQueryComponentExecution(Execution, { fixtureManagementRoot: f.cwd, managementOnly: true });
+    expect(Execution.prototype.git).toBe(gitMethod);
+    expect(Execution.prototype.observeCheckout).toBe(observeCheckout);
     await assertManagementUntracked(source, f.execution);
     await assertManagementUntracked(source, f.execution);
     expect(stream).toHaveBeenCalledTimes(1);
