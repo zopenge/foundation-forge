@@ -105,7 +105,7 @@ export async function persistCoverageShard({ repositoryRoot, directory, part, bl
   return target;
 }
 
-export async function readCoverageShardArtifacts({ repositoryRoot, directory, binding, expectedFiles, expectedScripts }) {
+export async function readCoverageShardArtifacts({ repositoryRoot, directory, binding, expectedFiles, expectedScripts, expectedAttempts }) {
   await lstat(directory);
   const root = await ensureTestTemporaryDirectory(repositoryRoot, directory), selected = new Map(), expected = new Set(expectedFiles);
   const expectedScriptSet = expectedScripts && new Set(expectedScripts);
@@ -126,6 +126,7 @@ export async function readCoverageShardArtifacts({ repositoryRoot, directory, bi
     if (!previous || attempt > previous.attempt) selected.set(part.shard.index, { part, attempt, name: `${entry.name}.json`, bytes });
   }
   const entries = [...selected.values()].sort((left, right) => left.part.shard.index - right.part.shard.index);
+  if (expectedAttempts !== undefined && !isDeepStrictEqual(entries.map(value => value.attempt), expectedAttempts)) fail('ATTEMPT');
   return { expected: validateCoverageShards(entries.map(value => value.part), binding, expectedFiles, expectedScripts),
     blobs: entries.map(({ name, bytes }) => ({ name, bytes })) };
 }

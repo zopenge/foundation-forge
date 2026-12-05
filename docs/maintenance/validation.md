@@ -101,7 +101,7 @@ Windows 公共门禁在包构建和干净消费者安装结束后，依次执行
 
 所有生产分片、公共门禁和合并作业从 workflow 顶层 `FORGE_CI_NODE_VERSION` 取得同一精确 Node 24 补丁版本。不能只向 setup-node 传主版本或范围：不同 runner 的预装缓存可能选择不同补丁，从而被 blob 的严格运行时绑定拒绝。升级该值时重新验收整组作业；Linux 仍只有一个 Node 版本，合并校验继续拒绝补丁不同的输入，不通过忽略版本差异恢复。
 
-Windows CI 从 npm 官方 registry 下载 `package.json` 固定版本的 pnpm 发行包，核对 SHA-512 摘要后解压到 runner 私有临时目录，检查实际版本后才加入作业路径。第一片将官方发行包保存到本轮 artifact。Windows 汇总有该文件时从 registry 重新读取摘要进行校验，artifact 已过期等导致文件缺失时则从官方 registry 下载。已有文件摘要不符会令作业失败。随后使用 `setup-node` 的 pnpm 依赖缓存与冻结锁文件安装。Linux 和发布流程继续使用各自原有的 pnpm 初始化。
+Windows CI 从 npm 官方 registry 下载 `package.json` 固定版本的 pnpm 发行包，核对 SHA-512 摘要后解压到 runner 私有临时目录，检查实际版本后才加入作业路径。随后使用 `setup-node` 的 pnpm 依赖缓存与冻结锁文件安装。Windows 汇总沿用分片上已安装的环境。Linux 和发布流程继续使用各自原有的 pnpm 初始化。
 
 长的 prebuilt publication 和 completion 文件按职责拆成可独立调度的小文件；共享 helper 只集中原夹具、mock 注册与收尾，每个用例仍创建自己的真实资源。原十三个展开用例的完整调用体与断言保持一致，不共享已成功的动态槽位，也不依赖历史 `tmp/`。质量按场景、失败机制、原断言及完整覆盖率共同核对，不能用用例计数单独声称质量百分比。
 
@@ -109,7 +109,9 @@ Windows CI 从 npm 官方 registry 下载 `package.json` 固定版本的 pnpm �
 
 单片通过且原 context 最终审计成功后，才生成标为 `ci-coverage-shard` 的报告和官方 blob。报告只包含源码/构建指纹、运行时、workflow run/attempt、文件与计数、blob 摘要及 worker 审计，不保存完整环境或凭据，也不写出 full 发布收据。覆盖率 artifact 保留一天，包含该片的两个结果文件。整个 `tmp/` 和消费者工作目录均不上传。
 
-Linux 覆盖率分片与汇总复用当前 workflow run 中由独立作业编译的同一份构建。Windows 分片同时从干净 checkout 开始各自构建，第一片通过后才将构建交给 Windows 汇总。两个平台使用同一产物格式，恢复前核对提交、源码、精确运行时和全部构建摘要。公共门禁各自独立构建并验证真实 tarball。两个平台的必需汇总作业等待所有覆盖率分片，通过分片收据重新核对源码、构建摘要、精确运行时、worker 审计及 blob 摘要。产物恢复拒绝覆盖现有 `dist`，并在加载前再核对摘要。每片选择不晚于当前 attempt 的最近一份。跨 run、未来 attempt、非法或损坏的旧覆盖率候选仍失败。显式本地运行使用独立的 null/null 绑定，不能与托管 run 混用。
+Linux 覆盖率分片与汇总复用当前 workflow run 中由独立作业编译的同一份构建。Windows 各分片同时开始，分别从干净 checkout 构建。负责 Windows 汇总的分片先上传自己的收据，再用只读 GitHub Actions 凭据等本轮其他分片成功结束，在原工作区完成汇总。公共门禁各自独立构建并验证真实 tarball。
+
+两个平台通过分片收据重新核对源码、构建摘要、精确运行时、worker 审计及 blob 摘要。Linux 恢复构建前核对提交、源码和全部构建摘要，且拒绝覆盖已有的 `dist`。Windows 要求每份收据对应 GitHub 报告的最新成功 attempt。兄弟分片失败时，负责汇总的分片也会失败，可一起重跑失败作业。单独重跑一个已成功的 Windows 分片后，还需重跑负责汇总的分片，`Complete CI` 会检查这个条件。跨 run、未来 attempt、非法或损坏的旧覆盖率候选仍失败。显式本地运行使用独立的 null/null 绑定，不能与托管 run 混用。
 
 人工只重跑一片时，其余片可复用本 run 中绑定完全相同的成功产物；选出的完整并集仍须恰好包含全部当前测试文件，缺片、重复、遗漏及原作业未收尾都失败。真实 Vitest 合并原始覆盖率，核对文件及计数，再沿原覆盖率报告事务发布；不重新执行测试，不把部分成功当完整成功。
 

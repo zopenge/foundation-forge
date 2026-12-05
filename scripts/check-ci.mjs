@@ -130,9 +130,14 @@ export async function runCiCheck(args, signal) {
   const expectedFiles = (await Promise.all(selected.map(async value => (await discoverPackageTestFiles(value.packageRoot))
     .map(file => repoPath(resolve(value.packageRoot, file)))))).flat();
   const expectedScripts = distributed ? (await discoverScriptTestFiles()).map(repoPath) : undefined;
+  const latestAttempts = process.env.FORGE_CI_EXPECTED_SHARD_ATTEMPTS;
+  if (latestAttempts !== undefined && (!distributed || !/^[1-9]\d*(?:,[1-9]\d*){1,7}$/u.test(latestAttempts))) {
+    throw new Error('CI_SHARD_ATTEMPT');
+  }
+  const expectedAttempts = latestAttempts?.split(',').map(Number);
   const directory = resolve(repositoryRoot, command.directory);
   const artifacts = await readCoverageShardArtifacts({ repositoryRoot, directory,
-    binding: await binding(model, before), expectedFiles, expectedScripts });
+    binding: await binding(model, before), expectedFiles, expectedScripts, expectedAttempts });
   signal?.throwIfAborted();
   const context = await createTestRunContext({ packages: model.packages, workers: 1, signal });
   const failures = [];

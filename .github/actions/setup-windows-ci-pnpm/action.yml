@@ -1,21 +1,9 @@
 name: Set up pnpm for Windows CI
 description: Install the repository's pinned pnpm directly in the hosted job's temporary directory
-inputs:
-  archive:
-    description: Optional official pnpm archive downloaded from this workflow run
-    required: false
-    default: ''
-outputs:
-  archive:
-    description: Path to the verified official pnpm archive
-    value: ${{ steps.install.outputs.archive }}
 runs:
   using: composite
   steps:
-    - id: install
-      shell: pwsh
-      env:
-        FOUNDATION_CI_PNPM_ARCHIVE: ${{ inputs.archive }}
+    - shell: pwsh
       run: |
         $requested = node -p "require('./package.json').packageManager"
         if ($LASTEXITCODE -ne 0 -or $requested -notmatch '^pnpm@([1-9]\d*\.\d+\.\d+)$') { throw 'CI_PNPM_PIN_REQUIRED' }
@@ -27,12 +15,8 @@ runs:
         if ($metadata.name -cne 'pnpm' -or $metadata.version -cne $version -or $metadata.dist.tarball -cne $distUrl) {
           throw 'CI_PNPM_REGISTRY_METADATA_INVALID'
         }
-        if ($env:FOUNDATION_CI_PNPM_ARCHIVE -and (Test-Path -LiteralPath $env:FOUNDATION_CI_PNPM_ARCHIVE -ErrorAction Stop)) {
-          $archive = (Resolve-Path -LiteralPath $env:FOUNDATION_CI_PNPM_ARCHIVE).Path
-        } else {
-          $archive = Join-Path $prefix 'pnpm.tgz'
-          Invoke-WebRequest -Uri $distUrl -OutFile $archive -TimeoutSec 30 -ProgressAction SilentlyContinue
-        }
+        $archive = Join-Path $prefix 'pnpm.tgz'
+        Invoke-WebRequest -Uri $distUrl -OutFile $archive -TimeoutSec 30 -ProgressAction SilentlyContinue
         $digest = [Security.Cryptography.SHA512]::HashData([IO.File]::ReadAllBytes($archive))
         if ("sha512-$([Convert]::ToBase64String($digest))" -cne $metadata.dist.integrity) { throw 'CI_PNPM_INTEGRITY_MISMATCH' }
         tar.exe -xzf $archive -C $prefix
@@ -43,4 +27,3 @@ runs:
         Set-Content -LiteralPath (Join-Path $prefix 'pnpm.cmd') -Encoding ascii -Value '@node "%~dp0package\bin\pnpm.cjs" %*', '@exit /b %errorlevel%'
         $prefix | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
         "npm_execpath=$cli" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-        "archive=$archive" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
