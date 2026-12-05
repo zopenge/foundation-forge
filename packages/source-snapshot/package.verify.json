@@ -1,10 +1,10 @@
 {
   "browserExports": ["."],
   "coverageShardWeights": {
-    "tests/node-cli.test.ts": 10,
-    "tests/node-inventory.test.ts": 13,
-    "tests/node-pipeline.test.ts": 12,
-    "tests/node/reader-cli.test.ts": 11,
-    "tests/snapshot-provenance-node.test.ts": 8
+    "tests/node-cli.test.ts": 5,
+    "tests/node-inventory.test.ts": 8,
+    "tests/node-pipeline.test.ts": 6,
+    "tests/node/reader-cli.test.ts": 5,
+    "tests/snapshot-provenance-node.test.ts": 4
   }
 }

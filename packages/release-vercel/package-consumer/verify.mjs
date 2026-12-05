@@ -1,12 +1,20 @@
 import { spawnSync } from 'node:child_process';
 import { copyFile, mkdir, readFile, readdir, rename, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { performance } from 'node:perf_hooks';
 import process from 'node:process';
 import { releaseErrorCodes } from '@openge/forge-release-vercel';
 import { runRelease, validateReleaseConfig } from '@openge/forge-release-vercel/node';
 import { verifyCompletionConsumer } from './completion-consumer.mjs';
 import { verifyNotStartedConsumer } from './not-started-consumer.mjs';
 import { verifyUnstartedConsumer } from './unstarted-consumer.mjs';
+
+let measuredAt = performance.now();
+const mark = phase => {
+  const now = performance.now();
+  process.stdout.write(`${JSON.stringify({ event: 'release-consumer-timing', phase, elapsedMs: Math.round(now - measuredAt) })}\n`);
+  measuredAt = now;
+};
 
 if (!releaseErrorCodes.includes('CANDIDATE_CHANGED') || !releaseErrorCodes.includes('ARTIFACT_CHANGED')
   || !releaseErrorCodes.includes('VERSION_ALIAS_CONFLICT') || typeof runRelease !== 'function') throw new Error('release contracts missing');
@@ -17,6 +25,7 @@ const result = spawnSync(process.execPath, [binaries['forge-vercel-release'], 'p
 if (result.status !== 2 || JSON.parse(result.stdout).error.code !== 'ARGUMENT_INVALID') throw new Error('release CLI consumer contract failed');
 const report = await runRelease({ command: 'check', cwd: process.cwd(), configPath: 'absent-config.json' });
 if (report.ok || report.error?.code !== 'CONFIG_READ') throw new Error('release Node consumer contract failed');
+mark('public-entries');
 
 // 两个独立 Git 输入根消费已安装 tarball，只经过公开 Node/CLI 入口。
 const execute = (cwd, command, args) => {
@@ -70,6 +79,7 @@ for (const name of ['alpha', 'beta']) {
     if (git('diff', '--cached', '--', '.gitignore') !== '' || git('status', '--porcelain=v1', '--untracked-files=no') !== '') throw new Error('CRLF fixture baseline is not clean');
     if (!(await readFile(resolve(cwd, '.gitignore'), 'utf8')).includes('\r\n') || git('diff', 'HEAD', '--', '.gitignore') !== '') throw new Error('CRLF checkout fixture was not materialized');
   }
+  mark(name === 'alpha' ? 'managed-fixture' : 'workspace-fixture');
   // alpha的同一次公开managed prebuilt检查覆盖CRLF、junction、构建与可移植制品；beta验证CLI workspace。
   // completion的公开publish/CLI retry保留另一条真实准备链，安装失败/同槽重试另由managed-resume承担。
   const lock = await readFile(resolve(cwd, 'pnpm-lock.yaml'));
@@ -81,6 +91,7 @@ for (const name of ['alpha', 'beta']) {
   const expected = ['check', sha, executionRoot];
   if (JSON.stringify(JSON.parse(first.steps.find(step => step.name === 'check:0')?.stdout ?? 'null')) !== JSON.stringify(expected)) throw new Error('tarball frozen command metadata mismatch');
   if (!(await readFile(resolve(executionRoot, 'pnpm-lock.yaml'))).equals(lock)) throw new Error('frozen lock changed');
+  mark(name === 'alpha' ? 'managed-check' : 'workspace-check');
   if (name === 'alpha') {
     const before = await readFile(resolve(cwd, 'state/release-slot/state.json'));
     const installs = JSON.parse(before.toString('utf8')).processes.filter(command => command.name === 'install');
@@ -104,9 +115,11 @@ for (const name of ['alpha', 'beta']) {
       || recovered.processes?.status !== 'closed' || recovered.steps.some(step => step.name === 'install' || step.name.startsWith('check:')))
       throw new Error(`tarball managed CLI recovery failed: ${JSON.stringify(recovered.error)}`);
     if (!(await readFile(resolve(cwd, 'state/release-slot/state.json'))).equals(before)) throw new Error('CLI recovery changed stopped history');
+    mark('closed-recovery');
     const assertAbandonedHistory = await verifyUnstartedConsumer({ cwd, binary: binaries['forge-vercel-release'], sha, execute });
     await verifyNotStartedConsumer({ cwd, binary: binaries['forge-vercel-release'], sha, execute });
     await assertAbandonedHistory();
+    mark('unstarted-recovery');
   }
   const sourceState = { branch: git('branch', '--show-current'), tracked: git('status', '--porcelain=v1', '--untracked-files=no'), note: await readFile(resolve(cwd, 'user-note'), 'utf8') };
   if (sourceState.branch !== 'dev' || sourceState.tracked !== '' || sourceState.note !== 'preserve') throw new Error(`source changed: ${JSON.stringify(sourceState)}`);
@@ -151,4 +164,5 @@ for (const name of ['alpha', 'beta']) {
   if (loaded !== 'public-tarball-layout') throw new Error('public tarball moved link closure failed');
   await verifyCompletionConsumer({ cwd, config: prebuilt, git, binary: binaries['forge-vercel-release'] });
   }
+  mark(name === 'alpha' ? 'artifact-and-completion' : 'foreign-slot');
 }

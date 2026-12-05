@@ -49,7 +49,7 @@ export async function runCiCheck(args, signal) {
   const model = await discoverWorkspacePackageModel({ repositoryRoot });
   const before = await collectWorkspaceFingerprint(repositoryRoot);
   if (command.kind === 'gates') {
-    await runFullCheck({ signal, label: 'check:ci-gates', coverage: false });
+    await runFullCheck({ signal, label: 'check:ci-gates', coverage: false, overlapConsumerTypecheck: process.platform === 'win32' });
     await assertUnchanged(before); signal?.throwIfAborted();
     process.stdout.write('CI common gates complete; coverage shards and their complete merge are still required.\n');
     return;

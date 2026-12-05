@@ -25,6 +25,66 @@ test('explicit CI gates retain all non-coverage stages and finalization for seri
   }
 });
 
+test('Windows CI gates run static checks during consumer verification and wait before native script tests', async () => {
+  const calls = [], consumer = pending(), typecheck = pending();
+  const context = { budget: createTestWorkerBudget({ limit: 1 }), finalize: async () => { calls.push('finalize'); } };
+  const work = runFullCheck({ coverage: false, overlapConsumerTypecheck: true, createContext: async () => context,
+    run: async name => { calls.push(name); if (name === 'typecheck:built') await typecheck.promise; },
+    verify: async ({ onBuilt, onConsumerReady, onBeforeCleanup }) => {
+      await onBuilt({ packages: [] });
+      calls.push('consumer install finished');
+      await onConsumerReady();
+      await consumer.promise;
+      calls.push('consumers finished');
+      await onBeforeCleanup();
+    },
+    scriptTests: async () => { calls.push('test:scripts'); },
+  });
+  try {
+    await turn();
+    assert.deepEqual(calls, ['lint', 'consumer install finished', 'typecheck:built']);
+    consumer.resolve();
+    await turn();
+    assert.equal(calls.at(-1), 'consumers finished');
+    typecheck.resolve();
+    await work;
+    assert.deepEqual(calls, ['lint', 'consumer install finished', 'typecheck:built', 'consumers finished',
+      'packages:check-cycles:built', 'test:scripts', 'finalize']);
+  } finally {
+    consumer.resolve();
+    typecheck.resolve();
+    await work;
+  }
+});
+
+test('an overlapped typecheck failure drains consumers and keeps its original error', async () => {
+  const failure = new Error('typecheck failed'), consumer = pending(), cancelled = pending(), calls = [];
+  const context = { budget: createTestWorkerBudget({ limit: 1 }),
+    cancel: async reason => { assert.equal(reason, failure); cancelled.resolve(); },
+    finalize: async () => { calls.push('finalize'); },
+  };
+  const work = runFullCheck({ coverage: false, overlapConsumerTypecheck: true, createContext: async () => context,
+    run: async name => { calls.push(name); if (name === 'typecheck:built') throw failure; },
+    verify: async ({ onBuilt, onConsumerReady, onBeforeCleanup }) => {
+      await onBuilt({ packages: [] });
+      await onConsumerReady();
+      await consumer.promise;
+      calls.push('consumers finished');
+      await onBeforeCleanup();
+    },
+    scriptTests: async () => { calls.push('test:scripts'); },
+  });
+  const rejected = assert.rejects(work, error => error === failure);
+  try {
+    await cancelled.promise;
+    assert.deepEqual(calls, ['lint', 'typecheck:built']);
+  } finally {
+    consumer.resolve();
+    await rejected;
+  }
+  assert.deepEqual(calls, ['lint', 'typecheck:built', 'consumers finished', 'finalize']);
+});
+
 test('Windows pipelined coverage waits for the clean consumer install before starting script tests', async () => {
   const calls = [], started = pending();
   const context = { budget: createTestWorkerBudget({ limit: 4 }), finalize: async () => {} };

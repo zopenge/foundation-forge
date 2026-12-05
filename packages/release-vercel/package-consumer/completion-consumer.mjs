@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { copyFile, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { performance } from 'node:perf_hooks';
 import { URL } from 'node:url';
 import process from 'node:process';
 import { validateReleaseConfig } from '@openge/forge-release-vercel/node';
@@ -58,7 +59,7 @@ export async function verifyCompletionConsumer({ cwd, config, git, binary }) {
   };
   const server = await serveCompletionTransport(transport);
   const run = (mode, binding) => new Promise((accept, reject) => {
-    const started = Date.now();
+    const started = performance.now();
     const child = spawn(process.execPath, ['--experimental-test-module-mocks', resolve(import.meta.dirname, 'completion-worker.mjs'),
       import.meta.resolve('@openge/forge-release-vercel/node'), cwd, server.endpoint, counter, mode, binary, ...(binding ? [binding] : [])],
     { cwd, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], signal: globalThis.AbortSignal.timeout(240_000),
@@ -70,23 +71,29 @@ export async function verifyCompletionConsumer({ cwd, config, git, binary }) {
     child.once('error', error => { failure = error; });
     child.once('close', code => {
       if (failure) { reject(failure); return; }
-      try { accept({ code, report: JSON.parse(stdout), elapsedMs: Date.now() - started, stderr }); }
+      try { accept({ code, report: JSON.parse(stdout), elapsedMs: Math.round(performance.now() - started), stderr }); }
       catch (error) { reject(new Error(`completion worker: ${stderr}`, { cause: error })); }
     });
   });
+  const timings = [];
+  const measure = async (phase, mode, binding) => {
+    const result = await run(mode, binding);
+    timings.push({ phase, elapsedMs: result.elapsedMs });
+    return result;
+  };
   try {
-    const staged = await run('stage', sha);
+    const staged = await measure('prepare', 'stage', sha);
     const prepared = staged.report, prebuilt = prepared.prebuilt;
     if (staged.code !== 0 || !prepared.ok || prepared.candidateSha !== sha || prepared.processes?.status !== 'closed'
       || prebuilt?.stagedPredecessorId !== 'dpl_previous' || prebuilt.deploymentId !== 'dpl_candidate'
       || prebuilt.acceptanceVerified || prebuilt.promotionVerified || prepared.completion || promotions !== 0)
       throw new Error(`tarball candidate preparation contract: ${JSON.stringify({ error: prepared.error, stage: prepared.stage,
         elapsedMs: staged.elapsedMs, requests, progress: await progress() })}`);
-    const stagedStatus = await run('cli-status');
+    const stagedStatus = await measure('prepared-status', 'cli-status');
     if (stagedStatus.code !== 0 || stagedStatus.report.preparedPrebuilt !== true || stagedStatus.report.runId !== prepared.runId
       || stagedStatus.report.deployment?.id !== prebuilt.deploymentId)
       throw new Error(`tarball candidate status contract: ${JSON.stringify({ error: stagedStatus.report.error, elapsedMs: stagedStatus.elapsedMs })}`);
-    const published = await run('publish', JSON.stringify({ runId: prepared.runId, sha, configSha256: prepared.configSha256,
+    const published = await measure('publish', 'publish', JSON.stringify({ runId: prepared.runId, sha, configSha256: prepared.configSha256,
       artifactSha256: prebuilt.artifactSha256, deploymentId: prebuilt.deploymentId }));
     if (published.code !== 1 || published.report.error?.code !== 'COMPLETION_FAILED' || published.report.completion?.status !== 'failed'
       || !published.report.prebuilt?.promotionVerified || published.report.processes?.status !== 'closed'
@@ -97,7 +104,7 @@ export async function verifyCompletionConsumer({ cwd, config, git, binary }) {
     const historyPath = resolve(cwd, 'state/release-slot/history', `${published.report.runId}.json`), history = await readFile(historyPath);
     const readsBefore = server.nativeReads, writesBefore = promotions;
     requests.length = 0; blocked = true;
-    const status = await run('cli-status'), failed = status.report;
+    const status = await measure('blocked-status', 'cli-status'), failed = status.report;
     blocked = false;
     const details = failed.error?.details, deployment = failed.deployment;
     if (status.code !== 1 || failed.ok || failed.stage !== 'deployment' || failed.error?.code !== 'DEPLOYMENT_FAILED'
@@ -114,7 +121,7 @@ export async function verifyCompletionConsumer({ cwd, config, git, binary }) {
       throw new Error(`tarball CLI blocked candidate contract: ${JSON.stringify({ error: failed.error, deployment, requests, stderr: status.stderr })}`);
     await writeFile(control, 'ok');
     const readsBeforeRetry = server.nativeReads;
-    const resumed = await run('cli-verify-retry'), completed = resumed.report;
+    const resumed = await measure('retry-completion', 'cli-verify-retry'), completed = resumed.report;
     if (resumed.code !== 0 || !completed.ok || completed.candidateSha !== sha || completed.completion?.status !== 'completed'
       || completed.steps.some(step => step.name.startsWith('acceptance:'))
       || completed.completion?.attempts.length !== 2 || JSON.stringify(completed.completion.attempts[0]) !== JSON.stringify(published.report.completion.attempts[0])
@@ -126,5 +133,8 @@ export async function verifyCompletionConsumer({ cwd, config, git, binary }) {
     if (jobs.length !== 2 || jobs.some(job => job.context.sourceSha !== sha || job.context.productionUrl !== selected.vercel.productionUrl
       || job.context.deploymentId !== 'dpl_candidate' || job.context.artifactSha256 !== completed.prebuilt.artifactSha256))
       throw new Error('tarball completion exact public context');
-  } finally { await server.close(); }
+  } finally {
+    try { await server.close(); }
+    finally { process.stdout.write(`${JSON.stringify({ event: 'release-consumer-completion-timing', timings })}\n`); }
+  }
 }
