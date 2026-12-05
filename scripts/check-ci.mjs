@@ -21,6 +21,7 @@ const repoPath = file => relative(repositoryRoot, file).replaceAll('\\', '/');
 const hostedActions = () => process.env.GITHUB_ACTIONS === 'true'
   && process.env.RUNNER_ENVIRONMENT === 'github-hosted';
 const coverageCommands = new Set(['coverage-shard', 'merge', 'stage-build', 'restore-build']);
+const windowsCoverageWorkers = 2;
 
 export function ciWorkerLimit(kind, { workers = testWorkerLimit(), platform = process.platform, hosted = hostedActions() } = {}) {
   if (kind === 'coverage-shard-with-gates') {
@@ -119,11 +120,11 @@ export async function runCiCheck(args, signal) {
     };
     if (command.kind === 'shard') await runFullCheck({ signal, label: 'check:ci-shard', coverage });
     else if (shardWithGates) await runFullCheck({ signal, label: 'check:ci-windows-gates-shard', coverage,
-      scriptTests: false, overlapCoverageWorkers: 2, trailingScriptTests: runShardScripts });
+      scriptTests: false, overlapCoverageWorkers: windowsCoverageWorkers, trailingScriptTests: runShardScripts });
     else {
       // 构建由当前 CI 运行准备。本入口只产出分片证据。
       await withCoverageContext({ packages: model.packages, workers, signal }, async context => {
-        await coverage({ packages: model.packages, context });
+        await coverage({ packages: model.packages, context, workers: distributed ? windowsCoverageWorkers : workers });
         if (distributed) await runShardScripts(context);
       });
     }
