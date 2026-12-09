@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { execFile, execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { parse } from 'yaml';
 
 import { discoverWorkspacePackageModel } from '../workspace-packages.mjs';
+import { ensureTestTemporaryDirectory } from '../test-temporary-directory.mjs';
 
 const releaseWorkflowUrl = new URL('../../.github/workflows/release.yml', import.meta.url);
 const ciWorkflowUrl = new URL('../../.github/workflows/ci.yml', import.meta.url);
@@ -13,6 +16,7 @@ const agentsUrl = new URL('../../AGENTS.md', import.meta.url);
 const packageJsonUrl = new URL('../../package.json', import.meta.url);
 const publishIfNeededUrl = new URL('../publish-if-needed.mjs', import.meta.url);
 const releaseRunbookUrl = new URL('../../docs/maintenance/releases.md', import.meta.url);
+const windowsPnpmInstallerUrl = new URL('../setup-windows-ci-pnpm.mjs', import.meta.url);
 const dataDrivenScriptUrls = [
   new URL('../package-consumer-runner.mjs', import.meta.url),
   new URL('../publish-if-needed.mjs', import.meta.url),
@@ -190,26 +194,103 @@ test('Windows CI installs the pinned pnpm directly before restoring the existing
   }
   const action = await readWorkflow(new URL('../../.github/actions/setup-windows-ci-pnpm/action.yml', import.meta.url));
   assert.equal(action.runs.using, 'composite');
-  const [step] = action.runs.steps;
-  assert.equal(step.shell, 'pwsh');
-  assert.match(step.run, /packageManager/u);
-  assert.match(step.run, /https:\/\/registry\.npmjs\.org\/pnpm\/\$version/u);
-  assert.match(step.run, /https:\/\/registry\.npmjs\.org\/pnpm\/-\/pnpm-\$version\.tgz/u);
-  assert.match(step.run, /Invoke-WebRequest .+-OutFile/u);
-  assert.match(step.run, /CI_PNPM_INTEGRITY_MISMATCH/u);
-  assert.match(step.run, /tar\.exe -xzf/u);
-  assert.ok(step.run.indexOf('CI_PNPM_INTEGRITY_MISMATCH') < step.run.indexOf('tar.exe -xzf'));
-  assert.match(step.run, /CI_PNPM_VERSION_MISMATCH/u);
-  assert.ok(step.run.indexOf('CI_PNPM_VERSION_MISMATCH') < step.run.indexOf('$env:GITHUB_PATH'));
-  assert.match(step.run, /SHA512.*HashData/u);
-  assert.match(step.run, /pnpm\.cmd/u);
-  assert.match(step.run, /\$env:RUNNER_TEMP/u);
-  assert.match(step.run, /\$env:GITHUB_PATH/u);
-  assert.match(step.run, /npm_execpath=\$cli.+\$env:GITHUB_ENV/u);
-  assert.doesNotMatch(step.run, /npm install|npm config set|--global|NODE_AUTH_TOKEN/u);
+  assert.deepEqual(action.runs.steps, [{ shell: 'cmd', run: 'node scripts/setup-windows-ci-pnpm.mjs' }]);
+  assert.doesNotMatch(await readFile(windowsPnpmInstallerUrl, 'utf8'), /npm install|npm config set|--global|NODE_AUTH_TOKEN/u);
   assert.equal(action.inputs, undefined);
   assert.equal(action.outputs, undefined);
   assert.equal(workflow.jobs.merge.steps.some(step => step.uses === setup), false);
+});
+
+async function windowsPnpmFixture(t) {
+  const repositoryRoot = fileURLToPath(new URL('../../', import.meta.url));
+  const base = await ensureTestTemporaryDirectory(repositoryRoot, resolve(repositoryRoot, 'tmp/tests'));
+  const root = await mkdtemp(join(base, 'pnpm-ci-'));
+  const owned = await lstat(root);
+  t.after(async () => {
+    const current = await lstat(root);
+    assert.ok(!current.isSymbolicLink() && current.dev === owned.dev && current.ino === owned.ino);
+    await rm(root, { recursive: true, force: true });
+  });
+  const env = {
+    RUNNER_TEMP: join(root, 'runner temp'),
+    GITHUB_PATH: join(root, 'github-path'),
+    GITHUB_ENV: join(root, 'github-env'),
+  };
+  const version = '10.2.3';
+  const tarball = 'https://registry.npmjs.org/pnpm/-/pnpm-10.2.3.tgz';
+  await mkdir(env.RUNNER_TEMP);
+  await writeFile(env.GITHUB_PATH, 'existing-path\n');
+  await writeFile(env.GITHUB_ENV, 'existing=value\n');
+  const outputs = () => Promise.all([env.GITHUB_PATH, env.GITHUB_ENV].map(file => readFile(file, 'utf8')));
+  return { root, env, version, tarball, outputs };
+}
+
+async function makePnpmArchive(root, cliSource) {
+  const bin = join(root, 'package', 'bin');
+  await mkdir(bin, { recursive: true });
+  await writeFile(join(bin, 'pnpm.cjs'), cliSource);
+  const archive = join(root, 'fixture.tgz');
+  execFileSync(process.platform === 'win32' ? 'tar.exe' : 'tar', ['-czf', archive, '-C', root, 'package'],
+    { windowsHide: true });
+  return readFile(archive);
+}
+
+function pnpmRegistryFixture({ version, tarball }, archive, changeMetadata) {
+  const metadata = {
+    name: 'pnpm', version,
+    dist: { tarball, integrity: `sha512-${createHash('sha512').update(archive).digest('base64')}` },
+  };
+  changeMetadata?.(metadata);
+  const requested = [];
+  const fetchRegistry = (url, { signal, redirect }) => {
+    assert.ok(signal instanceof globalThis.AbortSignal);
+    assert.equal(redirect, 'error');
+    requested.push(url);
+    const metadataUrl = 'https://registry.npmjs.org/pnpm/10.2.3';
+    assert.ok(url === metadataUrl || url === tarball, url);
+    return Promise.resolve(url === metadataUrl ? globalThis.Response.json(metadata) : new globalThis.Response(archive));
+  };
+  return { fetchRegistry, requested };
+}
+
+test('Windows pnpm installer verifies the tarball and appends tool paths after reading the version', async t => {
+  const { installWindowsCiPnpm } = await import(windowsPnpmInstallerUrl.href);
+  const fixture = await windowsPnpmFixture(t);
+  await writeFile(join(fixture.root, 'package.json'), '{"packageManager":"pnpm@10.2.3"}');
+  const archive = await makePnpmArchive(fixture.root, 'console.log("10.2.3");');
+  const { fetchRegistry, requested } = pnpmRegistryFixture(fixture, archive);
+  await installWindowsCiPnpm({ repositoryRoot: fixture.root, env: fixture.env, fetchRegistry });
+
+  const toolRoot = join(fixture.env.RUNNER_TEMP, 'foundation-ci-pnpm');
+  const cli = join(toolRoot, 'package', 'bin', 'pnpm.cjs');
+  assert.deepEqual(requested, ['https://registry.npmjs.org/pnpm/10.2.3', fixture.tarball]);
+  assert.deepEqual(await fixture.outputs(), [`existing-path\n${toolRoot}\n`, `existing=value\nnpm_execpath=${cli}\n`]);
+  assert.equal(await readFile(join(toolRoot, 'pnpm.cmd'), 'ascii'),
+    '@node "%~dp0package\\bin\\pnpm.cjs" %*\r\n@exit /b %errorlevel%\r\n');
+});
+
+test('Windows pnpm installer leaves tool paths untouched when an installation gate fails', async t => {
+  const { installWindowsCiPnpm } = await import(windowsPnpmInstallerUrl.href);
+  const cases = [
+    { code: 'CI_PNPM_PIN_REQUIRED', packageManager: 'pnpm@^10.2.3', requests: 0 },
+    { code: 'CI_PNPM_REGISTRY_METADATA_INVALID', changeMetadata: metadata => { metadata.version = '10.2.4'; }, requests: 1 },
+    { code: 'CI_PNPM_INTEGRITY_MISMATCH', changeMetadata: metadata => { metadata.dist.integrity = 'sha512-invalid'; }, verifyBeforeExtraction: true },
+    { code: 'CI_PNPM_EXTRACT_FAILED', invalidArchive: true },
+    { code: 'CI_PNPM_VERSION_MISMATCH', cliSource: 'console.log("10.2.4");' },
+    { code: 'CI_PNPM_VERSION_MISMATCH', cliSource: 'console.log("10.2.3"); process.exitCode = 17;' },
+  ];
+  for (const { code, packageManager = 'pnpm@10.2.3', changeMetadata, requests = 2, verifyBeforeExtraction, invalidArchive, cliSource = 'console.log("10.2.3");' } of cases) {
+    const fixture = await windowsPnpmFixture(t);
+    await writeFile(join(fixture.root, 'package.json'), JSON.stringify({ packageManager }));
+    const archive = invalidArchive ? 'not a tarball' : await makePnpmArchive(fixture.root, cliSource);
+    const { fetchRegistry, requested } = pnpmRegistryFixture(fixture, archive, changeMetadata);
+    await assert.rejects(installWindowsCiPnpm({ repositoryRoot: fixture.root, env: fixture.env, fetchRegistry }), { message: code });
+    assert.equal(requested.length, requests, code);
+    assert.deepEqual(await fixture.outputs(), ['existing-path\n', 'existing=value\n'], code);
+    if (verifyBeforeExtraction) {
+      await assert.rejects(lstat(join(fixture.env.RUNNER_TEMP, 'foundation-ci-pnpm', 'package')), { code: 'ENOENT' });
+    }
+  }
 });
 
 test('keeps Node 24 and requires common gates plus complete per-platform coverage without App credentials', async () => {
