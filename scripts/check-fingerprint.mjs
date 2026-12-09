@@ -12,13 +12,18 @@ const fileDigest = async (path) => {
   return sha(await readFile(path));
 };
 
-export const collectWorkspaceFingerprint = async (repositoryRoot) => {
+export const listWorkspaceCheckInputs = (repositoryRoot) => {
   const listed = spawnSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'], {
     cwd: repositoryRoot, encoding: 'utf8', windowsHide: true, maxBuffer: 32 * 1024 * 1024,
   });
   if (listed.status !== 0) throw new Error('check input enumeration failed');
   const paths = [...new Set(listed.stdout.split('\0').filter(Boolean))].sort();
   if (paths.length === 0) throw new Error('check input enumeration was empty');
+  return paths;
+};
+
+export const collectWorkspaceFingerprint = async (repositoryRoot) => {
+  const paths = listWorkspaceCheckInputs(repositoryRoot);
   const entries = await Promise.all(paths.map(async (path) => {
     let digest;
     try { digest = await fileDigest(resolve(repositoryRoot, path)); }
