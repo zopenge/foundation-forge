@@ -1,6 +1,6 @@
 {
   "name": "@openge/forge-byte-stream",
-  "version": "0.1.0-rc.0",
+  "version": "0.1.0",
   "description": "Bounded byte stream collection and consumption across runtimes",
   "type": "module",
   "main": "./dist/index.js",
