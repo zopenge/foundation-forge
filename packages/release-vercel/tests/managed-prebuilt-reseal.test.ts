@@ -1,4 +1,5 @@
 import { fixtureWithComponentQueries } from './helpers/prebuilt-publication-fixture.js';
+import { fullReleaseIntegration } from './helpers/full-release-integration.js';
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { expect, it, vi } from 'vitest';
@@ -6,7 +7,7 @@ import type { ReleaseConfig } from '../src/contracts.js';
 import { runRelease } from '../src/node.js';
 import { vercelInvocation } from '../src/node/execution.js';
 
-it('reseals changed bytes in the same slot after stopped create admission without remote effects', async () => {
+fullReleaseIntegration('reseals changed bytes in the same slot after stopped create admission without remote effects', async () => {
   expect(vi.isMockFunction(vercelInvocation)).toBe(true);
   const value = await fixtureWithComponentQueries(true);
   const control = resolve(value.root, 'release-input.txt');

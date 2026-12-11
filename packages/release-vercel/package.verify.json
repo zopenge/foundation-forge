@@ -54,7 +54,7 @@
     "tests/prebuilt-verified-promotion.test.ts": 8
   },
   "windowsCoverageShardWeights": {
-    "tests/candidate-marker-auth.test.ts": 26,
+    "tests/candidate-marker-auth.test.ts": 50,
     "tests/managed-drained-retirement.test.ts": 19,
     "tests/managed-drained-acceptance.test.ts": 43,
     "tests/managed-completion-crash.test.ts": 39,
@@ -62,14 +62,16 @@
     "tests/managed-resume.test.ts": 90,
     "tests/managed-release.test.ts": 88,
     "tests/managed-recovery.test.ts": 64,
-    "tests/managed-prebuilt-reseal.test.ts": 77,
+    "tests/managed-prebuilt-reseal.test.ts": 41,
+    "tests/managed-push-resume.test.ts": 63,
+    "tests/source-managed.test.ts": 58,
     "tests/managed-prebuilt-publication-alias.test.ts": 1,
-    "tests/managed-prebuilt-publication.test.ts": 45,
+    "tests/managed-prebuilt-publication.test.ts": 64,
     "tests/managed-prebuilt-publication-verify.test.ts": 18,
     "tests/managed-prebuilt-publication-recovery.test.ts": 41,
     "tests/managed-completion.test.ts": 62,
     "tests/managed-completion-retry.test.ts": 1,
-    "tests/managed-prebuilt-status.test.ts": 24,
+    "tests/managed-prebuilt-status.test.ts": 32,
     "tests/managed-prebuilt-status-alias.test.ts": 1,
     "tests/managed-prebuilt-status-promote.test.ts": 1,
     "tests/managed-prebuilt-status-acceptance.test.ts": 20

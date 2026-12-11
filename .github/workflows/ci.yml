@@ -14,7 +14,7 @@ permissions:
 env:
   FORGE_CI_NODE_VERSION: '24.22.2'
   FORGE_CI_WINDOWS_SHARDS: '4'
-  FORGE_CI_WINDOWS_MERGE_INDEX: '3'
+  FORGE_CI_WINDOWS_MERGE_INDEX: '4'
 
 jobs:
   linux-scan-benchmark:
@@ -156,8 +156,8 @@ jobs:
         env:
           FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1'
           FORGE_CI_WINDOWS_CORE_COVERAGE: '1'
-          # 用四槽覆盖率的容量计入汇总分片约 45 秒的串行消费者检查。
-          FORGE_CI_WINDOWS_REMAINDER_WEIGHT: '175'
+          # 用四槽覆盖率的容量计入约 60 秒的串行消费者检查及覆盖率合并。
+          FORGE_CI_WINDOWS_REMAINDER_WEIGHT: '270'
       - run: pnpm check:ci --windows-consumer-remainder ${{ matrix.shard }}/${{ env.FORGE_CI_WINDOWS_SHARDS }}
         if: matrix.shard == fromJSON(env.FORGE_CI_WINDOWS_MERGE_INDEX)
         env:
