@@ -6,6 +6,7 @@ import process from 'node:process';
 import { releaseErrorCodes } from '@openge/forge-release-vercel';
 import { runRelease, validateReleaseConfig } from '@openge/forge-release-vercel/node';
 import { verifyCompletionConsumer } from './completion-consumer.mjs';
+import { git as fixtureGit, prepareFixtureGitHistory } from './fixture-git-history.mjs';
 import { verifyNotStartedConsumer } from './not-started-consumer.mjs';
 import { verifyUnstartedConsumer } from './unstarted-consumer.mjs';
 
@@ -39,10 +40,8 @@ if (!/^\d+\.\d+\.\d+$/u.test(pnpmVersion)) throw new Error('consumer pnpm versio
 const base = resolve(process.cwd(), 'tmp/managed-consumers'); await mkdir(base, { recursive: true });
 for (const name of ['alpha', 'beta']) {
   const root = resolve(base, name), cwd = resolve(root, 'source with spaces'), remote = resolve(root, 'remote.git');
-  await mkdir(root, { recursive: true });
-  execute(root, 'git', ['init', '--bare', remote]); execute(root, 'git', ['init', '-b', 'dev', cwd]);
-  const git = (...args) => execute(cwd, 'git', args);
-  git('config', 'user.name', 'Consumer'); git('config', 'user.email', 'consumer@example.invalid'); git('remote', 'add', 'origin', remote);
+  await mkdir(cwd, { recursive: true });
+  const git = fixtureGit.bind(undefined, cwd);
   const managedSource = { mode: 'managed-commit', slotPath: 'state/release-slot', maxBytes: 2147483648, minFreeBytes: 5368709120,
       sampleIntervalMs: 1000, install: { packageManager: 'pnpm' }, prepare: [{ command: 'node', args: ['-e',
         'const f=require("node:fs"),p=require("node:path");const link=p.resolve("node_modules/pending"),target=p.resolve("node_modules/.pnpm/pending/node_modules/dependency");f.mkdirSync(p.dirname(link),{recursive:true});try{f.lstatSync(link)}catch(e){if(e.code!=="ENOENT")throw e;f.symlinkSync(target,link,"junction")}'
@@ -66,9 +65,13 @@ for (const name of ['alpha', 'beta']) {
   if (name === 'alpha') await copyFile(resolve(import.meta.dirname, 'install-journal.mjs'), resolve(cwd, 'install-journal.mjs'));
   await writeFile(resolve(cwd, 'pnpm-workspace.yaml'), 'packages: []\n');
   await writeFile(resolve(cwd, 'pnpm-lock.yaml'), "lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\nimporters:\n\n  .: {}\n");
-  await writeFile(resolve(cwd, 'source.txt'), 'initial\n'); git('add', '.'); git('commit', '-m', 'initial'); git('push', 'origin', 'HEAD:dev', 'HEAD:main');
-  const initial = git('rev-parse', 'HEAD'); await writeFile(resolve(cwd, 'source.txt'), 'candidate\n'); git('add', '-u'); git('commit', '-m', 'candidate');
-  const sha = git('rev-parse', 'HEAD'); await writeFile(resolve(cwd, 'user-note'), 'preserve');
+  await writeFile(resolve(cwd, 'source.txt'), 'initial\n');
+  const gitStarted = performance.now();
+  const { initial, sha } = await prepareFixtureGitHistory(root, cwd, remote, { 'source.txt': 'candidate\n' },
+    { name: 'Consumer', email: 'consumer@example.invalid' });
+  process.stdout.write(`${JSON.stringify({ event: 'release-consumer-git-prepare', fixture: name,
+    elapsedMs: Math.round(performance.now() - gitStarted) })}\n`);
+  await writeFile(resolve(cwd, 'user-note'), 'preserve');
   if (name === 'alpha') {
     git('config', 'core.autocrlf', 'true');
     await writeFile(resolve(cwd, '.git/info/attributes'), '.gitignore !text !eol\n');

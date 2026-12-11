@@ -17,6 +17,8 @@
 
 未分片的四槽覆盖率批次和八槽快入口复用包内 `coverageShardWeights` 提示，优先执行耗时长的文件，避免冷缓存按文件大小排序时把小文件中的长场景排到末尾。它只调整完整文件集合的顺序，不启用 CI 分片、不减少用例；没有提示的文件保留原排序，缺失、重复或非法提示仍失败。其他 worker 档位及 CI 分片沿用各自原有排序策略。
 
+四槽消费者验证可通过包内 `consumerSmokePriority` 为已有 smoke 声明正整数优先级。较高优先级先进入同一消费者队列，导入检查和所有 smoke 继续使用原 worker 预算。运行日志的 `test-worker-timing` 使用预算队列的单调计时和 `process.json` 的任务墙钟分别记录等待和执行。
+
 quick 复用 `selectCheckMode` 的传递影响选择。脚本快速回归按 `scripts/tests/quick-*.test.mjs` 约定发现；改动的独立脚本测试也运行。包默认运行其全部测试，可在本包 `package.verify.json` 声明明确 `quickTests` 列表；release-vercel 的快速集合为 config、git、retirement-cli 三个文件，其余真实发布/恢复集成验收留在 full。修改未入选集成测试、共享 helper、清单/配置、检查工具链、删除输入、未知路径、全部包受影响、环境或依赖产物不能核实时，quick 以 `FULL_CHECK_REQUIRED` 拒绝，不自动缩小范围或暗中启动长全量。冷缓存同样要求先运行 full。选中拥有 `test-process-scope.mjs` 约定适配器的监督运行时包时，也要求 full，避免 quick 构建期间替换其监督实现。
 
 quick 输出精确包/脚本/测试文件及 NOT RUN 清单；未运行的完整发布/恢复、tarball 消费者和 coverage 不报告通过。它不写成功收据、不发布局部覆盖报告。并发设置可仅为 quick 的影响选择使用独立环境摘要，full 发布准入仍核对原完整环境摘要（含 worker 设置）、所有输入、dist 和真实 tarball 字节。

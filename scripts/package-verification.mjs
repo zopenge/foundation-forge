@@ -43,6 +43,11 @@ export const loadPackageVerification = async (packageValue) => {
     throw new Error(`${packageValue.name} coverageWorkers must be ${testWorkerTiers.join(', ')}`);
   }
   const consumerScript = await exists(candidate) ? candidate : undefined;
+  const consumerSmokePriority = configuration.consumerSmokePriority;
+  if (consumerSmokePriority !== undefined && (consumerScript === undefined
+    || !Number.isSafeInteger(consumerSmokePriority) || consumerSmokePriority <= 0)) {
+    throw new Error(`${packageValue.name} has invalid consumerSmokePriority`);
+  }
   const quickTests = configuration.quickTests;
   const consumerDependencies = configuration.consumerDependencies;
   if (consumerDependencies !== undefined && (!Array.isArray(consumerDependencies) || consumerDependencies.length > 32
@@ -88,6 +93,7 @@ export const loadPackageVerification = async (packageValue) => {
     }
   }
   return { browserExports, consumerScript, coverageWorkers, ...(quickTests ? { quickTests } : {}),
+    ...(consumerSmokePriority === undefined ? {} : { consumerSmokePriority }),
     ...(consumerDependencies === undefined ? {} : { consumerDependencies }),
     ...(coverageShardWeights === undefined ? {} : { coverageShardWeights }),
     ...(windowsSerialCoverageTests === undefined ? {} : { windowsSerialCoverageTests }) };

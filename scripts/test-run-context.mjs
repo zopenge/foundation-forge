@@ -1,6 +1,7 @@
 import { appendFileSync } from 'node:fs';
 import { mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import { createTestWorkerBudget, testWorkerLimit } from './test-worker-budget.mjs';
 import { discoverTestProcessSupervisor, runTestProcess } from './test-process-runner.mjs';
@@ -53,7 +54,7 @@ export const createTestRunContext = async ({ packages, workers = testWorkerLimit
     };
     let next = 0;
     const ownedJobs = new Set();
-    const executeWithinSlot = async (spec, lease) => {
+    const executeWithinSlot = async (spec, lease, queuedMs) => {
       const logRoot = spec.logRoot ?? resolve(root, 'jobs', String(next++));
       process.stdout.write(`test worker task: ${spec.name} (${lease.workers}/${budget.limit}); logs ${logRoot}\n`);
       const childWorkers = spec.nestedWorkerLimit ?? lease.workers;
@@ -84,22 +85,30 @@ export const createTestRunContext = async ({ packages, workers = testWorkerLimit
       cancellation.signal.throwIfAborted();
       spec.signal?.throwIfAborted();
       process.stdout.write(stdout); process.stderr.write(stderr);
+      if (queuedMs !== undefined && Number.isFinite(result.wallSeconds)) {
+        process.stdout.write(`${JSON.stringify({ event: 'test-worker-timing', name: spec.name,
+          queuedMs, executionMs: Math.round(result.wallSeconds * 1000) })}\n`);
+      }
       return { ...result, logRoot, stdout, stderr };
     };
     let executingWorkers = 0;
-    const execute = (spec, lease) => track((async () => {
+    const execute = (spec, lease, queuedMs) => track((async () => {
       cancellation.signal.throwIfAborted();
       spec.signal?.throwIfAborted();
       testWorkerLimit(lease.workers);
       if (budget.summary().failed || executingWorkers + lease.workers > budget.limit) throw new Error('test worker allocation is stopped or already occupied');
       executingWorkers += lease.workers;
-      try { return await executeWithinSlot(spec, lease); }
+      try { return await executeWithinSlot(spec, lease, queuedMs); }
       finally { executingWorkers -= lease.workers; }
     })());
     return { root, workerEvents, budget, execute,
       signal: cancellation.signal,
       cancel: async reason => { stop(reason); await drain(); },
-      run: spec => track(budget.run({ name: spec.name, workers: spec.workers ?? 1 }, lease => execute(spec, lease))),
+      run: spec => {
+        const queuedAt = performance.now();
+        return track(budget.run({ name: spec.name, workers: spec.workers ?? 1 }, lease =>
+          execute(spec, lease, Math.round(performance.now() - queuedAt))));
+      },
       finalize: async () => {
         if (cancellation.signal.aborted) await drain();
         const active = new Map(); let peak = 0;

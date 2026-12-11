@@ -364,10 +364,20 @@ export const runCleanPackageConsumer = async ({
     },
     smokeChecks: async () => {
       const start = performance.now();
-      await runBounded(smokes, serialChecks ? 1 : testRun.budget.limit, async (packageValue, index) => {
+      const priorityEnabled = !serialChecks && testRun.budget.limit === 4;
+      const jobs = smokes.map((packageValue, index) => ({
+        packageValue,
         // 为 consumer 内的 Git fixture 留出路径空间，包名不进入临时目录。
-        const targetRoot = resolve(consumerRoot, 'smoke', index.toString(36));
-        await cp(resolve(packageValue.packageRoot, 'package-consumer'), targetRoot, { recursive: true });
+        targetRoot: resolve(consumerRoot, 'smoke', index.toString(36)),
+        priority: priorityEnabled ? (packageValue.verification.consumerSmokePriority ?? 0) : 0,
+      })).sort((left, right) => right.priority - left.priority);
+      const prepare = ({ packageValue, targetRoot }) =>
+        cp(resolve(packageValue.packageRoot, 'package-consumer'), targetRoot, { recursive: true });
+      // 先复制有优先级的夹具，使其按排序进入同一个 worker 队列。
+      await runBounded(jobs.filter(({ priority }) => priority > 0), testRun.budget.limit, prepare);
+      await runBounded(jobs, serialChecks ? 1 : testRun.budget.limit, async (job) => {
+        const { packageValue, targetRoot, priority } = job;
+        if (priority === 0) await prepare(job);
         await testRun.run({ name: `consumer smoke ${packageValue.name}`, workers: 1,
           command: process.execPath, args: ['--import', consumerObserver, 'verify.mjs'],
           cwd: targetRoot,

@@ -113,11 +113,14 @@ it('reuses only explicitly scoped source identity reads until real fixture Git m
     expect(observed.mock.calls.map(([args]) => args)).toEqual([head, origin, ['diff', '--quiet', '--'], ['diff', '--quiet', '--'], head, head]);
 
     await writeFile(resolve(f.cwd, 'source.txt'), 'new candidate\n');
+    git(f.cwd, 'add', '--', 'source.txt');
+    expect(await f.execution.git(head)).toBe(f.sha);
+    expect(observed).toHaveBeenCalledTimes(7);
     const next = f.commit();
     expect(await f.execution.git(head)).toBe(next);
     git(f.cwd, 'remote', 'set-url', 'origin', other.remote);
     expect(await f.execution.git(origin)).toBe(other.remote);
-    expect(observed).toHaveBeenCalledTimes(8);
+    expect(observed).toHaveBeenCalledTimes(9);
   } finally {
     restore?.(); vi.restoreAllMocks();
     await Promise.all([f.dispose(), other?.dispose()]);

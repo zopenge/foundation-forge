@@ -3,6 +3,8 @@ import { afterEach, vi } from 'vitest';
 import { managedRuns } from './managed-runs.js';
 import { completionFixture } from './completion-fixture.js';
 import { completionDeadline } from './completion-deadline.js';
+import { Execution } from '../../src/node/execution.js';
+import { installReadQueryComponentExecution } from './component-command-runtime.mjs';
 
 const boundary = vi.hoisted(() => ({ counter: '', deadline: undefined as ReturnType<typeof completionDeadline> | undefined,
   blockCompletionIdentity: false, completionRequested: undefined as (() => void) | undefined }));
@@ -54,8 +56,10 @@ vi.mock('../../src/node/execution.js', async importOriginal => {
   } };
 });
 const fixtures: Awaited<ReturnType<typeof completionFixture>>[] = [];
+const restoreQueries: (() => void)[] = [];
 const runs = managedRuns(), runRelease = runs.run;
 afterEach(async () => {
+  for (const restore of restoreQueries.splice(0).reverse()) restore();
   await runs.close();
   boundary.deadline?.dispose(); boundary.deadline = undefined; boundary.blockCompletionIdentity = false;
   boundary.completionRequested = undefined;
@@ -64,7 +68,15 @@ afterEach(async () => {
   boundary.counter = '';
 });
 async function fixture(options?: Parameters<typeof completionFixture>[0]) {
-  const value = await completionFixture(options); fixtures.push(value); boundary.counter = value.createCounter; return value;
+  const value = await completionFixture(options);
+  fixtures.push(value);
+  boundary.counter = value.createCounter;
+  if (process.platform === 'win32' || process.platform === 'linux') {
+    restoreQueries.push(installReadQueryComponentExecution(Execution, {
+      fixtureManagementRoot: value.cwd, managementOnly: true, reuseSourceIdentity: true,
+    }));
+  }
+  return value;
 }
 
 export { boundary, fixture, runRelease };

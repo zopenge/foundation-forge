@@ -59,7 +59,7 @@ Windows 原生退役恢复用例显式启用只读工作区状态查询。它按
 
 同一夹具的管理路径查询每次重读源码仓库的 HEAD、分支引用、索引和配置。只有这些测试输入与上次逐字节相同，才复用该只读查询的输出。索引变更立即刷新真实 Git 查询，仍拒绝已跟踪的管理路径。此优化只在上述测试的独立源码夹具中启用。
 
-指定的 Windows 发布与完成用例也复用夹具内重复的源码身份查询。每次查询前重新读取 HEAD、分支引用和 Git 配置。创建真实提交或修改 origin 后重新执行 Git。工作区脏树检查、真实 checkout、变更命令、锁和进程关闭继续走原边界。
+指定的 Linux 和 Windows 发布与完成用例也复用夹具内重复的源码身份查询。每次查询前重新读取 HEAD、分支引用、Git 配置和索引。创建真实提交、修改 origin 或暂存文件后重新执行 Git。工作区脏树检查、真实 checkout、变更命令、锁和进程关闭继续走原边界。独立的发布、状态核验、响应丢失恢复及完成重试场景按测试文件调度，各自创建和回收原有夹具。
 
 固定批次矩阵中，真实查询scope关闭、查询间来源索引变化、批次外写config/应用命令仍由 managed-checkout-observation 的3个集成场景承担，5个真实协调器崩溃窗口全部保留。取消、证明提交失败、state rename失败、旧证明拒绝、完整argv拒绝、首错和跨await迟到查询迁入 [managed-observation-protocol.test.ts](managed-observation-protocol.test.ts)：真实文件、目录身份、锁、状态与原子重命名不替换；命令边界只接收严格脚本的合成身份和关闭输入，不能当作真实OS停止证据。[scripted-command-runner.test.ts](scripted-command-runner.test.ts) 验证未知/乱序/非manual调用拒绝、授权前无输出或结果、取消和显式timeout模拟。真实进程取消及停止由 managed-process、managed-terminal 和真实崩溃测试继续验证。
 

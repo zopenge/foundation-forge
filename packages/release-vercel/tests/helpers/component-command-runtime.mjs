@@ -13,7 +13,7 @@ export function readOnlyGit(args) {
 
 const checkoutStatus = 'status\0--porcelain=v2\0--branch\0--no-ahead-behind\0-z\0--untracked-files=all';
 const fixtureManagementFiles = 'ls-files\0--cached\0--with-tree=HEAD\0-z\0--\0:(icase,literal)state';
-const fixtureIdentityPaths = ['HEAD', 'refs/heads/dev', 'config'];
+const fixtureGitStatePaths = ['HEAD', 'refs/heads/dev', 'config', 'index'];
 const fixtureIdentityCommands = new Set([
   ['rev-parse', 'HEAD'], ['rev-parse', '--verify', 'HEAD'], ['rev-parse', '--show-toplevel'],
   ['branch', '--show-current'], ['config', '--get', 'remote.origin.url'],
@@ -34,12 +34,11 @@ export function installReadQueryComponentExecution(Execution, {
   const receiver = value => new Execution(value.cwd, value.config, value.signal, []);
   let previousIndex, previousIdentity;
   const identityResults = new Map();
-  const indexPaths = [...fixtureIdentityPaths, 'index'];
   if (!managementOnly || reuseSourceIdentity) Execution.prototype.git = async function (args) {
     const run = () => git.call(!managementOnly && readOnlyGit(args) ? receiver(this) : this, args);
     const invocation = args.join('\0');
     if (!reuseSourceIdentity || this.cwd !== fixtureManagementRoot || !fixtureIdentityCommands.has(invocation)) return run();
-    const state = await readFixtureGitState(this.cwd, fixtureIdentityPaths);
+    const state = await readFixtureGitState(this.cwd, fixtureGitStatePaths);
     if (!state || this.signal?.aborted) return run();
     if (!isDeepStrictEqual(previousIdentity, state)) {
       previousIdentity = state;
@@ -48,7 +47,7 @@ export function installReadQueryComponentExecution(Execution, {
     if (identityResults.has(invocation)) return identityResults.get(invocation);
     const cachedState = previousIdentity;
     const result = await run();
-    const currentState = await readFixtureGitState(this.cwd, fixtureIdentityPaths);
+    const currentState = await readFixtureGitState(this.cwd, fixtureGitStatePaths);
     if (previousIdentity === cachedState && isDeepStrictEqual(state, currentState)) {
       identityResults.set(invocation, result);
     }
@@ -57,7 +56,7 @@ export function installReadQueryComponentExecution(Execution, {
   Execution.prototype.streamGit = async function (args, consume, exitCodes) {
     const invocation = args.join('\0');
     if (this.cwd === fixtureManagementRoot && invocation === fixtureManagementFiles && exitCodes === undefined) {
-      const input = await readFixtureGitState(this.cwd, indexPaths);
+      const input = await readFixtureGitState(this.cwd, fixtureGitStatePaths);
       if (input && !this.signal?.aborted) {
         if (previousIndex && isDeepStrictEqual(previousIndex.input, input)) {
           for (const chunk of previousIndex.output) consume(chunk);
@@ -66,7 +65,7 @@ export function installReadQueryComponentExecution(Execution, {
         previousIndex = undefined;
         const output = [];
         await streamGit.call(managementOnly ? this : receiver(this), args, chunk => { output.push(Buffer.from(chunk)); consume(chunk); });
-        if (isDeepStrictEqual(input, await readFixtureGitState(this.cwd, indexPaths))) previousIndex = { input, output };
+        if (isDeepStrictEqual(input, await readFixtureGitState(this.cwd, fixtureGitStatePaths))) previousIndex = { input, output };
         return;
       }
     }

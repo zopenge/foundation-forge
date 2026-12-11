@@ -26,7 +26,7 @@ afterEach(async () => {
 });
 
 export function cacheFixtureManagementQueries(root: string) {
-  if (process.platform === 'win32') restoreQueries.push(installReadQueryComponentExecution(Execution, {
+  if (process.platform === 'win32' || process.platform === 'linux') restoreQueries.push(installReadQueryComponentExecution(Execution, {
     fixtureManagementRoot: root, managementOnly: true, reuseSourceIdentity: true,
   }));
 }
