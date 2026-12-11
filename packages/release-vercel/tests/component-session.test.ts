@@ -140,7 +140,7 @@ it('reuses only explicitly scoped source identity reads until real fixture Git m
   }
 });
 
-it('reuses exact fixture blob bytes and reads Git again when a replacement ref appears', async () => {
+it('reuses exact fixture blob bytes until Git object storage or replacement refs change', async () => {
   const f = await managedFixture();
   let restore: (() => void) | undefined;
   try {
@@ -155,8 +155,16 @@ it('reuses exact fixture blob bytes and reads Git again when a replacement ref a
     }
     expect(stream).toHaveBeenCalledTimes(2);
 
+    const emptyObjects = resolve(f.root, 'empty-objects');
+    await mkdir(emptyObjects);
+    vi.stubEnv('GIT_OBJECT_DIRECTORY', emptyObjects);
+    try { await expect(gitBlob(f.execution, candidate)).rejects.toMatchObject({ code: 'GIT_FAILED' }); }
+    finally { vi.unstubAllEnvs(); }
+    expect((await gitBlob(f.execution, candidate)).toString('utf8')).toBe('candidate\n');
+    expect(stream).toHaveBeenCalledTimes(4);
+
     git(f.cwd, 'replace', candidate, initial);
     expect((await gitBlob(f.execution, candidate)).toString('utf8')).toBe('initial\n');
-    expect(stream).toHaveBeenCalledTimes(3);
+    expect(stream).toHaveBeenCalledTimes(5);
   } finally { restore?.(); vi.restoreAllMocks(); await f.dispose(); }
 });
