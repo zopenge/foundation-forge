@@ -44,8 +44,8 @@ export async function createUnifiedVitestBudgetConfig({ packages, repositoryRoot
   const fullOrder = env.FORGE_CHECK_COVERAGE_FULL_ORDER === '1';
   const sequencer = shardMode || fullOrder ? (await import('./vitest-shard-sequencer.mjs')).default : undefined;
   const windowsShard = shardMode && platform === 'win32';
-  const extraWork = windowsShard && env.FORGE_CI_WINDOWS_REMAINDER_WEIGHT !== undefined
-    ? { index: Number(env.FORGE_CI_WINDOWS_MERGE_INDEX), weight: Number(env.FORGE_CI_WINDOWS_REMAINDER_WEIGHT) } : undefined;
+  const extraWork = windowsShard && env.FORGE_CHECK_COVERAGE_EXTRA_WORK !== undefined
+    ? JSON.parse(env.FORGE_CHECK_COVERAGE_EXTRA_WORK) : undefined;
   const weights = Object.fromEntries(packages.flatMap(({ packageRoot, verification }) => Object.entries({
     ...verification?.coverageShardWeights,
     ...(windowsShard ? verification?.windowsCoverageShardWeights : undefined),

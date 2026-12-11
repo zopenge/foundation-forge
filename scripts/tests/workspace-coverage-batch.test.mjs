@@ -41,6 +41,18 @@ test('four-of-four and six-of-eight complete batches pass the existing long-test
   }
 });
 
+test('the shard worker gets only an explicitly supplied supplementary consumer weight', async () => {
+  const extraWork = { index: 3, weight: 175 };
+  for (const [shard, work, expected] of [['2/4', extraWork, JSON.stringify(extraWork)], ['2/4', undefined, undefined], [undefined, extraWork, undefined]]) {
+    const stop = new Error('inspect launch before executing a process');
+    const context = { root: resolve('tmp/coverage-extra-work-inspection'), budget: { limit: 1 }, run: async spec => {
+      assert.equal(spec.env.FORGE_CHECK_COVERAGE_EXTRA_WORK, expected);
+      throw stop;
+    } };
+    await assert.rejects(runWorkspaceCoverageBatch({ packages: [], context, shard, extraWork: work }), error => error === stop);
+  }
+});
+
 test('a six-worker coverage reservation can overlap a consumer without reserving the whole root', async t => {
   const repositoryRoot = resolve(import.meta.dirname, '../..');
   const base = await ensureTestTemporaryDirectory(repositoryRoot, resolve(repositoryRoot, 'tmp/tests'));

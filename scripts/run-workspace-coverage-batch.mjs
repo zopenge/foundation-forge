@@ -71,7 +71,7 @@ async function publishWorkspaceCoverage(selected, context, logRoot, result, work
     await publishCoverageReports({ reports: outputs, root: context.root, summary });
 }
 
-export async function runWorkspaceCoverageBatch({ packages, context, signal, shard, workers = context?.budget.limit ?? testWorkerLimit() } = {}) {
+export async function runWorkspaceCoverageBatch({ packages, context, signal, shard, extraWork, workers = context?.budget.limit ?? testWorkerLimit() } = {}) {
   workers = testWorkerLimit(workers);
   if (context && workers > context.budget.limit) throw new Error('WORKSPACE_COVERAGE_WORKERS');
   const selection = shard === undefined ? undefined : parseCoverageShard(shard);
@@ -88,6 +88,7 @@ export async function runWorkspaceCoverageBatch({ packages, context, signal, sha
     await context.run({ name: 'workspace coverage', workers, command: process.execPath,
       args,
       cwd: repositoryRoot, logRoot, env: { ...process.env, FORGE_CHECK_COVERAGE_SHARD: selection ? '1' : undefined,
+        FORGE_CHECK_COVERAGE_EXTRA_WORK: selection && extraWork ? JSON.stringify(extraWork) : undefined,
         FORGE_CHECK_COVERAGE_FULL_ORDER: !selection && ((context.budget.limit === 4 && workers === 4)
           || (context.budget.limit === 8 && workers === 6)) ? '1' : undefined,
         FORGE_CHECK_PACKAGE_ROOTS: JSON.stringify(selected.map(value => value.packageRoot)) } });
@@ -113,7 +114,8 @@ export async function mergeWorkspaceCoverage({ packages, context, blobsDirectory
     const logRoot = resolve(context.root, 'coverage-merge');
     await context.run({ name: 'workspace coverage merge', command: process.execPath, cwd: repositoryRoot,
       args: [...coverageArgs(), '--merge-reports', blobsDirectory], logRoot,
-      env: { ...process.env, FORGE_CHECK_COVERAGE_SHARD: '1', FORGE_CHECK_PACKAGE_ROOTS: JSON.stringify(selected.map(value => value.packageRoot)) } });
+      env: { ...process.env, FORGE_CHECK_COVERAGE_SHARD: '1', FORGE_CHECK_COVERAGE_EXTRA_WORK: undefined,
+        FORGE_CHECK_PACKAGE_ROOTS: JSON.stringify(selected.map(value => value.packageRoot)) } });
     result = JSON.parse(await readFile(resolve(logRoot, 'results.json'), 'utf8'));
     const files = result.testResults.map(value => resolve(value.name)).sort();
     const allFiles = (await Promise.all(selected.map(async value => (await discoverPackageTestFiles(value.packageRoot))
