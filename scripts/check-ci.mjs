@@ -30,10 +30,9 @@ export function ciWorkerLimit(kind, { workers = testWorkerLimit(), platform = pr
 
 export function parseCiCheckArguments(args) {
   if (args.length === 1 && args[0] === '--gates') return { kind: 'gates' };
-  if (args.length === 1 && args[0] === '--windows-consumer-remainder') return { kind: 'windows-consumer-remainder' };
   if (args.length !== 2) throw new Error('CI_ARGUMENT: --shard <index/count> | --merge <directory>');
-  if (['--shard', '--coverage-shard'].includes(args[0])) {
-    parseCoverageShard(args[1]); return { kind: args[0] === '--shard' ? 'shard' : 'coverage-shard', shard: args[1] };
+  if (['--shard', '--coverage-shard', '--windows-consumer-remainder'].includes(args[0])) {
+    parseCoverageShard(args[1]); return { kind: args[0].slice(2), shard: args[1] };
   }
   if (['--merge', '--stage-build', '--restore-build'].includes(args[0]) && args[1] && !args[1].startsWith('--')) {
     return { kind: args[0].slice(2), directory: args[1] };
@@ -91,7 +90,10 @@ export async function runCiCheck(args, signal) {
   if (command.kind === 'windows-consumer-remainder') {
     // 只使用同一分片已构建的产物，仍逐个打包并从干净消费者安装。
     const { verifyLocalPackages } = await import('./package-consumer-runner.mjs');
+    const { assertCurrentCoverageShardBuild } = await import('./ci-coverage-shards.mjs');
     const beforeBuild = await binding(model, before);
+    const shard = parseCoverageShard(command.shard), directory = resolve(repositoryRoot, 'tmp/ci-shards');
+    await assertCurrentCoverageShardBuild({ repositoryRoot, directory, shard, binding: beforeBuild });
     await verifyLocalPackages({ repositoryRoot, verificationRoot: resolve(repositoryRoot, 'tmp', 'package-verification'),
       consumerSmokePartition: 'remaining', signal });
     await assertUnchanged(before);

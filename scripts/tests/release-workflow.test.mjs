@@ -332,7 +332,7 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
   const windowsBuild = windows.steps.find(step => step.run === 'pnpm build');
   assert.ok(windows.steps.indexOf(windowsBuild) < windows.steps.indexOf(windowsCoverage));
   const upload = windows.steps.find(step => step.uses === 'actions/upload-artifact@v7' && step.with.path === 'tmp/ci-shards/');
-  const remainder = windows.steps.find(step => step.run === 'pnpm check:ci --windows-consumer-remainder');
+  const remainder = windows.steps.find(step => step.run === 'pnpm check:ci --windows-consumer-remainder ${{ matrix.shard }}/${{ env.FORGE_CI_WINDOWS_SHARDS }}');
   assert.equal(remainder.if, 'matrix.shard == 2');
   assert.deepEqual(remainder.env, { FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1', FORGE_CHECK_TEST_WORKERS: '1' });
   assert.equal(remainder['continue-on-error'], undefined);

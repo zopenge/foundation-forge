@@ -154,7 +154,7 @@ jobs:
       - run: pnpm check:ci --coverage-shard ${{ matrix.shard }}/${{ env.FORGE_CI_WINDOWS_SHARDS }}
         env:
           FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1'
-      - run: pnpm check:ci --windows-consumer-remainder
+      - run: pnpm check:ci --windows-consumer-remainder ${{ matrix.shard }}/${{ env.FORGE_CI_WINDOWS_SHARDS }}
         if: matrix.shard == 2
         env:
           FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1'

@@ -92,6 +92,19 @@ const readBounded = async (path, limit) => {
   return bytes;
 };
 
+const readCoverageShardManifest = async target =>
+  JSON.parse((await readBounded(resolve(target, 'manifest.json'), 2 * 1024 * 1024)).toString('utf8'));
+
+export async function assertCurrentCoverageShardBuild({ repositoryRoot, directory, shard, binding }) {
+  const target = resolve(directory, coverageShardDirectoryName(shard.index, binding.attempt));
+  await lstat(target);
+  const root = await ensureTestTemporaryDirectory(repositoryRoot, target);
+  const part = await readCoverageShardManifest(root);
+  if (!isDeepStrictEqual(part?.shard, shard) || part.binding?.attempt !== binding.attempt) fail('INVALID');
+  // 消费者有独立的单槽预算，其余构建和运行身份仍须与覆盖率收据一致。
+  assertPart(part, { ...binding, workers: part.binding.workers });
+}
+
 export async function persistCoverageShard({ repositoryRoot, directory, part, blob }) {
   const shard = parseCoverageShard(`${part.shard?.index}/${part.shard?.count}`);
   if (part.schemaVersion !== 1 || part.kind !== 'ci-coverage-shard') fail('INVALID');
@@ -113,7 +126,7 @@ export async function readCoverageShardArtifacts({ repositoryRoot, directory, bi
   for (const entry of await readdir(root, { withFileTypes: true })) {
     if (!/^part-[1-8]-attempt-(?:local|[1-9]\d*)$/u.test(entry.name) || !entry.isDirectory() || entry.isSymbolicLink()) fail('ARTIFACT');
     const target = await ensureTestTemporaryDirectory(repositoryRoot, resolve(root, entry.name));
-    const part = JSON.parse((await readBounded(resolve(target, 'manifest.json'), 2 * 1024 * 1024)).toString('utf8'));
+    const part = await readCoverageShardManifest(target);
     const attempt = assertPart(part, binding);
     if (shardCount !== undefined && shardCount !== part.shard.count) fail('INVALID');
     shardCount = part.shard.count;
