@@ -16,11 +16,11 @@ const assertDirectory = async path => {
   if (entry.isSymbolicLink() || !entry.isDirectory() || await realpath(path) !== path) throw invalidBuild();
 };
 
-async function assertPlainBuild(directory) {
+async function assertPlainBuild(directory, portable) {
   await assertDirectory(directory);
   for (const entry of await readdir(directory, { withFileTypes: true })) {
-    if (entry.isDirectory()) await assertPlainBuild(resolve(directory, entry.name));
-    else if (!entry.isFile()) throw invalidBuild();
+    if (entry.isDirectory()) await assertPlainBuild(resolve(directory, entry.name), portable);
+    else if (!entry.isFile() || portable && !/(?:\.js|\.d\.ts)(?:\.map)?$/u.test(entry.name)) throw invalidBuild();
   }
 }
 
@@ -46,7 +46,7 @@ export async function stagePreparedCoverageBuild({ repositoryRoot, directory, pa
   await writeFile(resolve(prepared, 'manifest.json'), `${JSON.stringify(manifest)}\n`, { flag: 'wx' });
 }
 
-export async function restorePreparedCoverageBuild({ repositoryRoot, directory, packages, attempt, bind, signal }) {
+async function readPreparedCoverageBuild({ repositoryRoot, directory, attempt, linuxBuildAttempt, signal }) {
   signal?.throwIfAborted();
   const current = attemptNumber(attempt);
   await lstat(directory);
@@ -58,6 +58,7 @@ export async function restorePreparedCoverageBuild({ repositoryRoot, directory, 
   });
   const newest = Math.max(...attempts);
   if (!attempts.length || newest > current) throw invalidBuild();
+  if (linuxBuildAttempt !== undefined && newest !== attemptNumber(linuxBuildAttempt)) throw invalidBuild();
   const prepared = resolve(root, `build-attempt-${newest}`);
   await assertDirectory(prepared);
   if (!isDeepStrictEqual((await readdir(prepared)).sort(), ['build', 'manifest.json'])) throw invalidBuild();
@@ -67,11 +68,35 @@ export async function restorePreparedCoverageBuild({ repositoryRoot, directory, 
   const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
   if (manifest?.kind !== 'ci-coverage-build' || manifest.schemaVersion !== 1
     || manifest.binding?.attempt !== String(newest)) throw invalidBuild();
-  return restoreBuildSnapshot({ repositoryRoot, snapshot: resolve(prepared, 'build'), packages, signal,
-    verify: async digests => assertCoverageBinding(manifest.binding, await bind(digests)) });
+  return { prepared, binding: manifest.binding };
 }
 
-async function restoreBuildSnapshot({ repositoryRoot, snapshot, packages, verify, signal }) {
+function assertPortableLinuxBinding(observed, expected) {
+  if (observed.platform !== 'linux' || expected.platform !== 'win32' || expected.architecture !== 'x64') throw invalidBuild();
+  // 只跨过构建作业的宿主及目录。源码、编译结果、Node、架构及运行身份继续严格一致。
+  assertCoverageBinding(observed, { ...expected, platform: observed.platform,
+    workers: observed.workers, repositoryRoot: observed.repositoryRoot });
+}
+
+export async function comparePreparedLinuxBuild({ binding: current, ...options }) {
+  if (options.linuxBuildAttempt === undefined) throw invalidBuild();
+  const { binding } = await readPreparedCoverageBuild(options);
+  assertPortableLinuxBinding(binding, current);
+}
+
+export async function restorePreparedCoverageBuild({ packages, bind, ...options }) {
+  const { repositoryRoot, linuxBuildAttempt, signal } = options;
+  const { prepared, binding } = await readPreparedCoverageBuild(options);
+  const portable = linuxBuildAttempt !== undefined;
+  return restoreBuildSnapshot({ repositoryRoot, snapshot: resolve(prepared, 'build'), packages, signal, portable,
+    verify: async digests => {
+      const expected = await bind(digests);
+      if (portable) assertPortableLinuxBinding(binding, expected);
+      else assertCoverageBinding(binding, expected);
+    } });
+}
+
+async function restoreBuildSnapshot({ repositoryRoot, snapshot, packages, verify, signal, portable }) {
   signal?.throwIfAborted();
   await assertDirectory(snapshot);
   const packageNames = packages.map(({ packageRoot }) => basename(packageRoot)).sort();
@@ -82,7 +107,7 @@ async function restoreBuildSnapshot({ repositoryRoot, snapshot, packages, verify
     const packageRoot = resolve(snapshot, basename(item.packageRoot));
     await assertDirectory(packageRoot);
     if (!isDeepStrictEqual(await readdir(packageRoot), ['dist'])) throw invalidBuild();
-    await assertPlainBuild(resolve(packageRoot, 'dist'));
+    await assertPlainBuild(resolve(packageRoot, 'dist'), portable);
     const target = resolve(item.packageRoot, 'dist');
     try { await lstat(target); throw invalidBuild(); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }

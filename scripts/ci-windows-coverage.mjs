@@ -5,11 +5,12 @@ import { fileURLToPath } from 'node:url';
 import { parseCoverageShard } from './ci-coverage-shards.mjs';
 
 const mergeStepName = 'Merge Windows coverage';
+const linuxBuildJob = 'ubuntu-24.04 / Node.js 24 / shared coverage build';
+const linuxBuildUpload = 'Upload prepared coverage build';
 const jobName = index => `windows-2025 / Node.js 24 / shard ${index}`;
 const positiveInteger = value => Number.isSafeInteger(value) && value > 0;
 
-export function inspectWindowsCoverageJobs(run, jobs, verifyMerge = false) {
-  const names = Array.from({ length: run.count }, (_, offset) => jobName(offset + 1));
+function latestJobs(run, jobs, names) {
   const latest = new Map();
   for (const job of jobs) {
     if (!names.includes(job.name)) continue;
@@ -20,7 +21,20 @@ export function inspectWindowsCoverageJobs(run, jobs, verifyMerge = false) {
     if (!previous || job.run_attempt > previous.run_attempt) latest.set(job.name, job);
   }
 
-  const ordered = names.map(name => latest.get(name));
+  return names.map(name => latest.get(name));
+}
+
+export function inspectLinuxCoverageBuild(run, jobs) {
+  const [build] = latestJobs(run, jobs, [linuxBuildJob]);
+  if (build?.status !== 'completed') return undefined;
+  if (build.conclusion !== 'success' || !build.steps?.some(step => step.name === linuxBuildUpload
+    && step.status === 'completed' && step.conclusion === 'success')) throw new Error('CI_LINUX_BUILD_FAILED');
+  return build.run_attempt;
+}
+
+export function inspectWindowsCoverageJobs(run, jobs, verifyMerge = false) {
+  const names = Array.from({ length: run.count }, (_, offset) => jobName(offset + 1));
+  const ordered = latestJobs(run, jobs, names);
   const merger = ordered[run.index - 1];
   const siblings = verifyMerge ? ordered : ordered.filter((_, offset) => offset !== run.index - 1);
   for (const job of siblings.filter(row => row?.status === 'completed')) {
@@ -58,17 +72,28 @@ async function readJobs(run, repository, token, deadline) {
 async function runCommand([mode, shard], env) {
   const { GITHUB_REPOSITORY: repository, GITHUB_RUN_ID: id, GITHUB_SHA: revision, GH_TOKEN: token } = env;
   const attempt = Number(env.GITHUB_RUN_ATTEMPT);
-  if (!['wait', 'verify'].includes(mode) || !/^[\w.-]+\/[\w.-]+$/u.test(repository ?? '')
+  if (!['wait', 'verify', 'wait-build'].includes(mode) || !/^[\w.-]+\/[\w.-]+$/u.test(repository ?? '')
     || !/^[1-9]\d*$/u.test(id ?? '') || !/^[a-f0-9]{40}$/u.test(revision ?? '')
-    || !positiveInteger(attempt) || !token || (mode === 'wait' && !env.GITHUB_OUTPUT)) throw new Error('CI_WINDOWS_JOB_INPUT');
-  const run = { id, revision, attempt, ...parseCoverageShard(shard) };
-  const deadline = globalThis.AbortSignal.timeout(mode === 'wait' ? 360_000 : 25_000);
+    || !positiveInteger(attempt) || !token || (mode !== 'verify' && !env.GITHUB_OUTPUT)) throw new Error('CI_WINDOWS_JOB_INPUT');
+  const waitBuild = mode === 'wait-build';
+  const run = { id, revision, attempt, ...(waitBuild ? {} : parseCoverageShard(shard)) };
+  const deadline = globalThis.AbortSignal.timeout(mode === 'verify' ? 25_000 : 360_000);
   for (;;) {
-    const attempts = inspectWindowsCoverageJobs(run, await readJobs(run, repository, token, deadline), mode === 'verify');
-    if (attempts) {
-      if (mode === 'wait') await appendFile(env.GITHUB_OUTPUT, `attempts=${attempts.join(',')}\n`);
-      process.stdout.write(`Windows coverage ${mode}: shard attempts ${attempts.join(', ')}.\n`);
-      return;
+    const jobs = await readJobs(run, repository, token, deadline);
+    if (waitBuild) {
+      const built = inspectLinuxCoverageBuild(run, jobs);
+      if (built) {
+        await appendFile(env.GITHUB_OUTPUT, `attempt=${built}\n`);
+        process.stdout.write(`Windows coverage prepared build: attempt ${built}.\n`);
+        return;
+      }
+    } else {
+      const attempts = inspectWindowsCoverageJobs(run, jobs, mode === 'verify');
+      if (attempts) {
+        if (mode === 'wait') await appendFile(env.GITHUB_OUTPUT, `attempts=${attempts.join(',')}\n`);
+        process.stdout.write(`Windows coverage ${mode}: shard attempts ${attempts.join(', ')}.\n`);
+        return;
+      }
     }
     if (mode === 'verify') throw new Error('CI_WINDOWS_MERGE_REQUIRED');
     await delay(3_000, undefined, { signal: deadline });

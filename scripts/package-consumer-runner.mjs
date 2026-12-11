@@ -407,7 +407,8 @@ export const runCleanPackageConsumer = async ({
 };
 
 export const verifyLocalPackages = async ({ repositoryRoot, verificationRoot, tarballCacheRoot, onBuilt,
-  onConsumerReady, onBeforeCleanup, serialConsumerChecks = false, consumerSmokePartition, signal, testRun }) => {
+  onConsumerReady, onBeforeCleanup, serialConsumerChecks = false, consumerSmokePartition, signal, testRun,
+  prepareBuild = preparePackagesForPacking }) => {
   if (relative(repositoryRoot, verificationRoot).startsWith('..')) {
     throw new Error('package verification directory escaped the repository');
   }
@@ -437,8 +438,8 @@ export const verifyLocalPackages = async ({ repositoryRoot, verificationRoot, ta
     for (const packageValue of model.packages) await verifyManifest(packageValue, model.rootManifest);
     reportPhase('metadata');
     if (consumerSmokePartition !== 'remaining') {
-      await preparePackagesForPacking({ model });
-      reportPhase('build');
+      await prepareBuild({ model });
+      reportPhase(prepareBuild === preparePackagesForPacking ? 'build' : 'verified shared build');
     }
     testRun ??= await onBuilt?.(model);
     if (!testRun) { testRun = await createTestRunContext({ packages: model.packages, signal }); own = true; }

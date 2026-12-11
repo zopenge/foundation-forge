@@ -1,5 +1,6 @@
+import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFile, mkdir, readFile, readdir, rename, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, readFile, readdir, rename, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import process from 'node:process';
@@ -83,6 +84,15 @@ for (const name of ['alpha', 'beta']) {
     if (!(await readFile(resolve(cwd, '.gitignore'), 'utf8')).includes('\r\n') || git('diff', 'HEAD', '--', '.gitignore') !== '') throw new Error('CRLF checkout fixture was not materialized');
   }
   mark(name === 'alpha' ? 'managed-fixture' : 'workspace-fixture');
+  let assertAbandonedHistory;
+  if (name === 'alpha') {
+    // 两种停止都发生在首次 Git 命令真正启动之前。共用同一来源，保留首次完整安装之前的空 checkout。
+    assertAbandonedHistory = await verifyUnstartedConsumer({ cwd, binary: binaries['forge-vercel-release'], sha, execute });
+    mark('unstarted-retirement');
+    await verifyNotStartedConsumer({ cwd, binary: binaries['forge-vercel-release'], sha, execute });
+    await assert.rejects(lstat(resolve(cwd, 'state/release-slot/checkout')), { code: 'ENOENT' });
+    mark('not-started-recovery');
+  }
   // alpha的同一次公开managed prebuilt检查覆盖CRLF、junction、构建与可移植制品；beta验证CLI workspace。
   // completion的公开publish/CLI retry保留另一条真实准备链，安装失败/同槽重试另由managed-resume承担。
   const lock = await readFile(resolve(cwd, 'pnpm-lock.yaml'));
@@ -96,6 +106,7 @@ for (const name of ['alpha', 'beta']) {
   if (!(await readFile(resolve(executionRoot, 'pnpm-lock.yaml'))).equals(lock)) throw new Error('frozen lock changed');
   mark(name === 'alpha' ? 'managed-check' : 'workspace-check');
   if (name === 'alpha') {
+    await assertAbandonedHistory();
     const before = await readFile(resolve(cwd, 'state/release-slot/state.json'));
     const installs = JSON.parse(before.toString('utf8')).processes.filter(command => command.name === 'install');
     const install = installs[0], steps = first.steps.filter(step => step.name === 'install');
@@ -119,10 +130,6 @@ for (const name of ['alpha', 'beta']) {
       throw new Error(`tarball managed CLI recovery failed: ${JSON.stringify(recovered.error)}`);
     if (!(await readFile(resolve(cwd, 'state/release-slot/state.json'))).equals(before)) throw new Error('CLI recovery changed stopped history');
     mark('closed-recovery');
-    const assertAbandonedHistory = await verifyUnstartedConsumer({ cwd, binary: binaries['forge-vercel-release'], sha, execute });
-    await verifyNotStartedConsumer({ cwd, binary: binaries['forge-vercel-release'], sha, execute });
-    await assertAbandonedHistory();
-    mark('unstarted-recovery');
   }
   const sourceState = { branch: git('branch', '--show-current'), tracked: git('status', '--porcelain=v1', '--untracked-files=no'), note: await readFile(resolve(cwd, 'user-note'), 'utf8') };
   if (sourceState.branch !== 'dev' || sourceState.tracked !== '' || sourceState.note !== 'preserve') throw new Error(`source changed: ${JSON.stringify(sourceState)}`);

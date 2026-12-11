@@ -8,7 +8,7 @@
 
 `managed-directory-observation` 在真实目录枚举和子文件元数据暂停之间执行祖先目录重命名，覆盖 Windows 搜索句柄阻塞安装器的反例，并核对旧扫描被丢弃、在原预算内完整重启。另一个真实反例将祖先替换成外部 junction，必须拒绝观察成功；容量、取消和祖先待处理名称上限继续核对句柄关闭和原 500000 条目门槛。`managed-install-policy` 经真实 Git clone 和真实 pnpm 验证 Windows copy 参数、冻结锁字节、同槽依赖标记、旧硬链接身份及源码不变；POSIX 保留原安装参数。它们不冒充消费者生产发布，也不改变观察截止、三次整扫重试或恢复证据要求。
 
-`managed-prebuilt-publication` 用真实独立 checkout 恢复制品，并且只晋升原部署。`prebuilt-phase-input` 从真实锁和持久状态直接核对篡改后的制品被拒绝，省去为该反例重新 clone 和安装。别名、丢失响应和只读状态用例仍执行真实 Git 查询，重复的只读查询无需创建受管命令日记。写入、应用命令、锁和停止凭证继续使用实际执行路径。真实 tarball 消费者及 `managed-completion` 保留完整 Native 接入验证。
+`managed-prebuilt-publication` 用真实独立 checkout 恢复制品，并且只晋升原部署。常规 Windows CI 还用同一 checkout 验证晋升响应丢失后的绑定续发、只读状态及原收据字节，独立的无绑定重试由 Linux 和完整验收保留。`prebuilt-phase-input` 从真实锁和持久状态直接核对篡改后的制品被拒绝，省去为该反例重新 clone 和安装。别名、丢失响应和只读状态用例仍执行真实 Git 查询，重复的只读查询无需创建受管命令日记。写入、应用命令、锁和停止凭证继续使用实际执行路径。真实 tarball 消费者及 `managed-completion` 保留完整 Native 接入验证。
 
 | 原故障场景 | 重组后的验证 | 保留的关键断言 |
 |---|---|---|
@@ -40,7 +40,7 @@ Windows崩溃夹具通过[windows-fixture-ancestry.ts](helpers/windows-fixture-a
 
 | 不变量 | 保留的真实验证 | 组件验证的边界 |
 |---|---|---|
-| 完整受管调用链、冻结 SHA/配置、应用环境及成功发布 | 真实 tarball 的 alpha 消费者通过公开 Node 入口执行完整 managed check，随后由实装 CLI 执行 recover；独立 beta 仓库验证 CLI workspace 成功与 managed 外来 slot 拒绝。[managed-release.test.ts](managed-release.test.ts) 保留真实 clone、fetch、两个本地 refs 的成功 push、验收及冻结配置 verify | 发布组件只读 Git 查询仍新鲜执行；真实变更、应用命令和未知指令保留受管日志。`protocolComponentSlot` 保留真实目录身份、原始锁与状态存储，不重复来源跟踪准入；首次 slot 准入、最终释放及专项来源测试仍执行原实现。复用、快进、缓存和锁文件字节由 [managed-checkout-reuse.test.ts](managed-checkout-reuse.test.ts) 单独验证 |
+| 完整受管调用链、冻结 SHA/配置、应用环境及成功发布 | 真实 tarball 的 alpha 消费者通过公开 Node 入口执行完整 managed check，随后由实装 CLI 执行 recover；独立 beta 仓库验证 CLI workspace 成功与 managed 外来 slot 拒绝。[managed-release-publication.test.ts](managed-release-publication.test.ts) 保留真实 clone、fetch、两个本地 refs 的成功 push、验收及冻结配置 verify | 发布组件只读 Git 查询仍新鲜执行；真实变更、应用命令和未知指令保留受管日志。`protocolComponentSlot` 保留真实目录身份、原始锁与状态存储，不重复来源跟踪准入；首次 slot 准入、最终释放及专项来源测试仍执行原实现。复用、快进、缓存和锁文件字节由 [managed-checkout-reuse.test.ts](managed-checkout-reuse.test.ts) 单独验证 |
 | 发布决策、平台验证与协调器报告 | [release.test.ts](release.test.ts) 保留真实 Git 发布、幂等、服务器竞态、锁替换/取消、回执选择，以及入场失败锁释放和推送后失败的恢复建议 | [publication.test.ts](publication.test.ts) 以完整 argv/次序的严格脚本覆盖失败矩阵、UNKNOWN checkpoint、effects、冻结守卫与平台请求；未知调用直接失败。[managed-publication-report.test.ts](managed-publication-report.test.ts) 通过生产协调器验证失败 effects、耐久 receipt、归档、恢复建议及真实锁释放；来源、checkout 和发布引擎仅作为组件输入，没有启动命令，也不生成合成 OS 关闭证明。假时钟只验证轮询和请求协议，不作为真实 OS 时限或关闭证据 |
 | checkout 脏树/分叉、默认分支和 Windows 长路径 | [managed-install.test.ts](managed-install.test.ts) 仍创建真实仓库、执行 Git、核对原 HEAD/用户字节/锁文件及长路径；manifest 关闭失败回归保留原受管 session | `commandComponentSession` 只在 checkout/安装组件准备中使用普通真实命令，避免每个只读查询重复整个受管日志链路 |
 | 推送接受但丢响应时保持 unknown 且不重放 | [managed-push-resume.test.ts](managed-push-resume.test.ts) 仍执行真实 bare Git push、注入已接受后的响应丢失、观察 refs、验证只推一次、归档 pendingPush 和真实终止凭证 | 协调进程在身份绑定后用原生容器启动，独立断言容器关闭且为空。夹具源仓的只读查询按 HEAD、引用、配置及索引状态复用，checkout 和远端引用仍由真实 Git 查询。常规 Windows CI 复核 checkout 并运行真实检查和推送，完整验收也执行安装 |
@@ -79,6 +79,6 @@ worker 运行已构建的 `dist`，遵循仓库先 build、再测试/打包的�
 
 tarball smoke 使用两个独立仓库：alpha 的同一次公开 Node managed prebuilt check 同时验证 CRLF、内部 junction、精确制品/版本入口上下文及迁移后的链接闭包，再通过实装 CLI recover 验证已停止历史不被重写、未重新安装或执行检查；公开 publish 失败及 CLI retry 保留第二条真实 managed 准备链。beta 通过实装 CLI 执行 workspace check，再提交 managed 配置并验证外来 slot 在安装和应用命令前被拒绝。alpha 核对当前 schema3 宿主证据和真实关闭状态；两者均核对冻结命令环境、锁文件字节、源文件/分支和远端 refs 不变。alpha 保留未跟踪辅助文件，beta 将辅助文件明确写入忽略规则，遵守 workspace 的脏树门禁。真实 postinstall 失败、同 slot/路径重试、失败回执与缓存保留由 managed-resume 专项继续验证。所有云 I/O 连接自有受控边界，不能声明线上生产成功；真实 tarball、两份独立来源与精确版本继续保留。
 
-推送后果矩阵的首次失败由上述阶段worker产生，状态中的intent、身份、scope、终止凭证和失败receipt使用真实生产ManagedSession/原子存储。main拒绝、main已接受但协调器被杀、dev已接受但响应丢失分别保留真实Git时点；失败receipt明确只是阶段输入。丢响应后的第二次发布仍走公开publish，核对归档pendingPush、原终止凭证、dev只推一次和main的新推送。[managed-release.test.ts](managed-release.test.ts) 的双ref代表链保留完整发布成功，再在来源配置改变后通过公开verify执行原冻结验收。协调器失败报告接线由 managed-publication-report 的组件用例承担，真实远端后果与原生停止事实由阶段worker承担；不把阶段receipt当作公开协调器成功，也不在每个远端后果场景重跑整条成功准备链。
+推送后果矩阵的首次失败由上述阶段worker产生，状态中的intent、身份、scope、终止凭证和失败receipt使用真实生产ManagedSession/原子存储。main拒绝、main已接受但协调器被杀、dev已接受但响应丢失分别保留真实Git时点；失败receipt明确只是阶段输入。丢响应后的第二次发布仍走公开publish，核对归档pendingPush、原终止凭证、dev只推一次和main的新推送。[managed-release-publication.test.ts](managed-release-publication.test.ts) 的双ref代表链保留完整发布成功，再在来源配置改变后通过公开verify执行原冻结验收。协调器失败报告接线由 managed-publication-report 的组件用例承担，真实远端后果与原生停止事实由阶段worker承担；不把阶段receipt当作公开协调器成功，也不在每个远端后果场景重跑整条成功准备链。
 
 仓库完整覆盖率入口使用单个 Vitest projects 调用和共享隐藏 worker 池，各包仍保留自己的根目录、超时、设置与 worker 元数据；全局 `VITEST_MAX_WORKERS` 不得覆盖每包限额。真实 V8 数据按源码归属拆分，原 Istanbul 命中计数不改，再按包生成报告并沿原发布事务写入；未知来源、缺失项目结果或未支持的覆盖配置直接失败。脚本测试共用一个外层 owned Job，但每个文件继续运行独立 Node CLI，首败或取消不启动下一文件。

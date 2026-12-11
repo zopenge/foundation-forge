@@ -1,8 +1,10 @@
 import { cacheFixtureManagementQueries, fixtureWithComponentQueries } from './helpers/prebuilt-publication-fixture.js';
 import { windowsCoreReleaseCoverage } from './helpers/full-release-integration.js';
 import { git } from './helpers/managed-fixture.js';
-import { preparePrebuiltRelease, publishPreparedPrebuiltRelease } from '../src/node.js';
-import { cp } from 'node:fs/promises';
+import { preparePrebuiltRelease, publishPreparedPrebuiltRelease, runRelease } from '../src/node.js';
+import type { ReleaseReport } from '../src/contracts.js';
+import { ReleaseError } from '../src/node/errors.js';
+import { cp, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import assert from 'node:assert/strict';
 import { describe, expect, it, vi } from 'vitest';
@@ -41,7 +43,38 @@ describe('managed prebuilt candidate recovery through public entry', () => {
     const copyOutput = async (target: string) => {
       await cp(resolve(executionRoot, '.vercel/output'), target, { recursive: true, force: false, errorOnExist: true });
     };
-    const published = await publishPreparedPrebuiltRelease({ cwd, transport, candidate, restoreOutput: copyOutput });
+    const publish = () => publishPreparedPrebuiltRelease({ cwd, transport, candidate, restoreOutput: copyOutput });
+    let published: ReleaseReport;
+    if (windowsCoreReleaseCoverage) {
+      // 共用已真实构建的制品及新 checkout，同时核对晋升响应丢失后的公共恢复路径。
+      value.hooks.promote = () => { throw new ReleaseError('VERCEL_API'); };
+      const lost = await publish();
+      delete value.hooks.promote;
+      expect(lost, JSON.stringify(lost.error)).toMatchObject({ ok: false, candidateSha: value.sha,
+        prebuilt: { deploymentId: 'dpl_candidate', promoteEffect: 'unknown' } });
+      assert(lost.runId && lost.prebuilt?.deploymentId);
+      expect(lost.steps.some(step => step.name.startsWith('prepare:') || step.name.startsWith('check:'))).toBe(false);
+      const observed = await runRelease({ command: 'status', cwd, transport });
+      expect(observed, JSON.stringify(observed.error)).toMatchObject({ ok: true, deployment: { id: 'dpl_candidate' } });
+      published = await runRelease({ command: 'publish', cwd, transport, resumePrebuilt: {
+        runId: lost.runId, sha: lost.prebuilt.sourceSha, configSha256: lost.prebuilt.configSha256,
+        artifactSha256: lost.prebuilt.artifactSha256, deploymentId: lost.prebuilt.deploymentId,
+      } });
+      expect(published, JSON.stringify(published.error)).toMatchObject({ ok: true, processes: { status: 'closed' } });
+      expect(published.steps.some(step => step.name === 'install')).toBe(false);
+      const receipt = resolve(cwd, 'state/release-slot/latest-publish.json');
+      const bytes = await readFile(receipt);
+      for (const command of ['status', 'verify'] as const) {
+        const verified = await runRelease({ command, cwd, transport });
+        expect(verified, JSON.stringify(verified.error)).toMatchObject({ ok: true, candidateSha: value.sha,
+          deployment: { id: 'dpl_candidate' } });
+      }
+      expect(await readFile(receipt)).toEqual(bytes);
+      expect(value.ref('dev')).toBe(value.initial);
+      expect(value.ref('main')).toBe(value.initial);
+    } else {
+      published = await publish();
+    }
     expect(published, JSON.stringify(published.error)).toMatchObject({ ok: true, candidateSha: value.sha,
       prebuilt: { deploymentId: 'dpl_candidate', promotionVerified: true } });
     if (!windowsCoreReleaseCoverage) expect(published.steps.find(step => step.name === 'install')).toMatchObject({ ok: true, exitCode: 0 });

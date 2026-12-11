@@ -1,12 +1,13 @@
 import { fixtureWithComponentQueries } from './helpers/prebuilt-publication-fixture.js';
+import { fullReleaseIntegration } from './helpers/full-release-integration.js';
 import { runRelease } from '../src/node.js';
 import { ReleaseError } from '../src/node/errors.js';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect } from 'vitest';
 
 describe('managed prebuilt candidate recovery through public entry', () => {
-  it('recovers a lost promotion response and verifies the same publication without rewriting it', async () => {
+  fullReleaseIntegration('recovers a lost promotion response and verifies the same publication without rewriting it', async () => {
     const value = await fixtureWithComponentQueries(); value.hooks.promote = () => { throw new ReleaseError('VERCEL_API'); };
     const failed = await runRelease({ command: 'publish', cwd: value.cwd, transport: value.transport });
     let receiptDiagnostic: unknown;

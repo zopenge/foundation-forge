@@ -14,11 +14,15 @@ import { assertManagedRemoteSettled } from '../src/node/managed-remote-state.js'
 import { protocolComponentSlot } from './helpers/component-session.js';
 import { createTestTaskScope } from '../../../scripts/test-task-scope.mjs';
 import { createManagedSession } from '../src/node/managed-process.js';
+import { Execution } from '../src/node/execution.js';
+import { installReadQueryComponentExecution } from './helpers/component-command-runtime.mjs';
 
 const fixtures: Awaited<ReturnType<typeof managedFixture>>[] = [];
 const testTasks = createTestTaskScope();
+let restoreQueries: (() => void) | undefined;
 afterEach(async () => {
   const errors = await testTasks.drain();
+  restoreQueries?.(); restoreQueries = undefined;
   for (const f of fixtures.splice(0)) try { await f.dispose(); } catch (error) { errors.push(error); }
   if (errors.length) throw new AggregateError(errors, 'recovery test task or fixture cleanup failed');
 });
@@ -30,6 +34,9 @@ const fixture = async (boundary: 'protocol' | 'admission' = 'protocol') => {
   const declared = 'https://github.com/fixture/repository.git';
   git(f.cwd, 'config', `url.${f.remote.replaceAll('\\', '/')}.insteadOf`, declared);
   git(f.cwd, 'remote', 'set-url', 'origin', declared);
+  if (boundary === 'protocol') restoreQueries = installReadQueryComponentExecution(Execution, {
+    fixtureManagementRoot: f.cwd, managementOnly: true, reuseSourceIdentity: true,
+  });
   const source = await committedFixtureSource(f, f.sha), admitted = await openManagedSlot(source, f.execution);
   const slot = boundary === 'protocol' ? protocolComponentSlot(admitted) : admitted;
   const receipt: ManagedReceipt = { schemaVersion: 2, slotId: slot.slotId, source,

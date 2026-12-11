@@ -38,6 +38,9 @@ jobs:
   verify-gates:
     name: ${{ matrix.os }} / Node.js 24 / common gates
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      actions: read
     env:
       FORGE_CHECK_TEST_WORKERS: '1'
     strategy:
@@ -59,9 +62,24 @@ jobs:
           registry-url: https://registry.npmjs.org
       - run: pnpm install --frozen-lockfile
       - run: pnpm check:ci --gates
+        if: matrix.os != 'windows-2025'
+      - name: Find prepared Linux build
+        if: matrix.os == 'windows-2025'
+        id: prepared-build
+        run: node scripts/ci-windows-coverage.mjs wait-build
         env:
-          FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: ${{ matrix.os == 'windows-2025' && '1' || '0' }}
-          FORGE_CI_WINDOWS_CORE_CONSUMERS: ${{ matrix.os == 'windows-2025' && '1' || '0' }}
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/download-artifact@v8
+        if: matrix.os == 'windows-2025'
+        with:
+          name: ubuntu-24.04-ci-build-${{ steps.prepared-build.outputs.attempt }}
+          path: tmp/ci-build
+      - run: pnpm check:ci --gates-from-linux tmp/ci-build
+        if: matrix.os == 'windows-2025'
+        env:
+          FORGE_CI_LINUX_BUILD_ATTEMPT: ${{ steps.prepared-build.outputs.attempt }}
+          FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1'
+          FORGE_CI_WINDOWS_CORE_CONSUMERS: '1'
 
   build-linux:
     name: ubuntu-24.04 / Node.js 24 / shared coverage build
@@ -81,7 +99,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: pnpm check:ci --stage-build tmp/ci-build
-      - uses: actions/upload-artifact@v7
+      - name: Upload prepared coverage build
+        uses: actions/upload-artifact@v7
         with:
           name: ubuntu-24.04-ci-build-${{ github.run_attempt }}
           path: tmp/ci-build/
@@ -152,12 +171,31 @@ jobs:
           registry-url: https://registry.npmjs.org
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+        if: matrix.shard == fromJSON(env.FORGE_CI_WINDOWS_MERGE_INDEX)
+      - name: Find prepared Linux build
+        id: prepared-build
+        run: node scripts/ci-windows-coverage.mjs wait-build
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: ubuntu-24.04-ci-build-${{ steps.prepared-build.outputs.attempt }}
+          path: tmp/ci-build
+      - run: pnpm check:ci --restore-linux-build tmp/ci-build
+        if: matrix.shard != fromJSON(env.FORGE_CI_WINDOWS_MERGE_INDEX)
+        env:
+          FORGE_CI_LINUX_BUILD_ATTEMPT: ${{ steps.prepared-build.outputs.attempt }}
+      - run: pnpm check:ci --verify-linux-build tmp/ci-build
+        if: matrix.shard == fromJSON(env.FORGE_CI_WINDOWS_MERGE_INDEX)
+        env:
+          FORGE_CI_LINUX_BUILD_ATTEMPT: ${{ steps.prepared-build.outputs.attempt }}
+          FORGE_CHECK_TEST_WORKERS: '1'
       - run: pnpm check:ci --coverage-shard ${{ matrix.shard }}/${{ env.FORGE_CI_WINDOWS_SHARDS }}
         env:
           FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1'
           FORGE_CI_WINDOWS_CORE_COVERAGE: '1'
-          # 用四槽覆盖率的容量计入约 60 秒的串行消费者检查及覆盖率合并。
-          FORGE_CI_WINDOWS_REMAINDER_WEIGHT: '270'
+          # 为原生构建对照、真实消费者检查及汇总预留容量。
+          FORGE_CI_WINDOWS_REMAINDER_WEIGHT: '160'
       - run: pnpm check:ci --windows-consumer-remainder ${{ matrix.shard }}/${{ env.FORGE_CI_WINDOWS_SHARDS }}
         if: matrix.shard == fromJSON(env.FORGE_CI_WINDOWS_MERGE_INDEX)
         env:

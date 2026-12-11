@@ -7,22 +7,25 @@ import { collectDistDigests, collectWorkspaceFingerprint } from './check-fingerp
 import { runFullCheck } from './check-full.mjs';
 import { openCheckCancellation } from './check-cancellation.mjs';
 import { coverageShardDirectoryName, parseCoverageShard, persistCoverageShard, readCoverageShardArtifacts } from './ci-coverage-shards.mjs';
-import { restorePreparedCoverageBuild, stagePreparedCoverageBuild } from './ci-coverage-build.mjs';
+import { comparePreparedLinuxBuild, restorePreparedCoverageBuild, stagePreparedCoverageBuild } from './ci-coverage-build.mjs';
 import { discoverScriptTestFiles, runScriptTestSuite, selectCiScriptShard } from './run-script-tests.mjs';
 import { runWorkspaceCoverageBatch, mergeWorkspaceCoverage } from './run-workspace-coverage-batch.mjs';
 import { discoverPackageTestFiles } from './run-workspace-coverage.mjs';
 import { discoverWorkspacePackageModel } from './workspace-packages.mjs';
 import { createTestRunContext } from './test-run-context.mjs';
 import { testWorkerLimit } from './test-worker-budget.mjs';
+import { verifyLocalPackages } from './package-consumer-runner.mjs';
 
 const repositoryRoot = fileURLToPath(new URL('../', import.meta.url));
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const repoPath = file => relative(repositoryRoot, file).replaceAll('\\', '/');
 const hostedActions = () => process.env.GITHUB_ACTIONS === 'true'
   && process.env.RUNNER_ENVIRONMENT === 'github-hosted';
-const coverageCommands = new Set(['coverage-shard', 'merge', 'stage-build', 'restore-build']);
+const coverageCommands = new Set(['coverage-shard', 'merge', 'stage-build', 'restore-build', 'restore-linux-build']);
+const portableBuildCommands = new Set(['restore-linux-build', 'verify-linux-build', 'gates-from-linux']);
 
 export function ciWorkerLimit(kind, { workers = testWorkerLimit(), platform = process.platform, hosted = hostedActions() } = {}) {
+  if (portableBuildCommands.has(kind) && (!hosted || platform !== 'win32')) throw new Error('CI_WORKER_BUDGET');
   const parallel = (workers === 2 && ['linux', 'win32'].includes(platform)) || (workers === 4 && platform === 'win32');
   if (workers === 1 || (parallel && hosted && coverageCommands.has(kind))) return workers;
   throw new Error('CI_WORKER_BUDGET');
@@ -34,7 +37,8 @@ export function parseCiCheckArguments(args) {
   if (['--shard', '--coverage-shard', '--windows-consumer-remainder'].includes(args[0])) {
     parseCoverageShard(args[1]); return { kind: args[0].slice(2), shard: args[1] };
   }
-  if (['--merge', '--stage-build', '--restore-build'].includes(args[0]) && args[1] && !args[1].startsWith('--')) {
+  if (['--merge', '--stage-build', '--restore-build', '--restore-linux-build', '--verify-linux-build', '--gates-from-linux'].includes(args[0])
+    && args[1] && !args[1].startsWith('--')) {
     return { kind: args[0].slice(2), directory: args[1] };
   }
   throw new Error('CI_ARGUMENT');
@@ -61,25 +65,37 @@ export async function runCiCheck(args, signal) {
   const command = parseCiCheckArguments(args);
   const workers = ciWorkerLimit(command.kind);
   const distributed = hostedActions() && process.platform === 'win32' && process.env.FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS === '1';
-  if (command.kind === 'windows-consumer-remainder' && !distributed) throw new Error('CI_WINDOWS_CONSUMER_HOST_REQUIRED');
+  if (['windows-consumer-remainder', 'gates-from-linux'].includes(command.kind) && !distributed) {
+    throw new Error('CI_WINDOWS_CONSUMER_HOST_REQUIRED');
+  }
+  const linuxBuildAttempt = portableBuildCommands.has(command.kind) ? process.env.FORGE_CI_LINUX_BUILD_ATTEMPT : undefined;
+  if (portableBuildCommands.has(command.kind) && !linuxBuildAttempt) throw new Error('CI_BUILD_ATTEMPT_REQUIRED');
   const model = await discoverWorkspacePackageModel({ repositoryRoot });
   const before = await collectWorkspaceFingerprint(repositoryRoot);
-  if (command.kind === 'stage-build' || command.kind === 'restore-build') {
+  const restoreBuild = directory => restorePreparedCoverageBuild({ repositoryRoot, directory, packages: model.packages,
+    attempt: process.env.GITHUB_RUN_ATTEMPT, linuxBuildAttempt, bind: digests => binding(model, before, digests), signal });
+  if (['stage-build', 'restore-build', 'restore-linux-build', 'verify-linux-build'].includes(command.kind)) {
     if (!hostedActions()) throw new Error('CI_BUILD_HOST_REQUIRED');
     const directory = resolve(repositoryRoot, command.directory), packages = model.packages;
     if (command.kind === 'stage-build') {
       await stagePreparedCoverageBuild({ repositoryRoot, directory, packages, binding: await binding(model, before), signal });
+    } else if (command.kind === 'verify-linux-build') {
+      const current = await binding(model, before);
+      await comparePreparedLinuxBuild({ repositoryRoot, directory, attempt: current.attempt, linuxBuildAttempt, binding: current, signal });
     } else {
-      await restorePreparedCoverageBuild({ repositoryRoot, directory, packages, attempt: process.env.GITHUB_RUN_ATTEMPT,
-        bind: digests => binding(model, before, digests), signal });
+      await restoreBuild(directory);
     }
     await assertUnchanged(before);
     signal?.throwIfAborted();
     process.stdout.write(`CI ${command.kind} completed with source and build evidence.\n`);
     return;
   }
-  if (command.kind === 'gates') {
+  if (command.kind === 'gates' || command.kind === 'gates-from-linux') {
+    const verify = command.kind === 'gates-from-linux' ? options => verifyLocalPackages({
+      ...options, prepareBuild: () => restoreBuild(resolve(repositoryRoot, command.directory)),
+    }) : undefined;
     await runFullCheck({ signal, label: 'check:ci-gates', coverage: false, overlapConsumerStaticChecks: process.platform === 'win32',
+      verify,
       ...(distributed ? { scriptTests: false, consumerSmokePartition: 'prioritized' } : {}) });
     await assertUnchanged(before); signal?.throwIfAborted();
     process.stdout.write(distributed
@@ -89,7 +105,6 @@ export async function runCiCheck(args, signal) {
   }
   if (command.kind === 'windows-consumer-remainder') {
     // 只使用同一分片已构建的产物，仍逐个打包并从干净消费者安装。
-    const { verifyLocalPackages } = await import('./package-consumer-runner.mjs');
     const { assertCurrentCoverageShardBuild } = await import('./ci-coverage-shards.mjs');
     const beforeBuild = await binding(model, before);
     const shard = parseCoverageShard(command.shard), directory = resolve(repositoryRoot, 'tmp/ci-shards');

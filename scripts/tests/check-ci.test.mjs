@@ -7,6 +7,8 @@ test('CI entry explicitly distinguishes partial shards from report merging', asy
   assert.deepEqual(parseCiCheckArguments(['--merge', 'tmp/ci-shards']), { kind: 'merge', directory: 'tmp/ci-shards' });
   assert.deepEqual(parseCiCheckArguments(['--stage-build', 'tmp/ci-build']), { kind: 'stage-build', directory: 'tmp/ci-build' });
   assert.deepEqual(parseCiCheckArguments(['--restore-build', 'tmp/ci-build']), { kind: 'restore-build', directory: 'tmp/ci-build' });
+  assert.deepEqual(parseCiCheckArguments(['--restore-linux-build', 'tmp/ci-build']), { kind: 'restore-linux-build', directory: 'tmp/ci-build' });
+  assert.deepEqual(parseCiCheckArguments(['--verify-linux-build', 'tmp/ci-build']), { kind: 'verify-linux-build', directory: 'tmp/ci-build' });
   for (const args of [[], ['--full'], ['--shard'], ['--shard', '0/2'], ['--merge'],
     ['--merge', '--shard'], ['--shard', '1/2', '--full']]) assert.throws(() => parseCiCheckArguments(args), /CI_/u);
 });
@@ -14,6 +16,7 @@ test('CI entry explicitly distinguishes partial shards from report merging', asy
 test('CI can run common gates once and explicitly partial coverage on independent workers', async () => {
   const { parseCiCheckArguments } = await import('../check-ci.mjs');
   assert.deepEqual(parseCiCheckArguments(['--gates']), { kind: 'gates' });
+  assert.deepEqual(parseCiCheckArguments(['--gates-from-linux', 'tmp/ci-build']), { kind: 'gates-from-linux', directory: 'tmp/ci-build' });
   assert.deepEqual(parseCiCheckArguments(['--windows-consumer-remainder', '2/4']),
     { kind: 'windows-consumer-remainder', shard: '2/4' });
   assert.deepEqual(parseCiCheckArguments(['--coverage-shard', '3/8']), { kind: 'coverage-shard', shard: '3/8' });
@@ -25,6 +28,12 @@ test('CI can run common gates once and explicitly partial coverage on independen
 test('the two-worker budget belongs only to hosted coverage and its build evidence', async () => {
   const { ciWorkerLimit } = await import('../check-ci.mjs');
   const hostedLinux = { hosted: true, platform: 'linux', workers: 2 };
+  assert.equal(ciWorkerLimit('restore-linux-build', { ...hostedLinux, platform: 'win32', workers: 4 }), 4);
+  assert.throws(() => ciWorkerLimit('restore-linux-build', hostedLinux), /CI_WORKER_BUDGET/u);
+  assert.equal(ciWorkerLimit('verify-linux-build', { ...hostedLinux, platform: 'win32', workers: 1 }), 1);
+  assert.throws(() => ciWorkerLimit('verify-linux-build', { ...hostedLinux, platform: 'win32', workers: 4 }), /CI_WORKER_BUDGET/u);
+  assert.equal(ciWorkerLimit('gates-from-linux', { ...hostedLinux, platform: 'win32', workers: 1 }), 1);
+  assert.throws(() => ciWorkerLimit('gates-from-linux', { ...hostedLinux, platform: 'win32', workers: 4 }), /CI_WORKER_BUDGET/u);
   for (const kind of ['coverage-shard', 'stage-build', 'restore-build', 'merge']) {
     assert.equal(ciWorkerLimit(kind, hostedLinux), 2);
     assert.equal(ciWorkerLimit(kind, { ...hostedLinux, platform: 'win32' }), 2);
