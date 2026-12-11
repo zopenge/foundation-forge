@@ -97,6 +97,7 @@ it('reuses only explicitly scoped source identity reads until real fixture Git m
     other = await managedFixture();
     const observeCheckout = Execution.prototype.observeCheckout;
     const observed = vi.spyOn(Execution.prototype, 'git');
+    const stream = vi.spyOn(Execution.prototype, 'streamGit');
     restore = installReadQueryComponentExecution(Execution, {
       fixtureManagementRoot: f.cwd, managementOnly: true, reuseSourceIdentity: true,
     });
@@ -112,10 +113,21 @@ it('reuses only explicitly scoped source identity reads until real fixture Git m
     await other.execution.git(head);
     expect(observed.mock.calls.map(([args]) => args)).toEqual([head, origin, ['diff', '--quiet', '--'], ['diff', '--quiet', '--'], head, head]);
 
+    const managementFiles = ['ls-files', '--cached', '--with-tree=HEAD', '-z', '--'];
+    const literal = [...managementFiles, ':(literal)state'];
+    const caseInsensitive = [...managementFiles, ':(icase,literal)state'];
+    for (const args of [literal, caseInsensitive]) {
+      await f.execution.streamGit(args, () => {});
+      await f.execution.streamGit(args, () => {});
+    }
+    expect(stream.mock.calls.map(([args]) => args)).toEqual([literal, caseInsensitive]);
+
     await writeFile(resolve(f.cwd, 'source.txt'), 'new candidate\n');
     git(f.cwd, 'add', '--', 'source.txt');
     expect(await f.execution.git(head)).toBe(f.sha);
     expect(observed).toHaveBeenCalledTimes(7);
+    await f.execution.streamGit(caseInsensitive, () => {});
+    expect(stream).toHaveBeenCalledTimes(3);
     const next = f.commit();
     expect(await f.execution.git(head)).toBe(next);
     git(f.cwd, 'remote', 'set-url', 'origin', other.remote);

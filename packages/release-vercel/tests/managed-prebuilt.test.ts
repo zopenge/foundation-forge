@@ -2,13 +2,25 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { runRelease } from '../src/node.js';
+import { Execution } from '../src/node/execution.js';
+import { installReadQueryComponentExecution } from './helpers/component-command-runtime.mjs';
 import { managedFixture } from './helpers/managed-fixture.js';
 
 const build = 'const f=require("node:fs");f.mkdirSync(".vercel/output/static",{recursive:true});f.writeFileSync(".vercel/output/config.json",JSON.stringify({version:3}));f.writeFileSync(".vercel/output/static/index.html","candidate");';
 
+async function prebuiltFixture() {
+  const fixture = await managedFixture();
+  const restore = installReadQueryComponentExecution(Execution, {
+    fixtureManagementRoot: fixture.cwd, managementOnly: true, reuseSourceIdentity: true,
+  });
+  return { ...fixture, async dispose() {
+    try { restore(); } finally { await fixture.dispose(); }
+  } };
+}
+
 describe('managed prebuilt lifecycle', () => {
   it('protects the predeclared version URL and frozen config identity before the real prepare build', async () => {
-    const fixture = await managedFixture();
+    const fixture = await prebuiltFixture();
     try {
       if (fixture.config.source.mode !== 'managed-commit') throw new Error('managed source required');
       vi.stubEnv('FORGE_RELEASE_VERSION_URL', 'https://inherited.invalid');
@@ -32,7 +44,7 @@ describe('managed prebuilt lifecycle', () => {
     } finally { vi.unstubAllEnvs(); await fixture.dispose(); }
   }, 180_000);
   it('freezes a real committed build in the existing fixed slot and closes every owned process without cloud writes', async () => {
-    const fixture = await managedFixture();
+    const fixture = await prebuiltFixture();
     try {
       if (fixture.config.source.mode !== 'managed-commit') throw new Error('managed source required');
       const config = { ...fixture.config, delivery: { mode: 'prebuilt', maxFiles: 100, maxBytes: 1_048_576,

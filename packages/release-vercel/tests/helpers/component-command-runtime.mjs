@@ -12,7 +12,8 @@ export function readOnlyGit(args) {
 }
 
 const checkoutStatus = 'status\0--porcelain=v2\0--branch\0--no-ahead-behind\0-z\0--untracked-files=all';
-const fixtureManagementFiles = 'ls-files\0--cached\0--with-tree=HEAD\0-z\0--\0:(icase,literal)state';
+const fixtureManagementCommands = new Set([':(literal)state', ':(icase,literal)state']
+  .map(pathspec => ['ls-files', '--cached', '--with-tree=HEAD', '-z', '--', pathspec].join('\0')));
 const fixtureGitStatePaths = ['HEAD', 'refs/heads/dev', 'config', 'index'];
 const fixtureIdentityCommands = new Set([
   ['rev-parse', 'HEAD'], ['rev-parse', '--verify', 'HEAD'], ['rev-parse', '--show-toplevel'],
@@ -32,7 +33,7 @@ export function installReadQueryComponentExecution(Execution, {
 } = {}) {
   const git = Execution.prototype.git, streamGit = Execution.prototype.streamGit, observeCheckout = Execution.prototype.observeCheckout;
   const receiver = value => new Execution(value.cwd, value.config, value.signal, []);
-  let previousIndex, previousIdentity;
+  let previousManagement, previousIdentity;
   const identityResults = new Map();
   if (!managementOnly || reuseSourceIdentity) Execution.prototype.git = async function (args) {
     const run = () => git.call(!managementOnly && readOnlyGit(args) ? receiver(this) : this, args);
@@ -55,17 +56,19 @@ export function installReadQueryComponentExecution(Execution, {
   };
   Execution.prototype.streamGit = async function (args, consume, exitCodes) {
     const invocation = args.join('\0');
-    if (this.cwd === fixtureManagementRoot && invocation === fixtureManagementFiles && exitCodes === undefined) {
+    if (this.cwd === fixtureManagementRoot && fixtureManagementCommands.has(invocation) && exitCodes === undefined) {
       const input = await readFixtureGitState(this.cwd, fixtureGitStatePaths);
       if (input && !this.signal?.aborted) {
-        if (previousIndex && isDeepStrictEqual(previousIndex.input, input)) {
-          for (const chunk of previousIndex.output) consume(chunk);
+        if (previousManagement?.invocation === invocation && isDeepStrictEqual(previousManagement.input, input)) {
+          for (const chunk of previousManagement.output) consume(chunk);
           return;
         }
-        previousIndex = undefined;
+        previousManagement = undefined;
         const output = [];
         await streamGit.call(managementOnly ? this : receiver(this), args, chunk => { output.push(Buffer.from(chunk)); consume(chunk); });
-        if (isDeepStrictEqual(input, await readFixtureGitState(this.cwd, fixtureGitStatePaths))) previousIndex = { input, output };
+        if (isDeepStrictEqual(input, await readFixtureGitState(this.cwd, fixtureGitStatePaths))) {
+          previousManagement = { invocation, input, output };
+        }
         return;
       }
     }

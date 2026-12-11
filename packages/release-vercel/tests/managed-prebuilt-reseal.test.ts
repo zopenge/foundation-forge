@@ -12,7 +12,8 @@ afterEach(() => { restoreExecution?.(); restoreExecution = undefined; });
 
 function installFixtureComponent(root: string) {
   restoreExecution = installReadQueryComponentExecution(Execution,
-    process.platform === 'win32' ? { fixtureManagementRoot: root, reuseSourceIdentity: true } : {});
+    process.platform === 'win32' || process.platform === 'linux'
+      ? { fixtureManagementRoot: root, reuseSourceIdentity: true } : {});
 }
 
 it('reseals changed bytes in the same slot after stopped create admission without remote effects', async () => {
