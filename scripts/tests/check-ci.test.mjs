@@ -14,8 +14,9 @@ test('CI entry explicitly distinguishes partial shards from report merging', asy
 test('CI can run common gates once and explicitly partial coverage on independent workers', async () => {
   const { parseCiCheckArguments } = await import('../check-ci.mjs');
   assert.deepEqual(parseCiCheckArguments(['--gates']), { kind: 'gates' });
+  assert.deepEqual(parseCiCheckArguments(['--windows-consumer-remainder']), { kind: 'windows-consumer-remainder' });
   assert.deepEqual(parseCiCheckArguments(['--coverage-shard', '3/8']), { kind: 'coverage-shard', shard: '3/8' });
-  for (const args of [['--gates', 'extra'], ['--coverage-shard'], ['--coverage-shard', '9/8']])
+  for (const args of [['--gates', 'extra'], ['--windows-consumer-remainder', 'extra'], ['--coverage-shard'], ['--coverage-shard', '9/8']])
     assert.throws(() => parseCiCheckArguments(args), /CI_/u);
 });
 
@@ -31,7 +32,7 @@ test('the two-worker budget belongs only to hosted coverage and its build eviden
     assert.throws(() => ciWorkerLimit(kind, { ...hostedLinux, hosted: false }), /CI_WORKER_BUDGET/u);
     assert.throws(() => ciWorkerLimit(kind, { ...hostedLinux, workers: 4 }), /CI_WORKER_BUDGET/u);
   }
-  for (const kind of ['gates', 'shard']) {
+  for (const kind of ['gates', 'shard', 'windows-consumer-remainder']) {
     assert.throws(() => ciWorkerLimit(kind, hostedLinux), /CI_WORKER_BUDGET/u);
     assert.throws(() => ciWorkerLimit(kind, { ...hostedLinux, platform: 'win32' }), /CI_WORKER_BUDGET/u);
     assert.throws(() => ciWorkerLimit(kind, { ...hostedLinux, platform: 'win32', workers: 4 }), /CI_WORKER_BUDGET/u);

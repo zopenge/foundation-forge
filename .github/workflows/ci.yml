@@ -154,6 +154,11 @@ jobs:
       - run: pnpm check:ci --coverage-shard ${{ matrix.shard }}/${{ env.FORGE_CI_WINDOWS_SHARDS }}
         env:
           FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1'
+      - run: pnpm check:ci --windows-consumer-remainder
+        if: matrix.shard == 2
+        env:
+          FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1'
+          FORGE_CHECK_TEST_WORKERS: '1'
       - uses: actions/upload-artifact@v7
         with:
           name: windows-2025-coverage-${{ matrix.shard }}-${{ github.run_attempt }}

@@ -308,6 +308,7 @@ export const runCleanPackageConsumer = async ({
   model,
   references,
   smokePackageNames,
+  consumerSmokePartition,
   install = async ({ cwd, env }) => runPnpmAsync(['install', '--prefer-offline', '--frozen-lockfile=false'], { cwd, env }),
   env = process.env,
   onPhase = () => {},
@@ -315,6 +316,11 @@ export const runCleanPackageConsumer = async ({
   testRun,
 }) => {
   if (typeof serialChecks !== 'boolean') throw new Error('CONSUMER_CHECK_POLICY');
+  const prioritizedSmokes = consumerSmokePartition === 'prioritized';
+  const remainingSmokes = consumerSmokePartition === 'remaining';
+  if (consumerSmokePartition !== undefined && (smokePackageNames !== undefined || (!prioritizedSmokes && !remainingSmokes))) {
+    throw new Error('CONSUMER_SMOKE_PARTITION');
+  }
   const started = performance.now();
   const { dependencies, overrides } = createConsumerConfiguration({
     packages: model.packages,
@@ -349,13 +355,16 @@ export const runCleanPackageConsumer = async ({
   )));
   const smokes = model.packages.filter((packageValue) =>
     packageValue.verification.consumerScript !== undefined
-      && (smokePackageNames === undefined || smokePackageNames.has(packageValue.name)));
+      && (smokePackageNames === undefined || smokePackageNames.has(packageValue.name))
+      && (consumerSmokePartition === undefined
+        || prioritizedSmokes === (packageValue.verification.consumerSmokePriority !== undefined)));
   await onPhase('checks');
   const own = !testRun;
   testRun ??= await createTestRunContext({ packages: (await discoverWorkspacePackageModel({ repositoryRoot: toolingRoot })).packages });
   let importOutput;
   try { importOutput = await runConsumerChecks({ serial: serialChecks,
     importCheck: async () => {
+      if (remainingSmokes) return '';
       const start = performance.now();
       const output = await testRun.run({ name: 'consumer imports', workers: 1, command: process.execPath,
         args: ['--import', consumerObserver, 'verify.mjs'], cwd: consumerRoot, env });
@@ -393,11 +402,12 @@ export const runCleanPackageConsumer = async ({
       process.stdout.write(`pack:check consumer smokes: ${((performance.now() - start) / 1_000).toFixed(2)}s\n`);
     },
   }); } finally { if (own) await testRun.finalize(); }
-  return `${importOutput}\nClean package consumer executed discovered smoke fixtures.`;
+  const smokeOutput = 'Clean package consumer executed discovered smoke fixtures.';
+  return remainingSmokes ? smokeOutput : `${importOutput}\n${smokeOutput}`;
 };
 
 export const verifyLocalPackages = async ({ repositoryRoot, verificationRoot, tarballCacheRoot, onBuilt,
-  onConsumerReady, onBeforeCleanup, serialConsumerChecks = false, testRun }) => {
+  onConsumerReady, onBeforeCleanup, serialConsumerChecks = false, consumerSmokePartition, signal, testRun }) => {
   if (relative(repositoryRoot, verificationRoot).startsWith('..')) {
     throw new Error('package verification directory escaped the repository');
   }
@@ -420,15 +430,18 @@ export const verifyLocalPackages = async ({ repositoryRoot, verificationRoot, ta
   };
   await removeVerificationRoot('initial cleanup');
   try {
+    signal?.throwIfAborted();
     const model = await discoverWorkspacePackageModel({ repositoryRoot });
     await verifyRepositoryHygiene(repositoryRoot);
     await verifyDocumentationLinks(repositoryRoot);
     for (const packageValue of model.packages) await verifyManifest(packageValue, model.rootManifest);
     reportPhase('metadata');
-    await preparePackagesForPacking({ model });
-    reportPhase('build');
+    if (consumerSmokePartition !== 'remaining') {
+      await preparePackagesForPacking({ model });
+      reportPhase('build');
+    }
     testRun ??= await onBuilt?.(model);
-    if (!testRun) { testRun = await createTestRunContext({ packages: model.packages }); own = true; }
+    if (!testRun) { testRun = await createTestRunContext({ packages: model.packages, signal }); own = true; }
     const { extractedPackages, tarballs } = await packPackages(model, verificationRoot);
     await verifyBrowserBoundaries(extractedPackages);
     reportPhase('tarballs and browser boundaries');
@@ -437,7 +450,7 @@ export const verifyLocalPackages = async ({ repositoryRoot, verificationRoot, ta
       const tarball = tarballs.get(name);
       return [name, `file:${relative(consumerRoot, tarball).replaceAll('\\', '/')}`];
     }));
-    process.stdout.write(`${await runCleanPackageConsumer({ consumerRoot, model, references, testRun,
+    process.stdout.write(`${await runCleanPackageConsumer({ consumerRoot, model, references, testRun, consumerSmokePartition,
       serialChecks: serialConsumerChecks, onPhase: phase => phase === 'checks' ? onConsumerReady?.() : undefined })}\n`);
     reportPhase('clean consumer');
     if (tarballCacheRoot !== undefined) {

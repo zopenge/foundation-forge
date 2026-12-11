@@ -28,7 +28,10 @@ const runPnpmScript = (name, { signal } = {}) => new Promise((resolvePromise, re
 
 export const runFullCheck = async ({ run = runPnpmScript, verify = verifyLocalPackages,
   createContext = createTestRunContext, scriptTests = runScriptTestSuite, coverage = runWorkspaceCoverage,
-  signal, label = 'check:full', platform = process.platform, overlapConsumerStaticChecks = false } = {}) => {
+  signal, label = 'check:full', platform = process.platform, overlapConsumerStaticChecks = false, consumerSmokePartition } = {}) => {
+  if (consumerSmokePartition !== undefined && (consumerSmokePartition !== 'prioritized' || coverage !== false || scriptTests !== false)) {
+    throw new Error('FULL_CHECK_CONSUMER_PARTITION');
+  }
   const started = performance.now();
   let testRun, workspace;
   const failures = [], background = [], cancellation = new globalThis.AbortController();
@@ -138,7 +141,7 @@ export const runFullCheck = async ({ run = runPnpmScript, verify = verifyLocalPa
       repositoryRoot,
       verificationRoot: resolve(repositoryRoot, 'tmp', 'package-verification'),
       tarballCacheRoot: resolve(repositoryRoot, 'tmp', 'check-cache', 'packs'),
-      onBuilt, onConsumerReady, onBeforeCleanup, serialConsumerChecks: overlapConsumers, signal: activeSignal,
+      onBuilt, onConsumerReady, onBeforeCleanup, serialConsumerChecks: overlapConsumers, consumerSmokePartition, signal: activeSignal,
     }));
     if (!built) throw new Error('package build did not complete');
     if (pipelined && coverage !== false && !consumerReady) throw new Error('CONSUMER_READY_REQUIRED');

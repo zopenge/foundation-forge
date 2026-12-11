@@ -30,6 +30,7 @@ export function ciWorkerLimit(kind, { workers = testWorkerLimit(), platform = pr
 
 export function parseCiCheckArguments(args) {
   if (args.length === 1 && args[0] === '--gates') return { kind: 'gates' };
+  if (args.length === 1 && args[0] === '--windows-consumer-remainder') return { kind: 'windows-consumer-remainder' };
   if (args.length !== 2) throw new Error('CI_ARGUMENT: --shard <index/count> | --merge <directory>');
   if (['--shard', '--coverage-shard'].includes(args[0])) {
     parseCoverageShard(args[1]); return { kind: args[0] === '--shard' ? 'shard' : 'coverage-shard', shard: args[1] };
@@ -60,9 +61,10 @@ export async function runCiCheck(args, signal) {
   signal?.throwIfAborted();
   const command = parseCiCheckArguments(args);
   const workers = ciWorkerLimit(command.kind);
+  const distributed = hostedActions() && process.platform === 'win32' && process.env.FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS === '1';
+  if (command.kind === 'windows-consumer-remainder' && !distributed) throw new Error('CI_WINDOWS_CONSUMER_HOST_REQUIRED');
   const model = await discoverWorkspacePackageModel({ repositoryRoot });
   const before = await collectWorkspaceFingerprint(repositoryRoot);
-  const distributed = hostedActions() && process.platform === 'win32' && process.env.FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS === '1';
   if (command.kind === 'stage-build' || command.kind === 'restore-build') {
     if (!hostedActions()) throw new Error('CI_BUILD_HOST_REQUIRED');
     const directory = resolve(repositoryRoot, command.directory), packages = model.packages;
@@ -79,9 +81,24 @@ export async function runCiCheck(args, signal) {
   }
   if (command.kind === 'gates') {
     await runFullCheck({ signal, label: 'check:ci-gates', coverage: false, overlapConsumerStaticChecks: process.platform === 'win32',
-      ...(distributed ? { scriptTests: false } : {}) });
+      ...(distributed ? { scriptTests: false, consumerSmokePartition: 'prioritized' } : {}) });
     await assertUnchanged(before); signal?.throwIfAborted();
-    process.stdout.write('CI common gates complete; coverage shards and their complete merge are still required.\n');
+    process.stdout.write(distributed
+      ? 'CI common gates complete; Windows shard jobs also require the remaining consumer smoke checks.\n'
+      : 'CI common gates complete; coverage shards and their complete merge are still required.\n');
+    return;
+  }
+  if (command.kind === 'windows-consumer-remainder') {
+    // 只使用同一分片已构建的产物，仍逐个打包并从干净消费者安装。
+    const { verifyLocalPackages } = await import('./package-consumer-runner.mjs');
+    const beforeBuild = await binding(model, before);
+    await verifyLocalPackages({ repositoryRoot, verificationRoot: resolve(repositoryRoot, 'tmp', 'package-verification'),
+      consumerSmokePartition: 'remaining', signal });
+    await assertUnchanged(before);
+    const afterBuild = await binding(model, before);
+    if (afterBuild.dist !== beforeBuild.dist) throw new Error('CI_CONSUMER_BUILD_CHANGED');
+    signal?.throwIfAborted();
+    process.stdout.write('CI Windows consumer smoke checks complete.\n');
     return;
   }
   if (command.kind === 'shard' || command.kind === 'coverage-shard') {

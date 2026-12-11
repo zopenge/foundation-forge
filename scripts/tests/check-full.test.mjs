@@ -35,6 +35,22 @@ test('CI gates can delegate only the script suite and still execute every static
   assert.deepEqual(calls, ['lint', 'pack:check', 'typecheck:built', 'packages:check-cycles:built', 'finalize']);
 });
 
+test('explicit Windows common gates forward their consumer partition and a full check rejects it', async () => {
+  const calls = [];
+  const context = { budget: createTestWorkerBudget({ limit: 1 }), finalize: async () => { calls.push('finalize'); } };
+  const options = { coverage: false, scriptTests: false, consumerSmokePartition: 'prioritized',
+    run: async name => { calls.push(name); }, createContext: async () => context,
+    verify: async ({ onBuilt, consumerSmokePartition }) => {
+      assert.equal(consumerSmokePartition, 'prioritized');
+      calls.push('pack:check');
+      await onBuilt({ packages: [] });
+    },
+  };
+  await runFullCheck(options);
+  assert.deepEqual(calls, ['lint', 'pack:check', 'typecheck:built', 'packages:check-cycles:built', 'finalize']);
+  await assert.rejects(runFullCheck({ ...options, coverage: async () => {} }), /FULL_CHECK_CONSUMER_PARTITION/u);
+});
+
 test('Windows CI gates start lint and type checks only after consumer installation and drain before native scripts', async () => {
   const calls = [], consumer = pending(), typecheck = pending();
   const context = { budget: createTestWorkerBudget({ limit: 1 }), finalize: async () => { calls.push('finalize'); } };
