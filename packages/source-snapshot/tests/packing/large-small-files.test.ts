@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { buildSourceTextPackage, createTextSnapshotManifest, reconstructSourceText, stageSourceTextFile } from '../../src/index.js';
 import type { StagedSourceTextFile } from '../../src/content-contracts.js';
 
@@ -23,8 +23,7 @@ test('packs one thousand small files without quadratic packing growth', async ()
   expect(reconstructSourceText(packed, last.path)).toBe('x\n');
 }, 5_000);
 
-
-test('creates a manifest for twenty thousand aliases without per-file full scans', async () => {
+test('creates a manifest for twenty thousand aliases with one digest for their shared text', async () => {
   const base = await stageSourceTextFile({
     path: 'src/base.ts', group: 'one-group', bytes: new TextEncoder().encode('x\n'),
   });
@@ -35,9 +34,27 @@ test('creates a manifest for twenty thousand aliases without per-file full scans
     targetObjectBytes: 131_072, maxObjectBytes: 262_144,
     maxObjectCount: 100, maxObjectBytesTotal: 16 * 1024 * 1024, textFormatVersion: 2,
   });
-  const manifest = await createTextSnapshotManifest({
+  const input = {
     projectId: 'large-small-files', policyVersion: '1', publishedAt: 1,
     repositories: [], textPackage: packed,
-  });
-  expect(manifest.files).toHaveLength(files.length);
+  };
+  const digest = vi.spyOn(globalThis.crypto.subtle, 'digest');
+  try {
+    const manifest = await createTextSnapshotManifest(input);
+    expect(manifest.files).toHaveLength(files.length);
+    expect(packed.objects).toHaveLength(1);
+    // 摘要分别覆盖对象、共享正文和最终清单。
+    expect(digest).toHaveBeenCalledTimes(3);
+  } finally { digest.mockRestore(); }
+
+  const first = packed.files[0], alias = packed.files[1];
+  if (!first || !alias) throw new Error('missing packed alias fixture');
+  const forged = [
+    { ...alias, normalizedSha256: '0'.repeat(64) },
+    { ...alias, segments: alias.segments.map(segment => ({ ...segment, text: 'y\n' })) },
+  ];
+  for (const file of forged) {
+    await expect(createTextSnapshotManifest({ ...input, textPackage: { ...packed, files: [first, file] } }))
+      .rejects.toMatchObject({ code: 'TEXT_DETAILS_INVALID', details: { path: alias.path, field: 'normalizedIntegrity' } });
+  }
 }, 5_000);

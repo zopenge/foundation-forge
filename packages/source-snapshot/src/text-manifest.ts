@@ -9,6 +9,8 @@ import { compareStrings } from './validation.js';
 
 const encoder = new TextEncoder();
 const VERIFY_CONCURRENCY = 32;
+const SHARED_TEXT_CACHE_ENTRIES = 64;
+const SHARED_TEXT_CACHE_MAX_LENGTH = 4096;
 const verifyConcurrently = async <T>(values: readonly T[], operation: (value: T) => Promise<void>): Promise<void> => {
   let nextIndex = 0;
   const workerCount = Math.min(VERIFY_CONCURRENCY, values.length);
@@ -59,10 +61,11 @@ const v2FileDetails = (file: PackedSourceTextFile): NonNullable<SnapshotFile['de
 const verifyFileIntegrity = async (
   file: PackedSourceTextFile,
   objects: ReadonlyMap<string, CreateTextSnapshotManifestInput['textPackage']['objects'][number]>,
+  integrityFor: typeof calculateNormalizedTextIntegrity,
 ): Promise<void> => {
   if (file.textFormatVersion !== 2) throw new SourceSnapshotError('TEXT_FORMAT_UNSUPPORTED', { path: file.path, formatVersion: file.textFormatVersion });
   const text = reconstructPackedSourceText(file, objects);
-  const integrity = await calculateNormalizedTextIntegrity(text);
+  const integrity = await integrityFor(text);
   if (
     integrity.normalizedSha256 !== file.normalizedSha256 ||
     integrity.normalizedByteLength !== file.normalizedByteLength ||
@@ -74,8 +77,19 @@ const verifyFileIntegrity = async (
 
 export const createTextSnapshotManifest = async (input: CreateTextSnapshotManifestInput): Promise<SnapshotManifest> => {
   const objectsByPath = new Map(input.textPackage.objects.map(object => [object.path, object]));
+  // 每个文件仍重建并验证自身元数据。只复用按实际正文计算的短文本摘要。
+  const digests = new Map<string, ReturnType<typeof calculateNormalizedTextIntegrity>>();
+  const integrityFor = (text: string) => {
+    if (text.length > SHARED_TEXT_CACHE_MAX_LENGTH) return calculateNormalizedTextIntegrity(text);
+    const cached = digests.get(text);
+    if (cached !== undefined) return cached;
+    const digest = calculateNormalizedTextIntegrity(text);
+    if (digests.size === SHARED_TEXT_CACHE_ENTRIES) digests.clear();
+    digests.set(text, digest);
+    return digest;
+  };
   await verifyConcurrently(input.textPackage.objects, verifyObjectIntegrity);
-  await verifyConcurrently(input.textPackage.files, file => verifyFileIntegrity(file, objectsByPath));
+  await verifyConcurrently(input.textPackage.files, file => verifyFileIntegrity(file, objectsByPath, integrityFor));
   return createSnapshotManifest({
     projectId: input.projectId,
     policyVersion: input.policyVersion,
