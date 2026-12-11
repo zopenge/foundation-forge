@@ -8,7 +8,7 @@
 
 `managed-directory-observation` 在真实目录枚举和子文件元数据暂停之间执行祖先目录重命名，覆盖 Windows 搜索句柄阻塞安装器的反例，并核对旧扫描被丢弃、在原预算内完整重启。另一个真实反例将祖先替换成外部 junction，必须拒绝观察成功；容量、取消和祖先待处理名称上限继续核对句柄关闭和原 500000 条目门槛。`managed-install-policy` 经真实 Git clone 和真实 pnpm 验证 Windows copy 参数、冻结锁字节、同槽依赖标记、旧硬链接身份及源码不变；POSIX 保留原安装参数。它们不冒充消费者生产发布，也不改变观察截止、三次整扫重试或恢复证据要求。
 
-prebuilt 发布按故障职责重组：`managed-prebuilt-publication` 保留完整 Native 成功/status/verify 与丢失 promotion 响应后不重复发布；`managed-prebuilt-publication-alias` 保留跨候选别名的完整 Native 准入。重复矩阵由 `prebuilt-recovery-phase` 调用生产发布、恢复和归档函数，真实生成制品、独立目录、锁、状态与回执，不再为同一恢复决策反复安装和执行完整协调器。标准本地 full 与 CI 都执行完整文件集合和原始覆盖率；调度权重按重组后的实际耗时调整，worker 上限与安全门禁保持原样。
+`managed-prebuilt-publication` 用真实独立 checkout 恢复制品，并且只晋升原部署。`prebuilt-phase-input` 从真实锁和持久状态直接核对篡改后的制品被拒绝，省去为该反例重新 clone 和安装。别名、丢失响应和只读状态用例仍执行真实 Git 查询，重复的只读查询无需创建受管命令日记。写入、应用命令、锁和停止凭证继续使用实际执行路径。真实 tarball 消费者及 `managed-completion` 保留完整 Native 接入验证。
 
 | 原故障场景 | 重组后的验证 | 保留的关键断言 |
 |---|---|---|
@@ -24,7 +24,7 @@ managed-not-started 验证启动意图已写入、runner 尚未调用时的真�
 
 真实 tarball 的未启动消费者只经过公开 SDK 与实装 CLI。测试专用 Node 模块注入仅包装 node:fs/promises.rename：先完成原 state rename，再触发原 AbortController；Git、锁、文件身份、原生进程与关闭保持真实，实验警告继续输出。公开 recover 必须成功，且不执行安装或检查、不改写原 CANCELLED 收据和 state 字节。helper 与 worker 随 package-consumer 维护，普通开发和发布不加载该注入，不依赖历史临时目录或 Codex。
 
-completion-config/state/history/input分别验证显式旗标/配置、格式与绑定、追加历史和关闭门禁、真实目录及封存manifest身份；合成journal仅用于协议反例，不作为OS成功证明。managed-completion保留真实独立Git、安装、受管runner/journal和发布协调链的完整成功与失败后公开retry，覆盖生产后目标/metadata、运行中并发拒绝、真实失败及显式追加。completion-phase直接从同一真实锁、归档与封存输入开始验证上表决策，不重复完整来源准备；失败与重试任务仍真实执行。managed-completion-crash让独立协调器在publish收据写入前真实退出，核对真实stop、原意图封存、无成功收据续验及旧archive不变。
+`completion-config`、`completion-state`、`completion-history` 和 `completion-input` 分别验证显式旗标与配置、格式与绑定、追加历史与关闭门禁、真实目录与封存 manifest 的身份。`managed-completion` 从真实 Git 和安装开始，验证受管发布成功、生产目标、受保护元数据和并发拒绝。`managed-completion-retry` 验证真实任务失败后通过公开入口追加重试，并核对原发布收据。`completion-phase` 直接使用真实锁、归档与封存输入验证阶段决策。`managed-completion-crash` 在独立协调器写入发布收据前触发真实进程退出，随后核对安装和完成命令的停止证明、原发布意图、无成功收据续验及原归档字节。
 
 managed-completion的运行中超时用测试私有注入时钟推进原1000ms命令期限，先确认payload已记录真实生产证明，再触发原runner的timeout回调；启动、身份、观察与原生关闭仍用真实期限，停止证明仍来自真实Job。另一个用例保留真实1000ms到期，延迟completion宿主身份交付，核对零payload、原发布副作用和UNKNOWN，不能把清空的Job补造为已验证身份或成功。completion-deadline验证时钟推进、普通定时器透传及清理；不修改宿主时钟或产品计时语义。
 

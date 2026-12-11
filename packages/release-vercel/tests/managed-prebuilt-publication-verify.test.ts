@@ -1,4 +1,4 @@
-import { fixtureWithManagementCache } from './helpers/prebuilt-publication-fixture.js';
+import { fixtureWithComponentQueries } from './helpers/prebuilt-publication-fixture.js';
 import { runRelease } from '../src/node.js';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 
 describe('managed prebuilt candidate recovery through public entry', () => {
   it('publishes once and observes the saved exact ID through status and verify without Git integration', async () => {
-    const value = await fixtureWithManagementCache();
+    const value = await fixtureWithComponentQueries();
     const published = await runRelease({ command: 'publish', cwd: value.cwd, transport: value.transport });
     expect(published, JSON.stringify(published.error)).toMatchObject({ ok: true, processes: { status: 'closed' },
       prebuilt: { deploymentId: 'dpl_candidate', promotionVerified: true } });

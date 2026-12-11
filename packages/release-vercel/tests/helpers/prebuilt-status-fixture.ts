@@ -1,4 +1,4 @@
-import { fixtureWithManagementCache } from './prebuilt-publication-fixture.js';
+import { fixtureWithComponentQueries } from './prebuilt-publication-fixture.js';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { expect, vi } from 'vitest';
@@ -6,7 +6,7 @@ import type { ReleaseTransport } from '../../src/contracts.js';
 import { runRelease, ReleaseError } from '../../src/node.js';
 
 const blocked = { readyState: 'BLOCKED', readySubstate: 'STAGED', aliasAssigned: false, alwaysRefuseToBuild: true };
-type Fixture = Awaited<ReturnType<typeof fixtureWithManagementCache>>;
+type Fixture = Awaited<ReturnType<typeof fixtureWithComponentQueries>>;
 
 function observe(value: Fixture, response: Readonly<Record<string, unknown>>) {
   value.hooks.deployment = response;
@@ -26,7 +26,7 @@ function observe(value: Fixture, response: Readonly<Record<string, unknown>>) {
 
 export async function expectBlockedCandidateStatus(pending: 'none' | 'alias' | 'promote' | 'acceptance') {
   const withAlias = pending === 'none' || pending === 'alias';
-  const value = await fixtureWithManagementCache(withAlias, pending === 'acceptance' ? [{ command: 'node', args: ['-e', 'process.exit(23)'] }] : undefined);
+  const value = await fixtureWithComponentQueries(withAlias, pending === 'acceptance' ? [{ command: 'node', args: ['-e', 'process.exit(23)'] }] : undefined);
   const lost = () => { throw new ReleaseError('VERCEL_API'); };
   if (pending === 'none') value.hooks.deployment = { readyState: 'ERROR' };
   else if (pending === 'alias') value.hooks.alias = lost;

@@ -5,7 +5,7 @@ import { expect, it } from 'vitest';
 import { git } from './helpers/managed-fixture.js';
 
 it('retries a failed production completion through the public entry without repeating publication', async () => {
-  const value = await fixture({ mode: 'fail' });
+  const value = await fixture({ mode: 'fail' }, 'component');
   const failed = await runRelease({ command: 'publish', cwd: value.cwd, transport: value.transport });
   expect(failed, JSON.stringify(failed.error)).toMatchObject({ ok: false, error: { code: 'COMPLETION_FAILED' },
     processes: { status: 'closed' }, prebuilt: { createEffect: 'accepted', promoteEffect: 'accepted', promotionVerified: true },

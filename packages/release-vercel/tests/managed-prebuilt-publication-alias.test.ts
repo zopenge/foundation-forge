@@ -1,4 +1,4 @@
-import { fixtureWithManagementCache } from './helpers/prebuilt-publication-fixture.js';
+import { fixtureWithComponentQueries } from './helpers/prebuilt-publication-fixture.js';
 import { runRelease } from '../src/node.js';
 import { ReleaseError } from '../src/node/errors.js';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 
 describe('managed prebuilt candidate recovery through public entry', () => {
 it('persists alias uncertainty, exposes readonly context, and proves the original binding before a new candidate', async () => {
-    const value = await fixtureWithManagementCache(true);
+    const value = await fixtureWithComponentQueries(true);
     value.hooks.alias = () => { throw new ReleaseError('VERCEL_API'); };
     const first = await runRelease({ command: 'publish', cwd: value.cwd, transport: value.transport });
     expect(first, JSON.stringify(first.error)).toMatchObject({ ok: false, error: { code: 'VERCEL_API' },

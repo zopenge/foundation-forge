@@ -1,25 +1,14 @@
-import { fixture } from './helpers/prebuilt-publication-fixture.js';
+import { fixtureWithComponentQueries } from './helpers/prebuilt-publication-fixture.js';
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { afterEach, expect, it, vi } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import type { ReleaseConfig } from '../src/contracts.js';
 import { runRelease } from '../src/node.js';
-import { Execution, vercelInvocation } from '../src/node/execution.js';
-import { installReadQueryComponentExecution } from './helpers/component-command-runtime.mjs';
-
-let restoreExecution: (() => void) | undefined;
-afterEach(() => { restoreExecution?.(); restoreExecution = undefined; });
-
-function installFixtureComponent(root: string) {
-  restoreExecution = installReadQueryComponentExecution(Execution,
-    process.platform === 'win32' || process.platform === 'linux'
-      ? { fixtureManagementRoot: root, reuseSourceIdentity: true } : {});
-}
+import { vercelInvocation } from '../src/node/execution.js';
 
 it('reseals changed bytes in the same slot after stopped create admission without remote effects', async () => {
   expect(vi.isMockFunction(vercelInvocation)).toBe(true);
-  const value = await fixture(true);
-  installFixtureComponent(value.cwd);
+  const value = await fixtureWithComponentQueries(true);
   const control = resolve(value.root, 'release-input.txt');
   const configPath = resolve(value.cwd, 'release.config.json');
   const config = JSON.parse(await readFile(configPath, 'utf8')) as ReleaseConfig;
@@ -66,8 +55,7 @@ it('reseals changed bytes in the same slot after stopped create admission withou
 
 it('continues the exact accepted candidate with its sealed inputs and original release phases', async () => {
   expect(vi.isMockFunction(vercelInvocation)).toBe(true);
-  const value = await fixture(true, undefined, { idempotent: true, jobs: [{ command: 'node', args: ['-e', 'process.exit(0)'] }] });
-  installFixtureComponent(value.cwd);
+  const value = await fixtureWithComponentQueries(true, undefined, { idempotent: true, jobs: [{ command: 'node', args: ['-e', 'process.exit(0)'] }] });
   value.hooks.deployment = { readyState: 'ERROR' };
   const options = { command: 'publish', cwd: value.cwd, transport: value.transport } as const;
   const stopped = await runRelease(options);

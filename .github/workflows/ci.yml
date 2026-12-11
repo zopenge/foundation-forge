@@ -7,10 +7,6 @@ on:
         description: Compare both managed disk scan implementations on the same Linux runner
         type: boolean
         default: false
-      windows-single-consumer-install:
-        description: Run every Windows consumer smoke using one clean installation
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -62,7 +58,7 @@ jobs:
           cache: pnpm
           registry-url: https://registry.npmjs.org
       - run: pnpm install --frozen-lockfile
-      - run: pnpm check:ci --gates${{ matrix.os == 'windows-2025' && inputs.windows-single-consumer-install && ' --all-consumers' || '' }}
+      - run: pnpm check:ci --gates
         env:
           FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: ${{ matrix.os == 'windows-2025' && '1' || '0' }}
 
@@ -159,7 +155,7 @@ jobs:
         env:
           FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1'
       - run: pnpm check:ci --windows-consumer-remainder ${{ matrix.shard }}/${{ env.FORGE_CI_WINDOWS_SHARDS }}
-        if: matrix.shard == fromJSON(env.FORGE_CI_WINDOWS_MERGE_INDEX) && !inputs.windows-single-consumer-install
+        if: matrix.shard == fromJSON(env.FORGE_CI_WINDOWS_MERGE_INDEX)
         env:
           FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1'
           FORGE_CHECK_TEST_WORKERS: '1'

@@ -1,14 +1,14 @@
-import { cacheFixtureManagementQueries, fixtureWithManagementCache } from './helpers/prebuilt-publication-fixture.js';
+import { cacheFixtureManagementQueries, fixtureWithComponentQueries } from './helpers/prebuilt-publication-fixture.js';
 import { git } from './helpers/managed-fixture.js';
 import { preparePrebuiltRelease, publishPreparedPrebuiltRelease } from '../src/node.js';
-import { cp, writeFile } from 'node:fs/promises';
+import { cp } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import assert from 'node:assert/strict';
 import { describe, expect, it } from 'vitest';
 
 describe('managed prebuilt candidate recovery through public entry', () => {
   it('re-seals the prepared artifact on a fresh checkout and promotes only the original deployment', async () => {
-    const value = await fixtureWithManagementCache();
+    const value = await fixtureWithComponentQueries();
     const transport = { ...value.transport, api: async (path: string, signal: AbortSignal) => {
       if (path.startsWith('/v4/aliases/') && value.promotions() === 0)
         return { alias: 'fixture.example.invalid', projectId: 'prj_fixture', deploymentId: 'dpl_previous' };
@@ -22,25 +22,14 @@ describe('managed prebuilt candidate recovery through public entry', () => {
     expect(value.promotions()).toBe(0);
     const { prebuilt: candidate, executionRoot } = staged;
     assert(candidate && executionRoot);
-    const prepareFresh = (name: string) => {
-      const cwd = resolve(value.root, name);
-      git(value.root, 'clone', '--branch', 'dev', '--', value.cwd, cwd);
-      git(cwd, 'remote', 'set-url', 'origin', value.remote);
-      cacheFixtureManagementQueries(cwd);
-      return cwd;
-    };
+    const cwd = resolve(value.root, 'cutover-runner');
+    git(value.root, 'clone', '--branch', 'dev', '--', value.cwd, cwd);
+    git(cwd, 'remote', 'set-url', 'origin', value.remote);
+    cacheFixtureManagementQueries(cwd);
     const copyOutput = async (target: string) => {
       await cp(resolve(executionRoot, '.vercel/output'), target, { recursive: true, force: false, errorOnExist: true });
     };
-    const tampered = await publishPreparedPrebuiltRelease({ cwd: prepareFresh('tampered-runner'), transport,
-      candidate, restoreOutput: async target => {
-        await copyOutput(target);
-        await writeFile(resolve(target, 'static/index.html'), 'different artifact');
-      } });
-    expect(tampered).toMatchObject({ ok: false, error: { code: 'ARTIFACT_CHANGED' } });
-    expect(value.promotions()).toBe(0);
-    const published = await publishPreparedPrebuiltRelease({ cwd: prepareFresh('cutover-runner'), transport,
-      candidate, restoreOutput: copyOutput });
+    const published = await publishPreparedPrebuiltRelease({ cwd, transport, candidate, restoreOutput: copyOutput });
     expect(published, JSON.stringify(published.error)).toMatchObject({ ok: true, candidateSha: value.sha,
       prebuilt: { deploymentId: 'dpl_candidate', promotionVerified: true } });
     expect(published.steps.map(step => step.name)).not.toContain('prepare:0');

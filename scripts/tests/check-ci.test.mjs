@@ -14,12 +14,10 @@ test('CI entry explicitly distinguishes partial shards from report merging', asy
 test('CI can run common gates once and explicitly partial coverage on independent workers', async () => {
   const { parseCiCheckArguments } = await import('../check-ci.mjs');
   assert.deepEqual(parseCiCheckArguments(['--gates']), { kind: 'gates' });
-  assert.deepEqual(parseCiCheckArguments(['--gates', '--all-consumers']), { kind: 'gates', allConsumers: true });
   assert.deepEqual(parseCiCheckArguments(['--windows-consumer-remainder', '2/4']),
     { kind: 'windows-consumer-remainder', shard: '2/4' });
   assert.deepEqual(parseCiCheckArguments(['--coverage-shard', '3/8']), { kind: 'coverage-shard', shard: '3/8' });
-  for (const args of [['--gates', 'extra'], ['--gates', '--all-consumers', 'extra'],
-    ['--windows-consumer-remainder'], ['--windows-consumer-remainder', 'extra'],
+  for (const args of [['--gates', 'extra'], ['--windows-consumer-remainder'], ['--windows-consumer-remainder', 'extra'],
     ['--coverage-shard'], ['--coverage-shard', '9/8']])
     assert.throws(() => parseCiCheckArguments(args), /CI_/u);
 });

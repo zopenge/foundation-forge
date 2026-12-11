@@ -30,7 +30,6 @@ export function ciWorkerLimit(kind, { workers = testWorkerLimit(), platform = pr
 
 export function parseCiCheckArguments(args) {
   if (args.length === 1 && args[0] === '--gates') return { kind: 'gates' };
-  if (args.length === 2 && args[0] === '--gates' && args[1] === '--all-consumers') return { kind: 'gates', allConsumers: true };
   if (args.length !== 2) throw new Error('CI_ARGUMENT: --shard <index/count> | --merge <directory>');
   if (['--shard', '--coverage-shard', '--windows-consumer-remainder'].includes(args[0])) {
     parseCoverageShard(args[1]); return { kind: args[0].slice(2), shard: args[1] };
@@ -80,11 +79,10 @@ export async function runCiCheck(args, signal) {
     return;
   }
   if (command.kind === 'gates') {
-    const splitConsumerSmokes = distributed && !command.allConsumers;
     await runFullCheck({ signal, label: 'check:ci-gates', coverage: false, overlapConsumerStaticChecks: process.platform === 'win32',
-      scriptTests: distributed ? false : undefined, consumerSmokePartition: splitConsumerSmokes ? 'prioritized' : undefined });
+      ...(distributed ? { scriptTests: false, consumerSmokePartition: 'prioritized' } : {}) });
     await assertUnchanged(before); signal?.throwIfAborted();
-    process.stdout.write(splitConsumerSmokes
+    process.stdout.write(distributed
       ? 'CI common gates complete; Windows shard jobs also require the remaining consumer smoke checks.\n'
       : 'CI common gates complete; coverage shards and their complete merge are still required.\n');
     return;

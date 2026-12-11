@@ -92,9 +92,12 @@ async function fixture(withAlias = false, acceptance?: ReleaseConfig['acceptance
     creates: async () => Number(await readFile(boundary.counter, 'utf8')) };
 }
 
-export async function fixtureWithManagementCache(...args: Parameters<typeof fixture>) {
+/** 阶段测试读取真实 Git；应用命令、写入和终止证明仍经过受管执行。 */
+export async function fixtureWithComponentQueries(...args: Parameters<typeof fixture>) {
   const value = await fixture(...args);
-  cacheFixtureManagementQueries(value.cwd);
+  restoreQueries.push(installReadQueryComponentExecution(Execution, {
+    readOnlyCheckoutStatus: true, fixtureManagementRoot: value.cwd, reuseSourceIdentity: true,
+  }));
   return value;
 }
 

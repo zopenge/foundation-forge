@@ -1,4 +1,4 @@
-import { fixtureWithManagementCache } from './helpers/prebuilt-publication-fixture.js';
+import { fixtureWithComponentQueries } from './helpers/prebuilt-publication-fixture.js';
 import { runRelease } from '../src/node.js';
 import { ReleaseError } from '../src/node/errors.js';
 import { readFile } from 'node:fs/promises';
@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 
 describe('managed prebuilt candidate recovery through public entry', () => {
   it('observes an accepted promotion with a lost response and never promotes the candidate twice', async () => {
-    const value = await fixtureWithManagementCache(); value.hooks.promote = () => { throw new ReleaseError('VERCEL_API'); };
+    const value = await fixtureWithComponentQueries(); value.hooks.promote = () => { throw new ReleaseError('VERCEL_API'); };
     const failed = await runRelease({ command: 'publish', cwd: value.cwd, transport: value.transport });
     let receiptDiagnostic: unknown;
     // 只在未到达预期阶段时读取本fixture回执，保留锁释放等收尾之前的主体首错。

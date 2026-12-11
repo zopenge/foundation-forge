@@ -67,13 +67,14 @@ afterEach(async () => {
   for (const fixture of fixtures.splice(0)) await fixture.dispose();
   boundary.counter = '';
 });
-async function fixture(options?: Parameters<typeof completionFixture>[0]) {
+async function fixture(options?: Parameters<typeof completionFixture>[0], queries: 'managed' | 'component' = 'managed') {
   const value = await completionFixture(options);
   fixtures.push(value);
   boundary.counter = value.createCounter;
   if (process.platform === 'win32' || process.platform === 'linux') {
     restoreQueries.push(installReadQueryComponentExecution(Execution, {
-      fixtureManagementRoot: value.cwd, managementOnly: true, reuseSourceIdentity: true,
+      fixtureManagementRoot: value.cwd, managementOnly: queries === 'managed', reuseSourceIdentity: true,
+      readOnlyCheckoutStatus: queries === 'component',
     }));
   }
   return value;
