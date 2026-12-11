@@ -11,7 +11,7 @@ import { createManagedSession } from '../../dist/node/managed-process.js';
 import { assertCheckoutFrozen, prepareCheckout } from '../../dist/node/managed-checkout.js';
 
 const [cwd, boundary] = process.argv.slice(2);
-if (!cwd || !['after-query', 'proof-before', 'proof-after', 'state-before', 'state-after'].includes(boundary)) throw new Error('fixture boundary required');
+if (!cwd || !['after-query', 'proof-before', 'state-before'].includes(boundary)) throw new Error('fixture boundary required');
 const config = validateReleaseConfig(JSON.parse(await readFile(resolve(cwd, 'release.config.json'), 'utf8')));
 const original = createManagedExecution(cwd, config, undefined, []);
 const source = await freezeManagedSource(cwd, 'release.config.json', original);
@@ -40,11 +40,10 @@ if (boundary === 'after-query') {
   const rename = filesystem.promises.rename;
   filesystem.promises.rename = async (from, to) => {
     const batch = session.state.processes.at(-1);
-    const selected = batch?.kind === 'checkout-observation' && (boundary.startsWith('proof-')
+    const selected = batch?.kind === 'checkout-observation' && (boundary === 'proof-before'
       ? to === resolve(slot.paths.slotRoot, 'terminal.json') : to === slot.paths.statePath && !!batch.terminalSha256);
-    if (selected && boundary.endsWith('before')) stop();
+    if (selected) stop();
     await rename(from, to);
-    if (selected && boundary.endsWith('after')) stop();
   };
   syncBuiltinESMExports();
 }

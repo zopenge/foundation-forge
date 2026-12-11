@@ -1,4 +1,5 @@
 import { fixtureWithComponentQueries } from './helpers/prebuilt-publication-fixture.js';
+import { fullReleaseIntegration } from './helpers/full-release-integration.js';
 import { readFile } from 'node:fs/promises';
 import { createServer as httpServer, request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http';
 import { createServer as httpsServer } from 'node:https';
@@ -155,7 +156,7 @@ it('binds credentials after native candidate observation and shares them through
   await expect.poll(networkFixture.sockets).toBe(0);
 }, 300_000);
 
-it('waits for the staged predecessor to leave the public edge before completing a promotion', async () => {
+fullReleaseIntegration('waits for the staged predecessor to leave the public edge before completing a promotion', async () => {
   const value = await fixtureWithComponentQueries(false, undefined, { idempotent: true, jobs: [{ command: 'node', args: ['-e', 'process.exit(0)'] }] },
     { deploymentMs: 10_000 });
   const previous = { schemaVersion: 1, sourceSha: 'd'.repeat(40), configSha256: 'e'.repeat(64), artifactSha256: 'f'.repeat(64) };

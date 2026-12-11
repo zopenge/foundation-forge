@@ -47,9 +47,10 @@ test('the shard worker gets only an explicitly supplied supplementary consumer w
     const stop = new Error('inspect launch before executing a process');
     const context = { root: resolve('tmp/coverage-extra-work-inspection'), budget: { limit: 1 }, run: async spec => {
       assert.equal(spec.env.FORGE_CHECK_COVERAGE_EXTRA_WORK, expected);
+      assert.equal(spec.env.FORGE_CHECK_WINDOWS_CORE_COVERAGE, shard ? '1' : undefined);
       throw stop;
     } };
-    await assert.rejects(runWorkspaceCoverageBatch({ packages: [], context, shard, extraWork: work }), error => error === stop);
+    await assert.rejects(runWorkspaceCoverageBatch({ packages: [], context, shard, extraWork: work, windowsCore: true }), error => error === stop);
   }
 });
 

@@ -61,6 +61,7 @@ jobs:
       - run: pnpm check:ci --gates
         env:
           FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: ${{ matrix.os == 'windows-2025' && '1' || '0' }}
+          FORGE_CI_WINDOWS_CORE_CONSUMERS: ${{ matrix.os == 'windows-2025' && '1' || '0' }}
 
   build-linux:
     name: ubuntu-24.04 / Node.js 24 / shared coverage build
@@ -154,6 +155,7 @@ jobs:
       - run: pnpm check:ci --coverage-shard ${{ matrix.shard }}/${{ env.FORGE_CI_WINDOWS_SHARDS }}
         env:
           FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1'
+          FORGE_CI_WINDOWS_CORE_COVERAGE: '1'
           # 用四槽覆盖率的容量计入汇总分片约 45 秒的串行消费者检查。
           FORGE_CI_WINDOWS_REMAINDER_WEIGHT: '175'
       - run: pnpm check:ci --windows-consumer-remainder ${{ matrix.shard }}/${{ env.FORGE_CI_WINDOWS_SHARDS }}

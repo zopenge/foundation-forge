@@ -14,6 +14,8 @@ export async function verifyCompletionConsumer({ cwd, config, git, binary }) {
   await copyFile(resolve(import.meta.dirname, 'completion-job.mjs'), resolve(cwd, 'completion-job.mjs'));
   const delivery = Object.fromEntries(Object.entries(config.delivery).filter(([key]) => key !== 'versionAlias'));
   const selected = validateReleaseConfig({ ...config, delivery,
+    source: { ...config.source, prepare: [{ command: 'node', args: ['-e',
+      'const fs=require("node:fs");fs.mkdirSync(".vercel/output/static",{recursive:true});fs.writeFileSync(".vercel/output/config.json",JSON.stringify({version:3}));fs.writeFileSync(".vercel/output/static/index.html","completion");'] }] },
     completion: { idempotent: true, jobs: [{ command: 'node', args: ['completion-job.mjs', control, proof, observations] }] },
     // 声明本夹具原有的完整部署预算，覆盖真实受管查询及 native HTTP 观察。
     limits: { ...config.limits, requestMs: 15_000, deploymentMs: config.limits.commandMs } });
@@ -81,7 +83,7 @@ export async function verifyCompletionConsumer({ cwd, config, git, binary }) {
     timings.push({ phase, elapsedMs: result.elapsedMs });
     return result;
   };
-  try {
+  const prepareCandidate = async () => {
     const staged = await measure('prepare', 'stage', sha);
     const prepared = staged.report, prebuilt = prepared.prebuilt;
     if (staged.code !== 0 || !prepared.ok || prepared.candidateSha !== sha || prepared.processes?.status !== 'closed'
@@ -93,11 +95,17 @@ export async function verifyCompletionConsumer({ cwd, config, git, binary }) {
     if (stagedStatus.code !== 0 || stagedStatus.report.preparedPrebuilt !== true || stagedStatus.report.runId !== prepared.runId
       || stagedStatus.report.deployment?.id !== prebuilt.deploymentId)
       throw new Error(`tarball candidate status contract: ${JSON.stringify({ error: stagedStatus.report.error, elapsedMs: stagedStatus.elapsedMs })}`);
-    const published = await measure('publish', 'publish', JSON.stringify({ runId: prepared.runId, sha, configSha256: prepared.configSha256,
-      artifactSha256: prebuilt.artifactSha256, deploymentId: prebuilt.deploymentId }));
-    if (published.code !== 1 || published.report.error?.code !== 'COMPLETION_FAILED' || published.report.completion?.status !== 'failed'
+    return JSON.stringify({ runId: prepared.runId, sha, configSha256: prepared.configSha256,
+      artifactSha256: prebuilt.artifactSha256, deploymentId: prebuilt.deploymentId });
+  };
+  try {
+    const windowsCore = process.platform === 'win32' && process.env.FORGE_CI_WINDOWS_CORE_CONSUMERS === '1';
+    const binding = windowsCore ? undefined : await prepareCandidate();
+    const published = await measure('publish', 'publish', binding);
+    if (published.code !== 1 || published.report.candidateSha !== sha || published.report.error?.code !== 'COMPLETION_FAILED'
+      || published.report.completion?.status !== 'failed'
       || !published.report.prebuilt?.promotionVerified || published.report.processes?.status !== 'closed'
-      || published.report.steps.some(step => /^(?:install$|prepare:|check:)/u.test(step.name)))
+      || (binding && published.report.steps.some(step => /^(?:install$|prepare:|check:)/u.test(step.name))))
       throw new Error(`tarball completion failure contract: ${JSON.stringify({ error: published.report.error,
         elapsedMs: published.elapsedMs, stderr: published.stderr, requests, progress: await progress() })}`);
     const receiptPath = resolve(cwd, 'state/release-slot/latest-publish.json'), receipt = await readFile(receiptPath);

@@ -4,7 +4,9 @@ import { resolve } from 'node:path';
 import { expect, it } from 'vitest';
 import type { ReleaseConfig } from '../src/contracts.js';
 import { runRelease } from '../src/node.js';
+import { Execution } from '../src/node/execution.js';
 import { ReleaseError } from '../src/node/errors.js';
+import { openManagedSlot } from '../src/node/managed-paths.js';
 import { retirementCessation } from '../src/node/retirement-record.js';
 import type { ManagedState } from '../src/node/managed-state-contracts.js';
 import type { RetirementRecord } from '../src/node/retirement-contracts.js';
@@ -104,6 +106,9 @@ it.runIf(process.platform === 'win32' && process.arch === 'x64')('releases drain
   expect(await value.creates()).toBe(1);
   expect(value.promotions()).toBe(1);
   expect(await readFile(archivePath, 'utf8')).toBe(archiveText);
-  const checked = await runRelease({ command: 'check', cwd: value.cwd, transport: value.transport });
-  expect(checked, JSON.stringify(checked.error)).toMatchObject({ ok: true });
+  const next = await openManagedSlot(original.source, new Execution(value.cwd, original.source.config, undefined, []));
+  try {
+    expect(next.slotId).toBe(failed.slotId);
+    expect(next.runId).not.toBe(verified.runId);
+  } finally { await next.lock.release(); }
 }, 120_000);

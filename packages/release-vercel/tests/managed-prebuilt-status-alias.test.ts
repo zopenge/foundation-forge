@@ -1,4 +1,4 @@
-import { it } from 'vitest';
 import { expectBlockedCandidateStatus } from './helpers/prebuilt-status-fixture.js';
+import { fullReleaseIntegration } from './helpers/full-release-integration.js';
 
-it('reports the blocked candidate with the original alias effect evidence', () => expectBlockedCandidateStatus('alias'), 300_000);
+fullReleaseIntegration('reports the blocked candidate with the original alias effect evidence', () => expectBlockedCandidateStatus('alias'), 300_000);

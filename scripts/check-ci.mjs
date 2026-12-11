@@ -105,14 +105,16 @@ export async function runCiCheck(args, signal) {
   }
   if (command.kind === 'shard' || command.kind === 'coverage-shard') {
     const shard = parseCoverageShard(command.shard), directory = resolve(repositoryRoot, 'tmp/ci-shards');
+    const windowsCoverage = distributed && command.kind === 'coverage-shard';
     const remainderWeight = process.env.FORGE_CI_WINDOWS_REMAINDER_WEIGHT;
-    const extraWork = distributed && command.kind === 'coverage-shard' && remainderWeight !== undefined
+    const extraWork = windowsCoverage && remainderWeight !== undefined
       ? { index: Number(process.env.FORGE_CI_WINDOWS_MERGE_INDEX), weight: Number(remainderWeight) } : undefined;
+    const windowsCore = windowsCoverage && process.env.FORGE_CI_WINDOWS_CORE_COVERAGE === '1';
     try { await lstat(resolve(directory, coverageShardDirectoryName(shard.index, process.env.GITHUB_RUN_ATTEMPT ?? null))); throw new Error('CI_SHARD_OUTPUT_EXISTS'); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
     let partial, context, scriptFiles;
     const coverage = async options => {
-      context = options.context; partial = await runWorkspaceCoverageBatch({ ...options, shard: command.shard, extraWork });
+      context = options.context; partial = await runWorkspaceCoverageBatch({ ...options, shard: command.shard, extraWork, windowsCore });
     };
     if (command.kind === 'shard') await runFullCheck({ signal, label: 'check:ci-shard', coverage });
     else {

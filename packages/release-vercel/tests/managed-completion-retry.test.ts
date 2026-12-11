@@ -1,10 +1,11 @@
 import { fixture, runRelease } from './helpers/completion-publication-fixture.js';
+import { fullReleaseIntegration } from './helpers/full-release-integration.js';
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { expect, it } from 'vitest';
+import { expect } from 'vitest';
 import { git } from './helpers/managed-fixture.js';
 
-it('retries a failed production completion through the public entry without repeating publication', async () => {
+fullReleaseIntegration('retries a failed production completion through the public entry without repeating publication', async () => {
   const value = await fixture({ mode: 'fail' }, 'component');
   const failed = await runRelease({ command: 'publish', cwd: value.cwd, transport: value.transport });
   expect(failed, JSON.stringify(failed.error)).toMatchObject({ ok: false, error: { code: 'COMPLETION_FAILED' },
