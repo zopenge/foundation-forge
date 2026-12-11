@@ -4,6 +4,7 @@ export {
   type ArchiveEntry,
   type ArchiveEntryKind,
   type ArchiveInspectionSummary,
+  type ArchivePathCaseSensitivity,
   type ArchiveSafetyErrorCode,
   type ArchiveSafetyLimits,
 } from './contracts.js';

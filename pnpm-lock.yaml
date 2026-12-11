@@ -50,7 +50,7 @@ importers:
   packages/archive-zip:
     dependencies:
       '@openge/forge-archive-safety':
-        specifier: workspace:0.1.2
+        specifier: workspace:0.2.0
         version: link:../archive-safety
       fflate:
         specifier: 0.8.3
@@ -141,10 +141,10 @@ importers:
   packages/config-bundle:
     dependencies:
       '@openge/forge-archive-safety':
-        specifier: workspace:0.1.2
+        specifier: workspace:0.2.0
         version: link:../archive-safety
       '@openge/forge-archive-zip':
-        specifier: workspace:0.1.2
+        specifier: workspace:0.2.0
         version: link:../archive-zip
       '@openge/forge-artifact-integrity':
         specifier: workspace:0.2.0

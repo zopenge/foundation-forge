@@ -14,7 +14,7 @@ export function createJsonLinesDecoder(
 }
 
 class IncrementalJsonLinesDecoder implements JsonLinesDecoder {
-  readonly #decoder = new TextDecoder('utf-8', { fatal: true });
+  readonly #decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
   readonly #maxLineBytes: number;
   #byteOffset = 0;
   #closed = false;
@@ -91,7 +91,7 @@ class IncrementalJsonLinesDecoder implements JsonLinesDecoder {
         line: this.#line,
       });
     }
-    if (text.trim().length === 0) {
+    if (text.trim().length === 0 && !text.includes('\uFEFF')) {
       return undefined;
     }
     try {

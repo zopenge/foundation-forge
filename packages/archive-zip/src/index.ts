@@ -1,5 +1,6 @@
 export type {
   DecodedZipArchive,
+  DecodedZipArchiveEntry,
   EncodeZipArchiveOptions,
   ZipArchiveEntryMetadata,
   ZipArchiveErrorCode,
@@ -10,5 +11,5 @@ export type {
   ZipArchiveSourceEntry,
 } from './contracts.js';
 export { zipArchiveDefaultLimits, zipArchiveErrorCodes } from './contracts.js';
-export { decodeZipArchive, encodeZipArchive, inspectZipArchive } from './codec.js';
+export { decodeZipArchive, decodeZipArchiveAsync, encodeZipArchive, inspectZipArchive } from './codec.js';
 export { ZipArchiveError } from './errors.js';

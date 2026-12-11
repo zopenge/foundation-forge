@@ -40,6 +40,8 @@ const tail = decoder.finish();
 
 ## 行为与限制
 
+解码器会跳过空行和仅含空白的行。JSON 值外的 UTF-8 BOM 会触发 `JsonLinesError`，错误码为 `INVALID_JSON`。JSON 字符串内的 U+FEFF 会原样保留。
+
 Decoder 完成后继续使用会失败；超出 `maxLineBytes` 会返回结构化错误。日志语义、重试、持久化、背压与记录 schema 均由消费者负责。
 
 ## 与其他 Foundation Forge 包的关系

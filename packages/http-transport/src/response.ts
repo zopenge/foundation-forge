@@ -28,7 +28,9 @@ function metadata(response: Response, url: string): Response {
   return response;
 }
 
-export function createResponse(data: Dispatcher.ResponseData, url: string, method: string, signal: AbortSignal, release: () => void): Response {
+export function createResponse(data: Dispatcher.ResponseData, url: string, method: string,
+  request: { signal: AbortSignal; owner: Request | undefined }, release: () => void): Response {
+  const { signal } = request;
   const headers = new Headers();
   for (const [name, value] of Object.entries(data.headers)) {
     for (const entry of typeof value === 'string' ? [value] : value ?? []) headers.append(name, entry);
@@ -42,21 +44,32 @@ export function createResponse(data: Dispatcher.ResponseData, url: string, metho
   }
   const source = decodeBody(data, headers), iterator = source[Symbol.asyncIterator]();
   source.once('close', release);
+  // Request 持有其信号的控制器，保留到 Web 响应体消费结束。
+  const finishBody = () => { request.owner = undefined; };
+  const failBody = (controller: ReadableStreamDefaultController<Uint8Array>, error: unknown) => {
+    controller.error(sanitizeHttpTransportError(error, signal));
+    finishBody();
+  };
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
       // 未读body也立即接收底层失败，避免error事件脱离资源所有者。
-      source.on('error', error => controller.error(sanitizeHttpTransportError(error, signal)));
-      if (signal) addAbortSignal(signal, source);
+      source.on('error', error => failBody(controller, error));
+      addAbortSignal(signal, source);
     },
     async pull(controller) {
       try {
+        signal.throwIfAborted();
         const result = await iterator.next();
-        if (result.done) controller.close();
-        else controller.enqueue(result.value);
-      } catch (error) { controller.error(sanitizeHttpTransportError(error, signal)); }
+        signal.throwIfAborted();
+        if (result.done) {
+          controller.close();
+          finishBody();
+        } else controller.enqueue(result.value);
+      } catch (error) { failBody(controller, error); }
     },
     async cancel() {
       // 不向底层传播可能含凭据的调用方取消文本。
+      finishBody();
       try { source.destroy(); await iterator.return?.(); }
       catch (error) { throw sanitizeHttpTransportError(error, signal); }
     },

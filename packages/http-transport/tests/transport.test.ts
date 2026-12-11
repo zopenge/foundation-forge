@@ -1,6 +1,7 @@
 import { createServer } from 'node:net';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import dns from 'node:dns';
+import { promisify } from 'node:util';
 import { gzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getGlobalDispatcher } from 'undici';
@@ -344,6 +345,54 @@ describe('streams and owned resource lifecycle', () => {
     if (action === 'close') await client.close();
     else controller.abort(new Error('secret cancellation'));
     expect(await category(response.text())).toEqual({ category: 'cancelled', retryable: false });
+  });
+
+  it.for(['init signal', 'inline Request'])('keeps cancellation connected across garbage collection (%s)', async (source, { signal }) => {
+    const server = own(await origin((_request, response) => {
+      response.writeHead(200, { 'content-encoding': 'gzip', connection: 'close' });
+      response.end(gzipSync('decoded bytes'));
+    }));
+    const entry = new URL('../dist/node.js', import.meta.url).href;
+    const code = `
+      import assert from 'node:assert/strict';
+      import { setImmediate } from 'node:timers/promises';
+      import { createNodeHttpTransport } from ${JSON.stringify(entry)};
+      const client = createNodeHttpTransport({ route: 'direct' });
+      try {
+        const controller = new AbortController();
+        const response = process.argv[2] === 'init signal'
+          ? await client.fetch(process.argv[1], { signal: controller.signal })
+          : await client.fetch(new Request(process.argv[1], { signal: controller.signal }));
+        for (let i = 0; i < 4; i++) { await setImmediate(); globalThis.gc(); }
+        controller.abort(new Error('private cancellation'));
+        await assert.rejects(response.text(), { name: 'HttpTransportError', message: 'HTTP_TRANSPORT_CANCELLED' });
+      } finally { await client.close(); }
+    `;
+    const finished = promisify(execFile)(process.execPath, ['--expose-gc', '--input-type=module', '-e', code, server.url, source],
+      { signal, windowsHide: true, timeout: 4000 });
+    finished.child.stdin?.end();
+    await finished;
+  });
+
+  it('inherits, replaces or clears a Request signal while retaining transport cancellation', async () => {
+    const server = own(await origin((_request, response) => response.end('request signal')));
+    const client = transport({ route: 'direct' });
+    const original = new AbortController();
+    class CustomRequest extends Request {
+      override get signal(): AbortSignal { throw new Error('The normalization must use the underlying signal'); }
+    }
+    const request = new CustomRequest(server.url, { signal: original.signal });
+    const inherited = await client.fetch(request);
+    original.abort();
+    expect(await category(inherited.text())).toEqual({ category: 'cancelled', retryable: false });
+    const override = new AbortController();
+    const replaced = await client.fetch(request, { signal: override.signal });
+    override.abort();
+    expect(await category(replaced.text())).toEqual({ category: 'cancelled', retryable: false });
+    expect(await (await client.fetch(request, { signal: null })).text()).toBe('request signal');
+    const cleared = await client.fetch(request, { signal: null });
+    await client.close();
+    expect(await category(cleared.text())).toEqual({ category: 'cancelled', retryable: false });
   });
 
   it('decodes compressed HTTP responses with streaming errors kept private', async () => {

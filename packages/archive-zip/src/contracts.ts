@@ -1,18 +1,25 @@
-import type { ArchiveInspectionSummary, ArchiveSafetyLimits } from '@openge/forge-archive-safety';
+import {
+  archiveSafetyDefaultLimits, type ArchiveInspectionSummary, type ArchivePathCaseSensitivity, type ArchiveSafetyLimits,
+} from '@openge/forge-archive-safety';
 
 export type ZipArchiveCompression = 'deflate' | 'store';
 
 export type ZipArchiveSourceEntry =
-  | { readonly bytes: Uint8Array; readonly kind: 'file'; readonly path: string }
+  | { readonly bytes: Uint8Array; readonly compression?: ZipArchiveCompression; readonly kind: 'file'; readonly path: string }
+  | { readonly kind: 'directory'; readonly path: string };
+
+export type DecodedZipArchiveEntry =
+  | { readonly bytes: Uint8Array<ArrayBuffer>; readonly kind: 'file'; readonly path: string }
   | { readonly kind: 'directory'; readonly path: string };
 
 export interface EncodeZipArchiveOptions {
   readonly compression: ZipArchiveCompression;
   readonly limits?: Partial<ZipArchiveLimits>;
+  readonly pathCaseSensitivity?: ArchivePathCaseSensitivity;
 }
 
 export interface DecodedZipArchive {
-  readonly entries: readonly ZipArchiveSourceEntry[];
+  readonly entries: readonly DecodedZipArchiveEntry[];
 }
 
 export interface ZipArchiveLimits extends ArchiveSafetyLimits {
@@ -21,6 +28,8 @@ export interface ZipArchiveLimits extends ArchiveSafetyLimits {
 
 export interface ZipArchiveReadOptions {
   readonly limits?: Partial<ZipArchiveLimits>;
+  readonly pathCaseSensitivity?: ArchivePathCaseSensitivity;
+  readonly validateEntries?: (entries: readonly ZipArchiveEntryMetadata[]) => void;
 }
 
 export interface ZipArchiveEntryMetadata {
@@ -38,9 +47,8 @@ export interface ZipArchiveInspection {
 }
 
 export const zipArchiveDefaultLimits: ZipArchiveLimits = Object.freeze({
+  ...archiveSafetyDefaultLimits,
   maxArchiveBytes: 268_435_456,
-  maxEntries: 10_000,
-  maxExpandedBytes: 1_073_741_824,
 });
 
 export const zipArchiveErrorCodes = {
@@ -48,6 +56,7 @@ export const zipArchiveErrorCodes = {
   crcMismatch: 'CRC_MISMATCH',
   decompressionFailed: 'DECOMPRESSION_FAILED',
   duplicateEntry: 'DUPLICATE_ENTRY',
+  expandedSizeMismatch: 'EXPANDED_SIZE_MISMATCH',
   invalidEntry: 'INVALID_ENTRY',
   invalidLimits: 'INVALID_LIMITS',
   invalidZip: 'INVALID_ZIP',

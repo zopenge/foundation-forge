@@ -33,8 +33,12 @@ export function createNodeHttpTransport(options: NodeHttpTransportOptions): Http
     let lease: DispatcherLease | undefined;
     try {
       if (closing) throw new HttpTransportError('cancelled');
-      const normalized = new Request(input, { ...init, redirect: 'manual' });
-      signal = AbortSignal.any([normalized.signal, lifetime.signal]);
+      const { signal: initSignal, ...requestInit } = { ...init };
+      const owner = initSignal === undefined && input instanceof Request ? input : undefined;
+      const sourceSignal = owner === undefined ? initSignal : Reflect.get(Request.prototype, 'signal', owner) as AbortSignal;
+      const normalized = new Request(input, { ...requestInit, redirect: 'manual', signal: null });
+      // Node 使用弱引用传播 Request 的取消，临时 Request 在读响应时可能已被回收。
+      signal = AbortSignal.any(sourceSignal == null ? [lifetime.signal] : [sourceSignal, lifetime.signal]);
       const { url, proxy } = resolve(normalized.url);
       proxied = proxy !== undefined;
       lease = pool.acquire(proxy, signal);
@@ -45,7 +49,7 @@ export function createNodeHttpTransport(options: NodeHttpTransportOptions): Http
         // 原生桥接立即取得reader；连接建立前失败也能取消尚未读取的上传源。
         headers: [...headers].flat(), body: normalized.body ? Readable.fromWeb(normalized.body as NodeReadableStream<Uint8Array>, { signal }) : null,
         signal });
-      return createResponse(data, normalized.url, normalized.method, signal, lease.release);
+      return createResponse(data, normalized.url, normalized.method, { signal, owner }, lease.release);
     } catch (error) {
       const failure = sanitizeHttpTransportError(error, signal);
       try { await lease?.retire(failure); } catch { throw new HttpTransportError('unknown'); }

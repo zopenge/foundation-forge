@@ -1,6 +1,6 @@
 {
   "name": "@openge/forge-artifact-publish-cloudflare-pages",
-  "version": "0.1.0-rc.0",
+  "version": "0.1.0",
   "description": "Explicit Cloudflare Pages Direct Upload Provider for bounded artifact publication",
   "type": "module",
   "main": "./dist/index.js",

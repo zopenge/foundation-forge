@@ -29,6 +29,30 @@ test('reports invalid UTF-8 with a structured position', () => {
   );
 });
 
+test.each([
+  { input: '\uFEFF1\n', line: 1, byteOffset: 0 },
+  { input: '1\n\uFEFF2\n', line: 2, byteOffset: 2 },
+  { input: '\uFEFF', line: 1, byteOffset: 0 },
+  { input: '1\n \uFEFF\t\r\n', line: 2, byteOffset: 2 },
+])('rejects a BOM outside a JSON value in $input', ({ input, line, byteOffset }) => {
+  expect(() => parseJsonLines(input)).toThrowError(
+    expect.objectContaining({ code: 'INVALID_JSON', line, byteOffset }),
+  );
+});
+
+test('rejects a BOM split across byte chunks', () => {
+  const decoder = createJsonLinesDecoder();
+
+  expect(decoder.push(Uint8Array.of(0x31, 0x0a, 0xef, 0xbb))).toEqual([1]);
+  expect(() => decoder.push(Uint8Array.of(0xbf, 0x32, 0x0a))).toThrowError(
+    expect.objectContaining({ code: 'INVALID_JSON', line: 2, byteOffset: 2 }),
+  );
+});
+
+test('preserves U+FEFF inside a JSON string', () => {
+  expect(parseJsonLines('"\uFEFF"\n')).toEqual(['\uFEFF']);
+});
+
 test('enforces the configured maximum line size before a newline arrives', () => {
   const decoder = createJsonLinesDecoder({ maxLineBytes: 4 });
 
@@ -47,7 +71,7 @@ test('rejects input after the decoder is finished', () => {
 });
 
 test('parses text while ignoring whitespace-only lines', () => {
-  expect(parseJsonLines(' {"a":1}\n \r\nnull\n')).toEqual([{ a: 1 }, null]);
+  expect(parseJsonLines(' {"a":1}\n \r\n\t\u00A0\nnull\n')).toEqual([{ a: 1 }, null]);
 });
 
 test('encodes one value as UTF-8 JSON followed by LF', () => {
