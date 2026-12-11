@@ -4,6 +4,7 @@
     "tests/owned-scope-windows.test.ts",
     "tests/owned-close-drain.test.mjs",
     "tests/owned-nested-git.test.mjs",
+    "tests/process-identity-reader.test.ts",
     "tests/windows-native-identity-live.test.ts",
     "tests/windows-termination-live.test.ts"
   ],

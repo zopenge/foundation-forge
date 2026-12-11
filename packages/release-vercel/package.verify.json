@@ -54,13 +54,16 @@
     "tests/prebuilt-verified-promotion.test.ts": 8
   },
   "windowsCoverageShardWeights": {
+    "tests/candidate-marker-auth.test.ts": 120,
     "tests/managed-drained-retirement.test.ts": 71,
-    "tests/managed-completion-crash.test.ts": 122,
+    "tests/managed-completion-crash.test.ts": 107,
     "tests/managed-prebuilt.test.ts": 108,
     "tests/managed-resume.test.ts": 90,
     "tests/managed-release.test.ts": 88,
     "tests/managed-recovery.test.ts": 64,
-    "tests/managed-prebuilt-publication.test.ts": 87,
+    "tests/managed-prebuilt-reseal.test.ts": 102,
+    "tests/managed-prebuilt-publication-alias.test.ts": 97,
+    "tests/managed-prebuilt-publication.test.ts": 107,
     "tests/managed-prebuilt-publication-verify.test.ts": 42,
     "tests/managed-prebuilt-publication-recovery.test.ts": 65,
     "tests/managed-completion.test.ts": 62,
