@@ -15,6 +15,7 @@
 | 发布不可变对象、回读验证并最后切换指针 | [`@openge/forge-artifact-publish`](artifact-publish.md) |
 | 为显式制品后端提供持久占位、操作回执与只观察恢复 | [`artifact-publish` 制品操作](artifact-operations.md) |
 | 在明确配置的腾讯 COS 上提供不可变对象存储 | [`@openge/forge-artifact-publish-cos`](artifact-publish-cos.md) |
+| 在明确配置的 Cloudflare Pages 项目上传静态资产、创建及观察部署 | [`@openge/forge-artifact-publish-cloudflare-pages`](../../../packages/artifact-publish-cloudflare-pages/README.md) |
 | 创建带 manifest 的确定性配置 ZIP，并在 Node 中预检或导入 | [`@openge/forge-config-bundle`](config-bundle.md) |
 
 ## 组合关系

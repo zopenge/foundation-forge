@@ -21,6 +21,7 @@
 ## Git 工作目录
 
 - 默认在当前 Git 分支和现有工作目录中修改。只有用户明确要求创建或切换分支、创建 worktree 时，才执行对应操作；不得因技能默认流程、隔离习惯或并行执行而自行创建分支或 worktree。
+- 发版源码和 Changeset 先在 `dev` 完成验证与提交，再通过 PR 合入 `main`。合并前核对 PR 的全部改动、Changesets 预演结果及受影响包，确认均在本次发布授权范围内。`main` 的源码和版本改动统一通过 PR 合入。
 
 ## Dependencies and releases
 
