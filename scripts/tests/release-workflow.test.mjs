@@ -159,6 +159,9 @@ test('allows CI only through an explicit manual dispatch', async () => {
   assert.equal(benchmarkInput?.type, 'boolean');
   assert.equal(benchmarkInput.default, false);
   assert.equal(workflow.jobs['linux-scan-benchmark'].if, 'inputs.linux-scan-benchmark');
+  const singleWindowsInstall = workflow.on.workflow_dispatch?.inputs?.['windows-single-consumer-install'];
+  assert.equal(singleWindowsInstall?.type, 'boolean');
+  assert.equal(singleWindowsInstall.default, false);
 });
 
 test('every CI producer and merger uses one exact Node patch instead of a floating cache match', async () => {
@@ -349,7 +352,8 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
   assert.equal(wait.run, `node scripts/ci-windows-coverage.mjs wait ${mergerShard}`);
   assert.deepEqual(wait.env, { GH_TOKEN: '${{ github.token }}' });
   assert.ok(localPart, 'the merge must accept the current job part before it is listed for artifact download');
-  for (const step of [remainder, wait, collect, localPart, windowsMerge]) assert.equal(step.if, 'matrix.shard == fromJSON(env.FORGE_CI_WINDOWS_MERGE_INDEX)');
+  assert.equal(remainder.if, 'matrix.shard == fromJSON(env.FORGE_CI_WINDOWS_MERGE_INDEX) && !inputs.windows-single-consumer-install');
+  for (const step of [wait, collect, localPart, windowsMerge]) assert.equal(step.if, 'matrix.shard == fromJSON(env.FORGE_CI_WINDOWS_MERGE_INDEX)');
   assert.ok(windows.steps.indexOf(windowsCoverage) < windows.steps.indexOf(upload));
   assert.ok(windows.steps.indexOf(upload) < windows.steps.indexOf(wait));
   assert.ok(windows.steps.indexOf(wait) < windows.steps.indexOf(collect));
@@ -364,7 +368,9 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
   assert.deepEqual(gates.strategy.matrix.os, ['ubuntu-24.04', 'windows-2025']);
   assert.equal(gates['runs-on'], '${{ matrix.os }}');
   const windowsOptIn = "${{ matrix.os == 'windows-2025' && '1' || '0' }}";
-  assert.equal(gates.steps.find(step => step.run === 'pnpm check:ci --gates').env.FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS, windowsOptIn);
+  const commonGates = gates.steps.find(step => step.run?.startsWith('pnpm check:ci --gates'));
+  assert.equal(commonGates.run, "pnpm check:ci --gates${{ matrix.os == 'windows-2025' && inputs.windows-single-consumer-install && ' --all-consumers' || '' }}");
+  assert.equal(commonGates.env.FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS, windowsOptIn);
   const merge = workflow.jobs.merge;
   assert.deepEqual(merge.needs, ['verify']);
   assert.equal(merge['runs-on'], 'ubuntu-24.04');
