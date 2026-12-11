@@ -63,18 +63,21 @@ export const loadPackageVerification = async (packageValue) => {
   if (packageValue.bins.length > 0 && consumerScript === undefined) {
     throw new Error(`${packageValue.name} exposes a binary and requires a consumer smoke`);
   }
-  const coverageShardWeights = configuration.coverageShardWeights;
-  if (coverageShardWeights !== undefined) {
-    if (!coverageShardWeights || typeof coverageShardWeights !== 'object' || Array.isArray(coverageShardWeights)
-      || Object.keys(coverageShardWeights).length > 128) throw new Error(`${packageValue.name} has invalid coverageShardWeights`);
-    for (const [path, weight] of Object.entries(coverageShardWeights)) {
+  const shardWeights = {};
+  for (const field of ['coverageShardWeights', 'windowsCoverageShardWeights']) {
+    const weights = configuration[field];
+    if (weights === undefined) continue;
+    if (!weights || typeof weights !== 'object' || Array.isArray(weights)
+      || Object.keys(weights).length > 128) throw new Error(`${packageValue.name} has invalid ${field}`);
+    for (const [path, weight] of Object.entries(weights)) {
       if (!/^tests\/.+\.(?:test|spec)\.[cm]?[jt]sx?$/u.test(path) || path.includes('\\') || path.split('/').some(part => !part || part === '.' || part === '..')
-        || typeof weight !== 'number' || !Number.isFinite(weight) || weight <= 0 || weight > 86_400) throw new Error(`${packageValue.name} has invalid coverageShardWeights`);
+        || typeof weight !== 'number' || !Number.isFinite(weight) || weight <= 0 || weight > 86_400) throw new Error(`${packageValue.name} has invalid ${field}`);
       try {
         const info = await lstat(resolve(packageValue.packageRoot, path));
         if (!info.isFile() || info.isSymbolicLink()) throw new Error('test weight requires a regular file');
-      } catch (error) { throw new Error(`${packageValue.name} coverageShardWeights references a missing test`, { cause: error }); }
+      } catch (error) { throw new Error(`${packageValue.name} ${field} references a missing test`, { cause: error }); }
     }
+    shardWeights[field] = weights;
   }
   const windowsSerialCoverageTests = configuration.windowsSerialCoverageTests;
   if (windowsSerialCoverageTests !== undefined) {
@@ -95,7 +98,7 @@ export const loadPackageVerification = async (packageValue) => {
   return { browserExports, consumerScript, coverageWorkers, ...(quickTests ? { quickTests } : {}),
     ...(consumerSmokePriority === undefined ? {} : { consumerSmokePriority }),
     ...(consumerDependencies === undefined ? {} : { consumerDependencies }),
-    ...(coverageShardWeights === undefined ? {} : { coverageShardWeights }),
+    ...shardWeights,
     ...(windowsSerialCoverageTests === undefined ? {} : { windowsSerialCoverageTests }) };
 };
 

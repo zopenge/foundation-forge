@@ -6,7 +6,7 @@ import process from 'node:process';
 import { releaseErrorCodes } from '@openge/forge-release-vercel';
 import { runRelease, validateReleaseConfig } from '@openge/forge-release-vercel/node';
 import { verifyCompletionConsumer } from './completion-consumer.mjs';
-import { git as fixtureGit, prepareFixtureGitHistory } from './fixture-git-history.mjs';
+import { prepareFixtureGitHistory } from './fixture-git-history.mjs';
 import { verifyNotStartedConsumer } from './not-started-consumer.mjs';
 import { verifyUnstartedConsumer } from './unstarted-consumer.mjs';
 
@@ -28,8 +28,9 @@ const mark = phase => {
 };
 
 // 两个独立 Git 输入根消费已安装 tarball，只经过公开 Node/CLI 入口。
+const commandTimeout = 600_000;
 const execute = (cwd, command, args) => {
-  const result = spawnSync(command, args, { cwd, encoding: 'utf8', shell: false, windowsHide: true, timeout: 600_000 });
+  const result = spawnSync(command, args, { cwd, encoding: 'utf8', shell: false, windowsHide: true, timeout: commandTimeout });
   if (result.status !== 0) throw new Error(`${command} failed: ${result.error?.message ?? ''}\n${result.stdout}\n${result.stderr}`);
   return result.stdout.trim();
 };
@@ -41,7 +42,7 @@ const base = resolve(process.cwd(), 'tmp/managed-consumers'); await mkdir(base, 
 for (const name of ['alpha', 'beta']) {
   const root = resolve(base, name), cwd = resolve(root, 'source with spaces'), remote = resolve(root, 'remote.git');
   await mkdir(cwd, { recursive: true });
-  const git = fixtureGit.bind(undefined, cwd);
+  const git = (...args) => execute(cwd, 'git', args);
   const managedSource = { mode: 'managed-commit', slotPath: 'state/release-slot', maxBytes: 2147483648, minFreeBytes: 5368709120,
       sampleIntervalMs: 1000, install: { packageManager: 'pnpm' }, prepare: [{ command: 'node', args: ['-e',
         'const f=require("node:fs"),p=require("node:path");const link=p.resolve("node_modules/pending"),target=p.resolve("node_modules/.pnpm/pending/node_modules/dependency");f.mkdirSync(p.dirname(link),{recursive:true});try{f.lstatSync(link)}catch(e){if(e.code!=="ENOENT")throw e;f.symlinkSync(target,link,"junction")}'
@@ -68,7 +69,7 @@ for (const name of ['alpha', 'beta']) {
   await writeFile(resolve(cwd, 'source.txt'), 'initial\n');
   const gitStarted = performance.now();
   const { initial, sha } = await prepareFixtureGitHistory(root, cwd, remote, { 'source.txt': 'candidate\n' },
-    { name: 'Consumer', email: 'consumer@example.invalid' });
+    { name: 'Consumer', email: 'consumer@example.invalid', timeout: commandTimeout });
   process.stdout.write(`${JSON.stringify({ event: 'release-consumer-git-prepare', fixture: name,
     elapsedMs: Math.round(performance.now() - gitStarted) })}\n`);
   await writeFile(resolve(cwd, 'user-note'), 'preserve');
@@ -135,7 +136,7 @@ for (const name of ['alpha', 'beta']) {
     git('add', '-u'); git('commit', '-m', 'managed admission');
     const rejectedSha = git('rev-parse', 'HEAD'), foreign = resolve(cwd, 'state/release-slot'); await mkdir(foreign, { recursive: true });
     const rejected = spawnSync(process.execPath, [binaries['forge-vercel-release'], 'check', '--cwd', cwd],
-      { cwd, encoding: 'utf8', shell: false, windowsHide: true, timeout: 600_000 });
+      { cwd, encoding: 'utf8', shell: false, windowsHide: true, timeout: commandTimeout });
     const failure = JSON.parse(rejected.stdout);
     if (rejected.status !== 1 || failure.ok || failure.candidateSha !== rejectedSha || failure.error?.code !== 'SLOT_FOREIGN'
       || failure.steps.some(step => step.name === 'install' || step.name.startsWith('check:')) || (await readdir(foreign)).length)

@@ -3,9 +3,12 @@ import { spawnSync } from 'node:child_process';
 import { appendFile, readFile, readdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
-function run(cwd, args, input) {
-  const result = spawnSync('git', args, { cwd, input, shell: false, encoding: 'utf8', windowsHide: true });
-  if (result.status !== 0) throw result.error ?? new Error(result.stderr);
+function run(cwd, args, input, timeout) {
+  const result = spawnSync('git', args, { cwd, input, timeout, shell: false, encoding: 'utf8', windowsHide: true });
+  if (result.status !== 0) {
+    if (timeout === undefined) throw result.error ?? new Error(result.stderr);
+    throw new Error(`git failed: ${result.error?.message ?? ''}\n${result.stdout}\n${result.stderr}`, { cause: result.error });
+  }
   return result.stdout.trim();
 }
 
@@ -15,10 +18,11 @@ const data = bytes => Buffer.concat([line(`data ${bytes.length}`), bytes, line('
 
 // 只批量准备夹具的固定历史；后续被测 commit/push 仍执行原真实 Git 命令。
 export async function prepareFixtureGitHistory(root, cwd, remote, candidateFiles = { 'source.txt': 'candidate\n' },
-  author = { name: 'Fixture', email: 'fixture@example.invalid' }) {
-  git(root, 'init', '--bare', remote); git(root, 'init', '-b', 'dev', cwd);
-  await appendFile(resolve(cwd, '.git/config'), `\n[user]\n\tname = ${author.name}\n\temail = ${author.email}\n[remote "origin"]\n\turl = ${JSON.stringify(remote)}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n`);
-  const identity = `committer ${author.name} <${author.email}> ${Math.floor(Date.now() / 1000)} +0000`;
+  { name = 'Fixture', email = 'fixture@example.invalid', timeout } = {}) {
+  const gitForHistory = (directory, args, input) => run(directory, args, input, timeout);
+  gitForHistory(root, ['init', '--bare', remote]); gitForHistory(root, ['init', '-b', 'dev', cwd]);
+  await appendFile(resolve(cwd, '.git/config'), `\n[user]\n\tname = ${name}\n\temail = ${email}\n[remote "origin"]\n\turl = ${JSON.stringify(remote)}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n`);
+  const identity = `committer ${name} <${email}> ${Math.floor(Date.now() / 1000)} +0000`;
   const initial = [line('commit refs/heads/dev'), line('mark :1'), line(identity), data(Buffer.from('initial\n'))];
   for (const file of (await readdir(cwd, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
     if (file.name === '.git') continue;
@@ -35,16 +39,16 @@ export async function prepareFixtureGitHistory(root, cwd, remote, candidateFiles
   candidate.push(line(''));
   // 保留小 pack，避免 fast-import 内部再次启动 unpack-objects；不写入本地或全局配置。
   const importArgs = ['-c', 'fastimport.unpackLimit=0', 'fast-import', '--quiet', '--done'];
-  const marks = run(cwd, importArgs, Buffer.concat([firstCommit, ...candidate,
+  const marks = gitForHistory(cwd, importArgs, Buffer.concat([firstCommit, ...candidate,
     line('reset refs/remotes/origin/dev'), line('from :1'), line(''),
     line('reset refs/remotes/origin/main'), line('from :1'), line(''),
     line('get-mark :1'), line('get-mark :2'), line('done')])).split(/\r?\n/u);
-  const remoteInitial = run(remote, importArgs, Buffer.concat([firstCommit,
+  const remoteInitial = gitForHistory(remote, importArgs, Buffer.concat([firstCommit,
     line('reset refs/heads/main'), line('from :1'), line(''), line('get-mark :1'), line('done')]));
   const [initialSha, sha] = marks;
   if (marks.length !== 2 || !initialSha || !sha || !/^[a-f0-9]{40}$/u.test(initialSha)
     || !/^[a-f0-9]{40}$/u.test(sha) || initialSha === sha || remoteInitial !== initialSha) throw new Error('managed fixture commit mismatch');
   await Promise.all(Object.entries(candidateFiles).map(([name, content]) => writeFile(resolve(cwd, name), content)));
-  git(cwd, 'read-tree', 'HEAD');
+  gitForHistory(cwd, ['read-tree', 'HEAD']);
   return { initial: initialSha, sha };
 }

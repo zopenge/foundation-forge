@@ -4,7 +4,7 @@ import { afterEach, vi } from 'vitest';
 import type { ReleaseConfig, ReleaseTransport } from '../../src/contracts.js';
 
 const boundary = vi.hoisted(() => ({ counter: '', mode: 'ok' }));
-// 创建部署使用受控 Node 子进程。Git、槽位、锁、事务及关闭协议真实运行；指定的 Windows 夹具可复用同一状态的只读 Git 查询。
+// 创建部署使用受控 Node 子进程。Git、槽位、锁、事务及关闭协议真实运行；指定夹具可复用同一状态的只读 Git 查询。
 vi.mock('../../src/node/execution.js', async importOriginal => {
   const original = await importOriginal<typeof import('../../src/node/execution.js')>();
   return { ...original, vercelInvocation: vi.fn((args: readonly string[]) => {

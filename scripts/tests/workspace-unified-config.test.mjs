@@ -27,12 +27,18 @@ test('one workspace project shares transforms and retains every package root and
 
 test('only explicit CI shard mode discovers package-owned scheduling hints', async () => {
   const hinted = [{ ...packages[0], verification: { coverageWorkers: 8,
-    coverageShardWeights: { 'tests/heavy.test.ts': 900 } } }, packages[1]];
-  const normal = await create({ ...options, packages: hinted, env: {} });
+    coverageShardWeights: { 'tests/heavy.test.ts': 900, 'tests/default.test.ts': 300 },
+    windowsCoverageShardWeights: { 'tests/heavy.test.ts': 700 } } }, packages[1]];
+  const normal = await create({ ...options, packages: hinted, platform: 'win32', env: {} });
   assert.equal(normal.test.sequence, undefined);
-  const sharded = await create({ ...options, packages: hinted, env: { FORGE_CHECK_COVERAGE_SHARD: '1' } });
-  assert.equal(typeof sharded.test.sequence.sequencer, 'function');
-  assert.deepEqual(sharded.test.provide.forgeCoverageShardWeights, { [resolve(packages[0].packageRoot, 'tests/heavy.test.ts')]: 900 });
+  const env = { FORGE_CHECK_COVERAGE_SHARD: '1' };
+  const linux = await create({ ...options, packages: hinted, platform: 'linux', env });
+  const windows = await create({ ...options, packages: hinted, platform: 'win32', env });
+  const heavy = resolve(packages[0].packageRoot, 'tests/heavy.test.ts');
+  const defaultWeight = resolve(packages[0].packageRoot, 'tests/default.test.ts');
+  assert.equal(typeof linux.test.sequence.sequencer, 'function');
+  assert.deepEqual(linux.test.provide.forgeCoverageShardWeights, { [heavy]: 900, [defaultWeight]: 300 });
+  assert.deepEqual(windows.test.provide.forgeCoverageShardWeights, { [heavy]: 700, [defaultWeight]: 300 });
 });
 
 test('explicit fast full ordering uses the same package-owned hints without enabling a shard', async () => {

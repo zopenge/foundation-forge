@@ -10,6 +10,7 @@ const build = 'const f=require("node:fs");f.mkdirSync(".vercel/output/static",{r
 
 async function prebuiltFixture() {
   const fixture = await managedFixture();
+  if (process.platform !== 'win32' && process.platform !== 'linux') return fixture;
   const restore = installReadQueryComponentExecution(Execution, {
     fixtureManagementRoot: fixture.cwd, managementOnly: true, reuseSourceIdentity: true,
   });

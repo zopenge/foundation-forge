@@ -17,7 +17,7 @@
 
 未分片的四槽覆盖率批次和八槽快入口复用包内 `coverageShardWeights` 提示，优先执行耗时长的文件，避免冷缓存按文件大小排序时把小文件中的长场景排到末尾。它只调整完整文件集合的顺序，不启用 CI 分片、不减少用例；没有提示的文件保留原排序，缺失、重复或非法提示仍失败。其他 worker 档位及 CI 分片沿用各自原有排序策略。
 
-四槽消费者验证可通过包内 `consumerSmokePriority` 为已有 smoke 声明正整数优先级。较高优先级先进入同一消费者队列，导入检查和所有 smoke 继续使用原 worker 预算。运行日志的 `test-worker-timing` 使用预算队列的单调计时和 `process.json` 的任务墙钟分别记录等待和执行。
+四槽消费者验证可通过包内 `consumerSmokePriority` 为已有 smoke 声明正整数优先级。较高优先级先进入同一消费者队列，导入检查和所有 smoke 继续使用原 worker 预算。经预算队列启动并正常排空的任务会输出 `test-worker-timing`，以单调计时记录排队，以 `process.json` 的墙钟记录执行。直接使用已分配槽位的任务和出错的任务继续记录现有进程日志。
 
 quick 复用 `selectCheckMode` 的传递影响选择。脚本快速回归按 `scripts/tests/quick-*.test.mjs` 约定发现；改动的独立脚本测试也运行。包默认运行其全部测试，可在本包 `package.verify.json` 声明明确 `quickTests` 列表；release-vercel 的快速集合为 config、git、retirement-cli 三个文件，其余真实发布/恢复集成验收留在 full。修改未入选集成测试、共享 helper、清单/配置、检查工具链、删除输入、未知路径、全部包受影响、环境或依赖产物不能核实时，quick 以 `FULL_CHECK_REQUIRED` 拒绝，不自动缩小范围或暗中启动长全量。冷缓存同样要求先运行 full。选中拥有 `test-process-scope.mjs` 约定适配器的监督运行时包时，也要求 full，避免 quick 构建期间替换其监督实现。
 
@@ -98,6 +98,8 @@ Vitest调度编号可能在旧worker退出前复用，因此真实fork槽持有�
 两个操作系统分别通过 `pnpm check:ci --gates` 执行一次完整构建、静态检查、真实 tarball、安装和消费者验证。Linux 公共门禁也执行完整脚本测试。覆盖率分片从干净 checkout 安装依赖，取得本平台构建后调用 `pnpm check:ci --coverage-shard <index/count>`。Windows 四片的普通覆盖率每台最多四个 worker，Linux 两片每台最多两个 worker。Windows 分片将包内声明的原生进程测试放到同一分片的串行项目，在普通测试排空后由一个 worker 执行。两个平台的公共门禁与覆盖率汇总各以一个 worker 执行。根上下文审计实际 worker 预算。公共门禁与覆盖率分片均不产生 full 收据。旧 `--shard` 保留包含公共门禁的行为，供已有调用使用。用例、断言、隔离、取消、超时及原生关闭规则均不减少。
 
 Windows 公共门禁在包构建和干净消费者安装结束后，依次执行 lint、类型及循环依赖检查，同时执行消费者验收。Windows 的脚本测试按 `script-tests.verify.json` 分配给覆盖率作业，各自在覆盖率测试结束后按一组逐文件隔离执行。整个分片通过后才写入脚本测试与覆盖率收据。Windows 多 worker 分片将串行文件按其独占的容量折算权重，同组优先调度已知的长用例。更新 `coverageShardWeights` 时使用可比较的 CI 文件耗时，核对两个平台的最慢分片；汇总独立核验两类测试文件各自的完整并集。
+
+Windows 分片可通过包内 `windowsCoverageShardWeights` 覆盖个别文件的通用权重。根据对应平台的同条件计时校准权重，保持分片合并的测试集合验证。
 
 真实进程集成测试须分别设置操作期限、测试正文和收尾预算。Windows 身份命令保留七秒操作期限。原生身份比对先用独立的真实 PowerShell 进程加载进程 API 并确认关闭，准备限十秒，随后启动新的真实命令做比对，测试正文限二十五秒。CIM 终止用例的首次真实进程查询限二十五秒，后续身份复核、终止与再次读取共用十五秒，外层正文限四十五秒。其他 Windows 身份命令正文为十五秒。真实 Git 集成用例为十五秒，Windows owned scope 的启动和终止各保留十秒，正文为二十五秒，自有资源收尾为十五秒。外层余量覆盖冷启动、调度及实际关闭，不改变生产期限、断言或纯单测默认值。调整预算必须先保留失败阶段证据，再用真实进程回归验证，不能靠重复重跑掩盖问题。
 
