@@ -44,6 +44,8 @@ export async function createUnifiedVitestBudgetConfig({ packages, repositoryRoot
   const fullOrder = env.FORGE_CHECK_COVERAGE_FULL_ORDER === '1';
   const sequencer = shardMode || fullOrder ? (await import('./vitest-shard-sequencer.mjs')).default : undefined;
   const windowsShard = shardMode && platform === 'win32';
+  const extraWork = windowsShard && env.FORGE_CI_WINDOWS_REMAINDER_WEIGHT !== undefined
+    ? { index: Number(env.FORGE_CI_WINDOWS_MERGE_INDEX), weight: Number(env.FORGE_CI_WINDOWS_REMAINDER_WEIGHT) } : undefined;
   const weights = Object.fromEntries(packages.flatMap(({ packageRoot, verification }) => Object.entries({
     ...verification?.coverageShardWeights,
     ...(windowsShard ? verification?.windowsCoverageShardWeights : undefined),
@@ -53,6 +55,7 @@ export async function createUnifiedVitestBudgetConfig({ packages, repositoryRoot
   const provide = { forgePackageSettings: settings, ...(shardMode || fullOrder ? { forgeCoverageShardWeights: weights } : {}),
     ...(windowsShard && workers > 1 ? { forgeCoverageShardOrder: true,
       forgeCoverageExclusiveProject: serialProject, forgeCoverageShardWorkers: workers } : {}),
+    ...(extraWork ? { forgeCoverageShardExtraWork: extraWork } : {}),
     ...(fullOrder ? { forgeCoverageFullOrder: true } : {}) };
   const shared = { pool: createHiddenVitestPool({ workers, exclusiveProject: serialProject }), isolate: true, bail: 1, provide,
     setupFiles: [fileURLToPath(new URL('./vitest-package-setup.mjs', import.meta.url))] };

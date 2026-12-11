@@ -52,6 +52,17 @@ test('explicit fast full ordering uses the same package-owned hints without enab
   assert.equal(value.test.include.length, 1); assert.equal(value.test.isolate, true); assert.equal(value.test.bail, 1);
 });
 
+test('supplementary consumer work is assigned only in Windows CI coverage shards', async () => {
+  const workflow = { FORGE_CI_WINDOWS_MERGE_INDEX: '3', FORGE_CI_WINDOWS_REMAINDER_WEIGHT: '180' };
+  const env = { ...workflow, FORGE_CHECK_COVERAGE_SHARD: '1' };
+  const windows = await create({ ...options, workers: 4, platform: 'win32', env });
+  assert.deepEqual(windows.test.provide.forgeCoverageShardExtraWork, { index: 3, weight: 180 });
+  const linux = await create({ ...options, platform: 'linux', env });
+  const normal = await create({ ...options, platform: 'win32', env: workflow });
+  assert.equal(linux.test.provide.forgeCoverageShardExtraWork, undefined);
+  assert.equal(normal.test.provide.forgeCoverageShardExtraWork, undefined);
+});
+
 test('Windows local coverage assigns selected files to a single-worker group after parallel tests', async () => {
   const serialFile = 'tests/native.test.ts';
   const configured = [{ ...packages[0], verification: { coverageWorkers: 8, windowsSerialCoverageTests: [serialFile] } }, packages[1]];

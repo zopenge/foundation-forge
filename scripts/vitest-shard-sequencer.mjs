@@ -2,7 +2,7 @@ import { resolve } from 'node:path';
 import { BaseSequencer } from 'vitest/node';
 
 /** 调度提示只决定归属；测试集合和成功门禁仍由完整合并独立核对。 */
-export function balanceCoverageShards(files, weights, count, { exclusiveProject, workers = 1 } = {}) {
+export function balanceCoverageShards(files, weights, count, { exclusiveProject, workers = 1, extraWork } = {}) {
   if (!Number.isSafeInteger(count) || count < 2 || count > 8 || files.length < count) throw new Error('CI_SHARD_ARGUMENT');
   const paths = files.map(value => resolve(value.moduleId)), known = new Set(paths);
   if (known.size !== paths.length) throw new Error('CI_SHARD_SPEC_DUPLICATE');
@@ -14,6 +14,15 @@ export function balanceCoverageShards(files, weights, count, { exclusiveProject,
     * (exclusiveProject && spec.project?.name === exclusiveProject ? workers : 1) }))
     .sort((a, b) => b.weight - a.weight || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const parts = Array.from({ length: count }, () => ({ weight: 0, files: [] }));
+  if (extraWork !== undefined) {
+    const { index, weight } = extraWork;
+    if (!Number.isSafeInteger(index) || index < 1 || index > count
+      || !Number.isFinite(weight) || weight <= 0 || weight > 86_400) throw new Error('CI_SHARD_EXTRA_WORK');
+    // 最轻的文件保证即使剩余工作偏重，汇总分片也会产出自己的覆盖率。
+    const lightest = ordered.pop(), part = parts[index - 1];
+    part.files.push(lightest.spec);
+    part.weight = weight + lightest.weight;
+  }
   for (const row of ordered) {
     let target = 0;
     for (let index = 1; index < count; index++) if (parts[index].weight < parts[target].weight) target = index;
@@ -38,9 +47,9 @@ export default class CoverageShardSequencer extends BaseSequencer {
   }
   async shard(files) {
     const { index, count } = this.ctx.config.shard;
-    const { forgeCoverageShardWeights, forgeCoverageExclusiveProject, forgeCoverageShardWorkers } = this.ctx.config.provide;
+    const { forgeCoverageShardWeights, forgeCoverageExclusiveProject, forgeCoverageShardWorkers, forgeCoverageShardExtraWork } = this.ctx.config.provide;
     return balanceCoverageShards(files, forgeCoverageShardWeights ?? {}, count, {
-      exclusiveProject: forgeCoverageExclusiveProject, workers: forgeCoverageShardWorkers,
+      exclusiveProject: forgeCoverageExclusiveProject, workers: forgeCoverageShardWorkers, extraWork: forgeCoverageShardExtraWork,
     })[index - 1];
   }
 }
