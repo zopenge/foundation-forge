@@ -178,6 +178,16 @@ jobs:
           pattern: windows-2025-coverage-*
           merge-multiple: true
           path: tmp/ci-merge-shards
+      - name: Include current Windows coverage part
+        if: matrix.shard == fromJSON(env.FORGE_CI_WINDOWS_MERGE_INDEX)
+        shell: pwsh
+        run: |
+          $part = 'part-{0}-attempt-{1}' -f $env:FORGE_CI_WINDOWS_MERGE_INDEX, $env:GITHUB_RUN_ATTEMPT
+          $destination = Join-Path 'tmp/ci-merge-shards' $part
+          if (-not (Test-Path -LiteralPath $destination)) {
+            $source = Join-Path 'tmp/ci-shards' $part
+            Copy-Item -LiteralPath $source -Destination $destination -Recurse -ErrorAction Stop
+          }
       - name: Merge Windows coverage
         if: matrix.shard == fromJSON(env.FORGE_CI_WINDOWS_MERGE_INDEX)
         run: pnpm check:ci --merge tmp/ci-merge-shards
