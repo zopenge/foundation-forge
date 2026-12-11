@@ -7,8 +7,12 @@ import { parseCoverageShard } from './ci-coverage-shards.mjs';
 const mergeStepName = 'Merge Windows coverage';
 const linuxBuildJob = 'ubuntu-24.04 / Node.js 24 / shared coverage build';
 const linuxBuildUpload = 'Upload prepared coverage build';
+const windowsGates = 'windows-2025 / Node.js 24 / common gates';
 const jobName = index => `windows-2025 / Node.js 24 / shard ${index}`;
 const positiveInteger = value => Number.isSafeInteger(value) && value > 0;
+const windowsCoverageNames = count => Array.from({ length: count }, (_, offset) => jobName(offset + 1));
+const completedStep = (job, name) => job.steps?.some(step => step.name === name
+  && step.status === 'completed' && step.conclusion === 'success');
 
 function latestJobs(run, jobs, names) {
   const latest = new Map();
@@ -27,13 +31,25 @@ function latestJobs(run, jobs, names) {
 export function inspectLinuxCoverageBuild(run, jobs) {
   const [build] = latestJobs(run, jobs, [linuxBuildJob]);
   if (build?.status !== 'completed') return undefined;
-  if (build.conclusion !== 'success' || !build.steps?.some(step => step.name === linuxBuildUpload
-    && step.status === 'completed' && step.conclusion === 'success')) throw new Error('CI_LINUX_BUILD_FAILED');
+  if (build.conclusion !== 'success' || !completedStep(build, linuxBuildUpload)) throw new Error('CI_LINUX_BUILD_FAILED');
   return build.run_attempt;
 }
 
+export function requireLatestLinuxBuildForWindows(run, jobs) {
+  const attempt = inspectLinuxCoverageBuild(run, jobs);
+  if (!attempt) throw new Error('CI_LINUX_BUILD_FAILED');
+  const names = [windowsGates, ...windowsCoverageNames(run.count)];
+  const steps = latestJobs(run, jobs, names);
+  for (const [index, job] of steps.entries()) {
+    if (job?.status !== 'completed' || job.conclusion !== 'success'
+      || !completedStep(job, `Download prepared Linux build (attempt ${attempt})`)) {
+      throw new Error(`CI_WINDOWS_BUILD_REQUIRED: ${names[index]} must verify Linux build attempt ${attempt}`);
+    }
+  }
+}
+
 export function inspectWindowsCoverageJobs(run, jobs, verifyMerge = false) {
-  const names = Array.from({ length: run.count }, (_, offset) => jobName(offset + 1));
+  const names = windowsCoverageNames(run.count);
   const ordered = latestJobs(run, jobs, names);
   const merger = ordered[run.index - 1];
   const siblings = verifyMerge ? ordered : ordered.filter((_, offset) => offset !== run.index - 1);
@@ -43,7 +59,7 @@ export function inspectWindowsCoverageJobs(run, jobs, verifyMerge = false) {
   if (!merger || siblings.some(job => job?.status !== 'completed')) return undefined;
   if (verifyMerge) {
     if (ordered.some(job => job.run_attempt > merger.run_attempt)
-      || !merger.steps?.some(step => step.name === mergeStepName && step.status === 'completed' && step.conclusion === 'success')) {
+      || !completedStep(merger, mergeStepName)) {
       throw new Error('CI_WINDOWS_MERGE_REQUIRED: rerun the Windows shard that merges coverage');
     }
   } else if (merger.run_attempt !== run.attempt || merger.status !== 'in_progress') {
@@ -90,6 +106,7 @@ async function runCommand([mode, shard], env) {
     } else {
       const attempts = inspectWindowsCoverageJobs(run, jobs, mode === 'verify');
       if (attempts) {
+        if (mode === 'verify') requireLatestLinuxBuildForWindows(run, jobs);
         if (mode === 'wait') await appendFile(env.GITHUB_OUTPUT, `attempts=${attempts.join(',')}\n`);
         process.stdout.write(`Windows coverage ${mode}: shard attempts ${attempts.join(', ')}.\n`);
         return;

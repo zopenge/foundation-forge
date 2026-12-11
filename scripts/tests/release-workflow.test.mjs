@@ -337,6 +337,7 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
   assert.equal(prepared?.run, 'node scripts/ci-windows-coverage.mjs wait-build');
   assert.deepEqual(prepared.env, { GH_TOKEN: '${{ github.token }}' });
   assert.equal(preparedDownload.with.name, 'ubuntu-24.04-ci-build-${{ steps.prepared-build.outputs.attempt }}');
+  assert.equal(preparedDownload.name, 'Download prepared Linux build (attempt ${{ steps.prepared-build.outputs.attempt }})');
   assert.deepEqual(restoreWindows.env, { FORGE_CI_LINUX_BUILD_ATTEMPT: '${{ steps.prepared-build.outputs.attempt }}' });
   assert.ok(windows.steps.indexOf(prepared) < windows.steps.indexOf(preparedDownload));
   assert.ok(windows.steps.indexOf(preparedDownload) < windows.steps.indexOf(restoreWindows));
@@ -387,6 +388,7 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
   assert.equal(windowsGate?.if, "matrix.os == 'windows-2025'");
   assert.deepEqual(windowsGate.env, { ...restoreWindows.env, FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1', FORGE_CI_WINDOWS_CORE_CONSUMERS: '1' });
   assert.equal(gateBuild.with.name, preparedDownload.with.name);
+  assert.equal(gateBuild.name, preparedDownload.name);
   assert.ok(gates.steps.indexOf(gateBuild) < gates.steps.indexOf(windowsGate));
   const merge = workflow.jobs.merge;
   assert.deepEqual(merge.needs, ['verify']);

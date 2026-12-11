@@ -4,9 +4,11 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { ReleaseError } from '../src/node/errors.js';
 import type { ManagedSession } from '../src/node/managed-session-contracts.js';
 import { prepareEnvironment } from '../src/node/managed-checkout.js';
+import { Execution } from '../src/node/execution.js';
 import { git, managedFixture } from './helpers/managed-fixture.js';
 import { managedRuns } from './helpers/managed-runs.js';
 import { commandComponentSession } from './helpers/component-session.js';
+import { installReadQueryComponentExecution } from './helpers/component-command-runtime.mjs';
 
 // 只验证 checkout/入口复用。安装前以明确错误停止，不把组件测试当成完整 check 成功。
 // Git 和 slot 文件/锁仍真实；受管进程授权/持久化由 managed-process、terminal 及完整端到端保留验证。
@@ -19,8 +21,20 @@ vi.mock('../src/node/managed-checkout.js', async importOriginal => {
 
 const fixtures: Awaited<ReturnType<typeof managedFixture>>[] = [];
 const runs = managedRuns();
-afterEach(async () => { await runs.close(); vi.clearAllMocks(); for (const f of fixtures.splice(0)) await f.dispose(); });
-const fixture = async () => { const f = await managedFixture(); fixtures.push(f); return f; };
+let restoreQueries: (() => void) | undefined;
+afterEach(async () => {
+  try { await runs.close(); }
+  finally { restoreQueries?.(); restoreQueries = undefined; }
+  vi.clearAllMocks();
+  for (const f of fixtures.splice(0)) await f.dispose();
+});
+const fixture = async () => {
+  const f = await managedFixture(); fixtures.push(f);
+  restoreQueries = installReadQueryComponentExecution(Execution, {
+    fixtureManagementRoot: f.cwd, managementOnly: true, reuseSourceIdentity: true,
+  });
+  return f;
+};
 async function checkout(f: Awaited<ReturnType<typeof fixture>>) {
   const report = await runs.run({ cwd: f.cwd, command: 'check' });
   expect(report, JSON.stringify(report.error)).toMatchObject({ ok: false, stage: 'checkout',

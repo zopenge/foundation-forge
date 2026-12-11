@@ -70,6 +70,7 @@ describe('managed prebuilt candidate recovery through public entry', () => {
           deployment: { id: 'dpl_candidate' } });
       }
       expect(await readFile(receipt)).toEqual(bytes);
+      expect(value.paths.every(path => !path.startsWith('/v6/deployments'))).toBe(true);
       expect(value.ref('dev')).toBe(value.initial);
       expect(value.ref('main')).toBe(value.initial);
     } else {

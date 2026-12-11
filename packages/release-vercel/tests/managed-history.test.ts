@@ -7,14 +7,25 @@ import { openManagedSlot } from '../src/node/managed-paths.js';
 import { createManagedSession } from '../src/node/managed-process.js';
 import { archiveManagedDisposition, dispositionPath, readManagedDisposition } from '../src/node/managed-disposition.js';
 import { assertManagedRemoteSettled } from '../src/node/managed-remote-state.js';
+import { Execution } from '../src/node/execution.js';
 import { randomUUID } from 'node:crypto';
+import { protocolComponentSlot } from './helpers/component-session.js';
+import { installReadQueryComponentExecution } from './helpers/component-command-runtime.mjs';
 
 const fixtures: Awaited<ReturnType<typeof managedFixture>>[] = [];
-afterEach(async () => { for (const f of fixtures.splice(0)) await f.dispose(); });
+let restoreQueries: (() => void) | undefined;
+afterEach(async () => {
+  restoreQueries?.(); restoreQueries = undefined;
+  for (const f of fixtures.splice(0)) await f.dispose();
+});
 async function fixture() {
   const f = await managedFixture(); fixtures.push(f);
+  restoreQueries = installReadQueryComponentExecution(Execution, {
+    fixtureManagementRoot: f.cwd, managementOnly: true, reuseSourceIdentity: true,
+  });
   const source = await freezeManagedSource(f.cwd, 'release.config.json', f.execution);
-  const old = await openManagedSlot(source, f.execution);
+  // 建立旧归档只需真实锁与原子存储，后续受测准入仍使用完整的当前槽。
+  const old = protocolComponentSlot(await openManagedSlot(source, f.execution));
   await old.store.writeAnchor({ schemaVersion: 2, slotId: old.slotId, slotPath: old.paths.slotRoot, sourceRoot: source.root, configPath: source.configPath });
   const session = await createManagedSession(old, 'publish');
   session.state.status = 'closed'; session.state.effects.developmentPush = 'unknown'; session.state.pendingPush = 'developmentPush';

@@ -52,6 +52,24 @@ test('Windows waits for the latest successful Linux build export', async () => {
   assert.throws(() => inspectLinuxCoverageBuild(run, [producer(2, { head_sha: 'f'.repeat(40) })]), /CI_WINDOWS_JOB_BINDING/u);
 });
 
+test('Complete CI requires Windows evidence from the latest Linux build, even after a partial rerun', async () => {
+  const { requireLatestLinuxBuildForWindows } = await import('../ci-windows-coverage.mjs');
+  const run = { id: '42', revision: binding.commit, attempt: 3, count: 2 };
+  const completed = (name, attempt, step) => ({ name, id: 40 + attempt, run_id: 42, head_sha: run.revision,
+    run_attempt: attempt, status: 'completed', conclusion: 'success',
+    steps: [{ name: step, status: 'completed', conclusion: 'success' }] });
+  const linux = completed('ubuntu-24.04 / Node.js 24 / shared coverage build', 2, 'Upload prepared coverage build');
+  const gates = completed('windows-2025 / Node.js 24 / common gates', 3, 'Download prepared Linux build (attempt 2)');
+  const shard = (index, sourceAttempt) => completed(`windows-2025 / Node.js 24 / shard ${index}`, 3,
+    `Download prepared Linux build (attempt ${sourceAttempt})`);
+  assert.throws(() => requireLatestLinuxBuildForWindows?.(run, [linux, gates, shard(1, 1), shard(2, 2)]),
+    /CI_WINDOWS_BUILD_REQUIRED:.*shard 1/u);
+  const staleGates = completed('windows-2025 / Node.js 24 / common gates', 1, 'Download prepared Linux build (attempt 1)');
+  assert.throws(() => requireLatestLinuxBuildForWindows(run, [linux, staleGates, shard(1, 2), shard(2, 2)]),
+    /CI_WINDOWS_BUILD_REQUIRED:.*common gates/u);
+  assert.doesNotThrow(() => requireLatestLinuxBuildForWindows(run, [linux, gates, shard(1, 2), shard(2, 2)]));
+});
+
 test('CI shard arguments reject omitted, zero, duplicate separators and unbounded shard counts', async () => {
   const { parseCoverageShard } = await import('../ci-coverage-shards.mjs');
   assert.deepEqual(parseCoverageShard('1/2'), { index: 1, count: 2 });

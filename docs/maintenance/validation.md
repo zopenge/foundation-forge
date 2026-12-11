@@ -97,7 +97,7 @@ Vitest调度编号可能在旧worker退出前复用，因此真实fork槽持有�
 
 Linux 公共门禁通过 `pnpm check:ci --gates` 执行完整构建、静态检查、脚本测试和真实 tarball 消费者验证。Windows 公共门禁通过 `pnpm check:ci --gates-from-linux <目录>` 恢复已核对的同次编译产物，并在 Windows 上实际打包、安装和验证消费者。覆盖率分片从干净 checkout 安装依赖，准备构建产物后调用 `pnpm check:ci --coverage-shard <index/count>`。Windows 四片的普通覆盖率每台最多四个 worker，Linux 两片每台最多两个 worker。Windows 分片将包内声明的原生进程测试放到同一分片的串行项目，在普通测试排空后由一个 worker 执行。两个平台的公共门禁与覆盖率汇总各以一个 worker 执行。根上下文审计实际 worker 预算。公共门禁与覆盖率分片均不产生 full 收据。旧 `--shard` 保留包含公共门禁的行为，供已有调用使用。
 
-Windows 公共门禁在包构建和干净消费者安装结束后，依次执行 lint、类型及循环依赖检查，同时执行消费者验收。Windows 的脚本测试按 `script-tests.verify.json` 分配给覆盖率作业，各自在覆盖率测试结束后按一组逐文件隔离执行。整个分片通过后才写入脚本测试与覆盖率收据。Windows 多 worker 分片将串行文件按其独占的容量折算权重，同组优先调度已知的长用例。更新 `coverageShardWeights` 时使用可比较的 CI 文件耗时，核对两个平台的最慢分片；汇总独立核验两类测试文件各自的完整并集。
+Windows 公共门禁在恢复已验证的构建并完成干净消费者安装后，依次执行 lint、类型及循环依赖检查，同时执行消费者验收。Windows 的脚本测试按 `script-tests.verify.json` 分配给覆盖率作业，各自在覆盖率测试结束后使用本片剩余预算，最多两组逐文件隔离执行。整个分片通过后才写入脚本测试与覆盖率收据。Windows 多 worker 分片将串行文件按其独占的容量折算权重，同组优先调度已知的长用例。更新 `coverageShardWeights` 时使用可比较的 CI 文件耗时，核对两个平台的最慢分片；汇总独立核验两类测试文件各自的完整并集。
 
 Windows 分片可通过包内 `windowsCoverageShardWeights` 覆盖个别文件的通用权重。根据对应平台的同条件计时校准权重，保持分片合并的测试集合验证。
 
@@ -119,7 +119,7 @@ Windows CI 从 npm 官方 registry 下载 `package.json` 固定版本的 pnpm �
 
 Linux 覆盖率分片与汇总复用当前 workflow run 中由独立作业编译的构建。Windows 各分片也立即开始准备依赖。公共门禁和普通分片复用同一次运行中 Linux 作业最新成功 attempt 的 TypeScript 编译产物。Windows 汇总分片独立构建并比对两平台产物摘要，然后用 Windows 构建执行原生覆盖率及其余真实 tarball 消费检查。它上传自身收据后等其他分片成功结束，在原工作区完成汇总。
 
-两个平台通过分片收据重新核对源码、构建摘要、精确运行时、worker 审计及 blob 摘要。Linux 恢复构建前核对提交、源码和全部构建摘要，且拒绝覆盖已有的 `dist`。Windows 要求每份收据对应 GitHub 报告的最新成功 attempt。兄弟分片失败时，负责汇总的分片也会失败，可一起重跑失败作业。单独重跑一个已成功的 Windows 分片后，还需重跑负责汇总的分片，`Complete CI` 会检查这个条件。跨 run、未来 attempt、非法或损坏的旧覆盖率候选仍失败。显式本地运行使用独立的 null/null 绑定，不能与托管 run 混用。
+两个平台通过分片收据重新核对源码、构建摘要、精确运行时、worker 审计及 blob 摘要。恢复构建前核对提交、源码和全部构建摘要，且拒绝覆盖已有的 `dist`。Windows 要求每份收据对应 GitHub 报告的最新成功 attempt。兄弟分片失败时，负责汇总的分片也会失败，可一起重跑失败作业。单独重跑一个已成功的 Windows 分片后，还需重跑负责汇总的分片。重新编译 Linux 构建时，`Complete CI` 要求 Windows 公共门禁和各分片都对照新构建。跨 run、未来 attempt、非法或损坏的旧覆盖率候选仍失败。显式本地运行使用独立的 null/null 绑定，不能与托管 run 混用。
 
 人工只重跑一片时，其余片可复用本 run 中绑定完全相同的成功产物；选出的完整并集仍须恰好包含全部当前测试文件，缺片、重复、遗漏及原作业未收尾都失败。真实 Vitest 合并原始覆盖率，核对文件及计数，再沿原覆盖率报告事务发布；不重新执行测试，不把部分成功当完整成功。
 

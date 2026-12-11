@@ -14,7 +14,6 @@ import { discoverPackageTestFiles } from './run-workspace-coverage.mjs';
 import { discoverWorkspacePackageModel } from './workspace-packages.mjs';
 import { createTestRunContext } from './test-run-context.mjs';
 import { testWorkerLimit } from './test-worker-budget.mjs';
-import { verifyLocalPackages } from './package-consumer-runner.mjs';
 
 const repositoryRoot = fileURLToPath(new URL('../', import.meta.url));
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -91,9 +90,10 @@ export async function runCiCheck(args, signal) {
     return;
   }
   if (command.kind === 'gates' || command.kind === 'gates-from-linux') {
-    const verify = command.kind === 'gates-from-linux' ? options => verifyLocalPackages({
-      ...options, prepareBuild: () => restoreBuild(resolve(repositoryRoot, command.directory)),
-    }) : undefined;
+    const verify = command.kind === 'gates-from-linux' ? async options => {
+      const { verifyLocalPackages } = await import('./package-consumer-runner.mjs');
+      return verifyLocalPackages({ ...options, prepareBuild: () => restoreBuild(resolve(repositoryRoot, command.directory)) });
+    } : undefined;
     await runFullCheck({ signal, label: 'check:ci-gates', coverage: false, overlapConsumerStaticChecks: process.platform === 'win32',
       verify,
       ...(distributed ? { scriptTests: false, consumerSmokePartition: 'prioritized' } : {}) });
@@ -105,6 +105,7 @@ export async function runCiCheck(args, signal) {
   }
   if (command.kind === 'windows-consumer-remainder') {
     // 只使用同一分片已构建的产物，仍逐个打包并从干净消费者安装。
+    const { verifyLocalPackages } = await import('./package-consumer-runner.mjs');
     const { assertCurrentCoverageShardBuild } = await import('./ci-coverage-shards.mjs');
     const beforeBuild = await binding(model, before);
     const shard = parseCoverageShard(command.shard), directory = resolve(repositoryRoot, 'tmp/ci-shards');
@@ -141,7 +142,7 @@ export async function runCiCheck(args, signal) {
         if (distributed) {
           signal?.throwIfAborted();
           const files = await selectCiScriptShard(shard);
-          await runScriptTestSuite(context, { files, serial: true });
+          await runScriptTestSuite(context, { files });
           scriptFiles = files.map(repoPath);
         }
       } catch (error) { failures.push(error); }

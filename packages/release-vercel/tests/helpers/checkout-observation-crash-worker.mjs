@@ -9,9 +9,13 @@ import { freezeManagedSource } from '../../dist/node/source.js';
 import { openManagedSlot } from '../../dist/node/managed-paths.js';
 import { createManagedSession } from '../../dist/node/managed-process.js';
 import { assertCheckoutFrozen, prepareCheckout } from '../../dist/node/managed-checkout.js';
+import { Execution } from '../../dist/node/execution.js';
+import { installReadQueryComponentExecution } from './component-command-runtime.mjs';
 
 const [cwd, boundary] = process.argv.slice(2);
 if (!cwd || !['after-query', 'proof-before', 'state-before'].includes(boundary)) throw new Error('fixture boundary required');
+// 仅复用夹具来源的只读查询。发生真实进程退出的 checkout 批次仍执行全部子命令。
+installReadQueryComponentExecution(Execution, { fixtureManagementRoot: cwd, managementOnly: true, reuseSourceIdentity: true });
 const config = validateReleaseConfig(JSON.parse(await readFile(resolve(cwd, 'release.config.json'), 'utf8')));
 const original = createManagedExecution(cwd, config, undefined, []);
 const source = await freezeManagedSource(cwd, 'release.config.json', original);

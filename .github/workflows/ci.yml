@@ -69,7 +69,8 @@ jobs:
         run: node scripts/ci-windows-coverage.mjs wait-build
         env:
           GH_TOKEN: ${{ github.token }}
-      - uses: actions/download-artifact@v8
+      - name: Download prepared Linux build (attempt ${{ steps.prepared-build.outputs.attempt }})
+        uses: actions/download-artifact@v8
         if: matrix.os == 'windows-2025'
         with:
           name: ubuntu-24.04-ci-build-${{ steps.prepared-build.outputs.attempt }}
@@ -177,7 +178,8 @@ jobs:
         run: node scripts/ci-windows-coverage.mjs wait-build
         env:
           GH_TOKEN: ${{ github.token }}
-      - uses: actions/download-artifact@v8
+      - name: Download prepared Linux build (attempt ${{ steps.prepared-build.outputs.attempt }})
+        uses: actions/download-artifact@v8
         with:
           name: ubuntu-24.04-ci-build-${{ steps.prepared-build.outputs.attempt }}
           path: tmp/ci-build
@@ -195,7 +197,7 @@ jobs:
           FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1'
           FORGE_CI_WINDOWS_CORE_COVERAGE: '1'
           # 为原生构建对照、真实消费者检查及汇总预留容量。
-          FORGE_CI_WINDOWS_REMAINDER_WEIGHT: '160'
+          FORGE_CI_WINDOWS_REMAINDER_WEIGHT: '150'
       - run: pnpm check:ci --windows-consumer-remainder ${{ matrix.shard }}/${{ env.FORGE_CI_WINDOWS_SHARDS }}
         if: matrix.shard == fromJSON(env.FORGE_CI_WINDOWS_MERGE_INDEX)
         env:
