@@ -25,12 +25,12 @@ afterEach(async () => {
 // 协议组件仅减少前置回执/状态写入的来源跟踪查询；被测公开恢复入口仍执行真实准入。
 // 来源、remote、anchor 专项显式使用 admission，保留其完整准备边界。
 const fixture = async (boundary: 'protocol' | 'admission' = 'protocol') => {
-  const f = await managedFixture(); fixtures.push(f);
+  const f = await managedFixture(({ config }) => ({ config: { ...config,
+    git: { ...config.git, repository: 'github.com/fixture/repository' } } })); fixtures.push(f);
   const declared = 'https://github.com/fixture/repository.git';
   git(f.cwd, 'config', `url.${f.remote.replaceAll('\\', '/')}.insteadOf`, declared);
-  git(f.cwd, 'remote', 'set-url', 'origin', declared); Object.assign(f.config.git, { repository: 'github.com/fixture/repository' });
-  await writeFile(resolve(f.cwd, 'release.config.json'), JSON.stringify(f.config)); const sha = f.commit();
-  const source = await committedFixtureSource(f, sha), admitted = await openManagedSlot(source, f.execution);
+  git(f.cwd, 'remote', 'set-url', 'origin', declared);
+  const source = await committedFixtureSource(f, f.sha), admitted = await openManagedSlot(source, f.execution);
   const slot = boundary === 'protocol' ? protocolComponentSlot(admitted) : admitted;
   const receipt: ManagedReceipt = { schemaVersion: 2, slotId: slot.slotId, source,
     report: { schemaVersion: 2, command: 'publish', runId: slot.runId, sourceRoot: source.root, configPath: source.configPath,
@@ -76,14 +76,14 @@ it('status uses the historical target without changing metadata or creating a ch
   await expect(readFile(resolve(f.slot.paths.checkoutRoot, 'package.json'))).rejects.toMatchObject({ code: 'ENOENT' });
 });
 it('classifies real Git ancestry without fetching or changing refs', async () => {
-  const f = await fixture();
+  const f = await managedFixture(); fixtures.push(f);
   await writeFile(resolve(f.cwd, 'source.txt'), 'later'); const later = f.commit();
   const fork = git(f.cwd, 'commit-tree', `${f.initial}^{tree}`, '-p', f.initial, '-m', 'fork');
-  expect(await classifyRemoteRef(f.execution, f.source.sha, f.source.sha)).toBe('candidate');
-  expect(await classifyRemoteRef(f.execution, f.source.sha, f.initial)).toBe('before');
-  expect(await classifyRemoteRef(f.execution, f.source.sha, later)).toBe('superseded');
-  expect(await classifyRemoteRef(f.execution, f.source.sha, fork)).toBe('diverged');
-  expect(await classifyRemoteRef(f.execution, f.source.sha, 'f'.repeat(40))).toBe('unknown');
+  expect(await classifyRemoteRef(f.execution, f.sha, f.sha)).toBe('candidate');
+  expect(await classifyRemoteRef(f.execution, f.sha, f.initial)).toBe('before');
+  expect(await classifyRemoteRef(f.execution, f.sha, later)).toBe('superseded');
+  expect(await classifyRemoteRef(f.execution, f.sha, fork)).toBe('diverged');
+  expect(await classifyRemoteRef(f.execution, f.sha, 'f'.repeat(40))).toBe('unknown');
   expect(f.ref('main')).toBe(f.initial);
 });
 it('recovers a retained old lock with real closed-process evidence and a pending install junction', async () => testTasks.run(async () => {

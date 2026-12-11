@@ -2,10 +2,11 @@ import { fixtureWithComponentQueries } from './helpers/prebuilt-publication-fixt
 import { runRelease } from '../src/node.js';
 import { ReleaseError } from '../src/node/errors.js';
 import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 describe('managed prebuilt candidate recovery through public entry', () => {
-  it('observes an accepted promotion with a lost response and never promotes the candidate twice', async () => {
+  it('recovers a lost promotion response and verifies the same publication without rewriting it', async () => {
     const value = await fixtureWithComponentQueries(); value.hooks.promote = () => { throw new ReleaseError('VERCEL_API'); };
     const failed = await runRelease({ command: 'publish', cwd: value.cwd, transport: value.transport });
     let receiptDiagnostic: unknown;
@@ -23,7 +24,17 @@ describe('managed prebuilt candidate recovery through public entry', () => {
     const observed = await runRelease({ command: 'status', cwd: value.cwd, transport: value.transport });
     expect(observed, JSON.stringify(observed.error)).toMatchObject({ ok: true, deployment: { id: 'dpl_candidate' } });
     const resumed = await runRelease({ command: 'publish', cwd: value.cwd, transport: value.transport });
-    expect(resumed, JSON.stringify(resumed.error)).toMatchObject({ ok: true, prebuilt: { deploymentId: 'dpl_candidate', promotionVerified: true } });
+    expect(resumed, JSON.stringify(resumed.error)).toMatchObject({ ok: true, processes: { status: 'closed' },
+      prebuilt: { deploymentId: 'dpl_candidate', promotionVerified: true } });
+    const receiptPath = resolve(value.cwd, 'state/release-slot/latest-publish.json');
+    const before = await readFile(receiptPath);
+    for (const command of ['status', 'verify'] as const) {
+      const verified = await runRelease({ command, cwd: value.cwd, transport: value.transport });
+      expect(verified, JSON.stringify(verified.error)).toMatchObject({ ok: true, candidateSha: value.sha, deployment: { id: 'dpl_candidate' } });
+    }
+    expect(await readFile(receiptPath)).toEqual(before);
     expect(await value.creates()).toBe(1); expect(value.promotions()).toBe(1);
+    expect(value.paths.every(path => !path.startsWith('/v6/deployments'))).toBe(true);
+    expect(value.ref('dev')).toBe(value.initial); expect(value.ref('main')).toBe(value.initial);
   }, 300_000);
 });

@@ -1,8 +1,9 @@
 import { fixtureWithComponentQueries } from './helpers/prebuilt-publication-fixture.js';
+import { windowsCoreReleaseCoverage } from './helpers/full-release-integration.js';
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { expect, it } from 'vitest';
-import type { ReleaseConfig } from '../src/contracts.js';
+import type { ReleaseConfig, ReleaseReport } from '../src/contracts.js';
 import { runRelease } from '../src/node.js';
 import { Execution } from '../src/node/execution.js';
 import { ReleaseError } from '../src/node/errors.js';
@@ -16,8 +17,9 @@ it.runIf(process.platform === 'win32' && process.arch === 'x64')('releases drain
   const configPath = resolve(value.cwd, 'release.config.json'), marker = resolve(value.root, 'acceptance-started.txt');
   const config = JSON.parse(await readFile(configPath, 'utf8')) as ReleaseConfig;
   const writer = 'setInterval(()=>require("node:fs").appendFileSync(process.argv[1],"x"),100)';
-  const parent = `const fs=require('node:fs');const path=process.argv[1];if(fs.existsSync(path)){if(fs.readFileSync(path,'utf8')!=='retried'){fs.writeFileSync(path,'retried');process.exit(17)}process.exit(0)}const child=require('node:child_process').spawn(process.execPath,['-e',${JSON.stringify(writer)},path],{stdio:'ignore',detached:true,windowsHide:true});child.unref();setInterval(()=>{if(fs.existsSync(path))process.exit(1)},100)`;
-  await writeFile(configPath, JSON.stringify({ ...config, acceptance: [...config.acceptance, { command: 'node', args: ['-e', parent, marker] }],
+  const parent = `const fs=require('node:fs');const path=process.argv[1];if(fs.existsSync(path)){if(process.argv[2]==='fail-once'&&fs.readFileSync(path,'utf8')!=='retried'){fs.writeFileSync(path,'retried');process.exit(17)}process.exit(0)}const child=require('node:child_process').spawn(process.execPath,['-e',${JSON.stringify(writer)},path],{stdio:'ignore',detached:true,windowsHide:true});child.unref();setInterval(()=>{if(fs.existsSync(path))process.exit(1)},100)`;
+  const retryMode = windowsCoreReleaseCoverage ? 'resume' : 'fail-once';
+  await writeFile(configPath, JSON.stringify({ ...config, acceptance: [...config.acceptance, { command: 'node', args: ['-e', parent, marker, retryMode] }],
     completion: { idempotent: true, jobs: [{ command: 'node', args: ['-e', 'process.exit(0)'] }] } }));
   const sha = value.commit();
   const failed = await runRelease({ command: 'publish', cwd: value.cwd, transport: value.transport });
@@ -84,25 +86,33 @@ it.runIf(process.platform === 'win32' && process.arch === 'x64')('releases drain
   expect(await value.creates()).toBe(1);
   expect(value.promotions()).toBe(0);
 
-  const retry = await runRelease({ command: 'publish', cwd: value.cwd, transport: value.transport, resumePrebuilt: binding });
-  expect(retry, JSON.stringify(retry.error)).toMatchObject({ ok: false, stage: 'acceptance', processes: { status: 'closed' },
-    error: { code: 'ACCEPTANCE_FAILED' }, prebuilt });
-  if (!retry.runId) throw new Error('closed retry receipt required');
-  const blockedAfterRetry = await runRelease({ command: 'publish', cwd: value.cwd, transport: value.transport });
-  expect(blockedAfterRetry).toMatchObject({ ok: false, error: { code: 'RECOVERY_REQUIRED', details: { reason: 'PREBUILT_ACCEPTANCE_RESUME_REQUIRED' } } });
-  value.hooks.promote = () => { throw new ReleaseError('VERCEL_API', { reason: 'PROMOTION_RESPONSE_LOST' }); };
-  const resumed = await runRelease({ command: 'publish', cwd: value.cwd, transport: value.transport,
-    resumePrebuilt: { ...binding, runId: retry.runId } });
-  expect(resumed, JSON.stringify(resumed.error)).toMatchObject({ ok: false, candidateSha: sha, stage: 'promote',
-    prebuilt: { deploymentId: binding.deploymentId, artifactSha256: binding.artifactSha256, acceptanceVerified: true,
-      promoteEffect: 'unknown', promotionVerified: false }, processes: { status: 'closed' } });
-  expect(resumed.runId).not.toBe(runId);
-  expect(resumed.steps.map(step => step.name)).toEqual(expect.arrayContaining(['acceptance:0', 'acceptance:1']));
-  expect(resumed.steps.map(step => step.name)).not.toContain('prebuilt-create');
-  const verified = await runRelease({ command: 'verify', cwd: value.cwd, sha, retryCompletion: true, transport: value.transport });
+  const resume = (resumePrebuilt: typeof binding) => runRelease({ command: 'publish', cwd: value.cwd, transport: value.transport, resumePrebuilt });
+  let verified: ReleaseReport;
+  if (windowsCoreReleaseCoverage) {
+    verified = await resume(binding);
+  } else {
+    // 完整验收额外叠加再次验收失败和部署应答丢失，继续验证从替换回执恢复。
+    const retry = await resume(binding);
+    expect(retry, JSON.stringify(retry.error)).toMatchObject({ ok: false, stage: 'acceptance', processes: { status: 'closed' },
+      error: { code: 'ACCEPTANCE_FAILED' }, prebuilt });
+    if (!retry.runId) throw new Error('closed retry receipt required');
+    const blockedAfterRetry = await runRelease({ command: 'publish', cwd: value.cwd, transport: value.transport });
+    expect(blockedAfterRetry).toMatchObject({ ok: false, error: { code: 'RECOVERY_REQUIRED', details: { reason: 'PREBUILT_ACCEPTANCE_RESUME_REQUIRED' } } });
+    value.hooks.promote = () => { throw new ReleaseError('VERCEL_API', { reason: 'PROMOTION_RESPONSE_LOST' }); };
+    const resumed = await resume({ ...binding, runId: retry.runId });
+    expect(resumed, JSON.stringify(resumed.error)).toMatchObject({ ok: false, candidateSha: sha, stage: 'promote',
+      prebuilt: { deploymentId: binding.deploymentId, artifactSha256: binding.artifactSha256, acceptanceVerified: true,
+        promoteEffect: 'unknown', promotionVerified: false }, processes: { status: 'closed' } });
+    expect(resumed.runId).not.toBe(runId);
+    expect(resumed.steps.map(step => step.name)).toEqual(expect.arrayContaining(['acceptance:0', 'acceptance:1']));
+    expect(resumed.steps.map(step => step.name)).not.toContain('prebuilt-create');
+    verified = await runRelease({ command: 'verify', cwd: value.cwd, sha, retryCompletion: true, transport: value.transport });
+  }
   expect(verified, JSON.stringify(verified.error)).toMatchObject({ ok: true, deployment: { id: binding.deploymentId },
     prebuilt: { promotionVerified: true, artifactSha256: binding.artifactSha256 }, completion: { status: 'completed' } });
   expect(verified.steps.map(step => step.name)).toEqual(expect.arrayContaining(['acceptance:0', 'acceptance:1', 'completion:0']));
+  expect(verified.steps.map(step => step.name)).not.toContain('prebuilt-create');
+  expect(verified.runId).not.toBe(runId);
   expect(await value.creates()).toBe(1);
   expect(value.promotions()).toBe(1);
   expect(await readFile(archivePath, 'utf8')).toBe(archiveText);

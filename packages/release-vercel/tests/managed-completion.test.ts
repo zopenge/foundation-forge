@@ -1,12 +1,14 @@
 import { boundary, fixture, runRelease } from './helpers/completion-publication-fixture.js';
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { expect, it, vi } from 'vitest';
+import { expect, vi } from 'vitest';
 import { git } from './helpers/managed-fixture.js';
 import { waitForManagedReady } from './helpers/managed-readiness.js';
+import { fullReleaseIntegration } from './helpers/full-release-integration.js';
 
-it('executes completion after exact production proof under the original lock, native scope and protected metadata', async () => {
-  const value = await fixture({ mode: 'wait' });
+fullReleaseIntegration('executes completion after exact production proof under the original lock, native scope and protected metadata', async () => {
+  // checkout 查询的逐条进程证据由专项用例验证；这里保留真实发布、锁与 completion 命令。
+  const value = await fixture({ mode: 'wait' }, 'component');
   vi.stubEnv('FORGE_RELEASE_COMPLETION_CONTEXT', '{"productionUrl":"https://forged.invalid"}');
   vi.stubEnv('FORGE_RELEASE_URL', 'https://forged.invalid');
   vi.stubEnv('FORGE_RELEASE_DEPLOYMENT_ID', 'dpl_forged');

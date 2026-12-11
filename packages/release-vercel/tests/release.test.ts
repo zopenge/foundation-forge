@@ -116,7 +116,7 @@ describe('real Git release gates', () => {
       candidateSha: f.sha, error: failed.error, effects: failed.effects, recovery: failed.recovery });
     expect(Number.isFinite(Date.parse(saved.finishedAt))).toBe(true);
   });
-  it('publishes the fixed SHA and resumes idempotently without another remote update', async () => {
+  it('publishes once, resumes idempotently, and keeps the saved SHA after later commits', async () => {
     const f = await fixture();
     const first = await f.run(); expect(first.ok).toBe(true); expect(first.candidateSha).toBe(f.sha);
     expect(f.ref('dev')).toBe(f.sha); expect(f.ref('main')).toBe(f.sha);
@@ -124,18 +124,15 @@ describe('real Git release gates', () => {
     await writeFile(hooks, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
     const second = await f.run(); expect(second.ok).toBe(true);
     expect(second.effects.developmentPush).toBe('already-current'); expect(second.effects.releasePush).toBe('already-current');
+    await writeFile(resolve(f.cwd, 'later.txt'), 'later'); git(f.cwd, 'add', '.'); git(f.cwd, 'commit', '-m', 'later');
+    expect((await f.run('status')).candidateSha).toBe(f.sha);
+    expect((await f.run('verify')).candidateSha).toBe(f.sha);
   });
   it('status reads the explicit SHA and verify performs independent acceptance', async () => {
     const f = await fixture();
     const status = await f.run('status', { sha: f.sha }); expect(status.ok).toBe(true); expect(status.deployment?.id).toBe('dpl_fixture');
     const verify = await f.run('verify', { sha: f.sha }); expect(verify.ok).toBe(true);
     expect(f.ref('main')).toBe(f.initial);
-  });
-  it('uses the saved publish SHA after later development commits', async () => {
-    const f = await fixture(); expect((await f.run()).ok).toBe(true);
-    await writeFile(resolve(f.cwd, 'later.txt'), 'later'); git(f.cwd, 'add', '.'); git(f.cwd, 'commit', '-m', 'later');
-    expect((await f.run('status')).candidateSha).toBe(f.sha);
-    expect((await f.run('verify')).candidateSha).toBe(f.sha);
   });
   it('records a rejected main push after the development push without rolling back', async () => {
     const f = await fixture();

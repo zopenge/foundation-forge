@@ -10,6 +10,7 @@ import { setImmediate as immediate } from 'node:timers/promises';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { preparePrebuiltRelease, runRelease } from '../src/node.js';
 import type { PrebuiltReleaseState, RunReleaseOptions } from '../src/index.js';
+import type { ManagedState } from '../src/node/managed-state-contracts.js';
 import { Execution } from '../src/node/execution.js';
 import { createPrebuiltTransport, PrebuiltVerification } from '../src/node/prebuilt-vercel.js';
 import { createCandidateMarkerHeaders } from '../src/node/candidate-marker-auth.js';
@@ -144,8 +145,13 @@ it('binds credentials after native candidate observation and shares them through
     expect(request.headers[tokenHeader]).toBeUndefined();
     expect(request.headers.cookie).toBeUndefined();
   }
-  for (const contents of [JSON.stringify(report), await readFile(resolve(value.cwd, 'state/release-slot/latest-publish.json'), 'utf8'),
-    await readFile(resolve(value.cwd, 'state/release-slot/state.json'), 'utf8')]) {
+  const stateText = await readFile(resolve(value.cwd, 'state/release-slot/state.json'), 'utf8');
+  const completion = (JSON.parse(stateText) as ManagedState).processes.find(command => command.name === 'completion:0');
+  expect(completion).toMatchObject({ status: 'closed', terminalSha256: expect.stringMatching(/^[a-f0-9]{64}$/u),
+    closure: { exitCode: 0, ownedScope: { status: 'closed', reason: 'normal', empty: true } } });
+  expect(report.completion?.attempts[0]?.jobs[0]).toMatchObject({ status: 'completed', commandId: completion?.id });
+  expect(report.steps.find(step => step.name === 'completion:0')).toMatchObject({ ok: true, exitCode: 0 });
+  for (const contents of [JSON.stringify(report), await readFile(resolve(value.cwd, 'state/release-slot/latest-publish.json'), 'utf8'), stateText]) {
     expect(contents).not.toContain(token);
     expect(contents).not.toContain(cookie);
   }
