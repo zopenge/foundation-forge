@@ -1,6 +1,6 @@
 {
   "name": "@openge/forge-config-bundle",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Deterministic manifest-backed configuration bundles and explicit Node.js import transactions",
   "type": "module",
   "main": "./dist/index.js",
@@ -47,8 +47,8 @@
     "url": "https://github.com/zopenge/foundation-forge/issues"
   },
   "dependencies": {
-    "@openge/forge-archive-zip": "workspace:0.1.2",
-    "@openge/forge-archive-safety": "workspace:0.1.2",
+    "@openge/forge-archive-zip": "workspace:0.2.0",
+    "@openge/forge-archive-safety": "workspace:0.2.0",
     "@openge/forge-artifact-integrity": "workspace:0.2.0",
     "@openge/forge-deterministic-json": "workspace:0.2.0",
     "@openge/forge-path-safety": "workspace:0.2.0"

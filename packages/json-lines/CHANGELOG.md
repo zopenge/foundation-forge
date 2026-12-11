@@ -1,5 +1,11 @@
 # @openge/forge-json-lines
 
+## 0.1.1
+
+### Patch Changes
+
+- 2a0a8a7: Reject UTF-8 BOMs outside JSON values with `INVALID_JSON` and preserve U+FEFF inside JSON strings.
+
 ## 0.1.0
 
 ### Minor Changes
