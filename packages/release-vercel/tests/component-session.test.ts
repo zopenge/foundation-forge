@@ -3,6 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { Execution } from '../src/node/execution.js';
 import { freezeManagedSource } from '../src/node/source.js';
+import { gitBlob } from '../src/node/git-stream.js';
 import { assertManagementUntracked, openManagedSlot } from '../src/node/managed-paths.js';
 import { createManagedSession } from '../src/node/managed-process.js';
 import { git, managedFixture } from './helpers/managed-fixture.js';
@@ -137,4 +138,25 @@ it('reuses only explicitly scoped source identity reads until real fixture Git m
     restore?.(); vi.restoreAllMocks();
     await Promise.all([f.dispose(), other?.dispose()]);
   }
+});
+
+it('reuses exact fixture blob bytes and reads Git again when a replacement ref appears', async () => {
+  const f = await managedFixture();
+  let restore: (() => void) | undefined;
+  try {
+    const candidate = git(f.cwd, 'rev-parse', 'HEAD:source.txt');
+    const initial = git(f.cwd, 'rev-parse', 'HEAD^:source.txt');
+    const stream = vi.spyOn(Execution.prototype, 'streamGit');
+    restore = installReadQueryComponentExecution(Execution, {
+      fixtureManagementRoot: f.cwd, managementOnly: true, reuseSourceIdentity: true,
+    });
+    for (const oid of [candidate, initial, candidate, initial]) {
+      expect((await gitBlob(f.execution, oid)).toString('utf8')).toBe(oid === candidate ? 'candidate\n' : 'initial\n');
+    }
+    expect(stream).toHaveBeenCalledTimes(2);
+
+    git(f.cwd, 'replace', candidate, initial);
+    expect((await gitBlob(f.execution, candidate)).toString('utf8')).toBe('initial\n');
+    expect(stream).toHaveBeenCalledTimes(3);
+  } finally { restore?.(); vi.restoreAllMocks(); await f.dispose(); }
 });
