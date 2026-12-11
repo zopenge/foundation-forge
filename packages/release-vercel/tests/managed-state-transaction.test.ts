@@ -5,9 +5,16 @@ import { promisify } from 'node:util';
 import { afterEach, expect, it } from 'vitest';
 import { managedFixture } from './helpers/managed-fixture.js';
 import { managedRuns } from './helpers/managed-runs.js';
+import { Execution } from '../src/node/execution.js';
+import { installReadQueryComponentExecution } from './helpers/component-command-runtime.mjs';
 
 const fixtures: Awaited<ReturnType<typeof managedFixture>>[] = [], runs = managedRuns();
-afterEach(async () => { await runs.close(); for (const f of fixtures.splice(0)) await f.dispose(); });
+let restoreQueries: (() => void) | undefined;
+afterEach(async () => {
+  try { await runs.close(); }
+  finally { restoreQueries?.(); restoreQueries = undefined; }
+  for (const f of fixtures.splice(0)) await f.dispose();
+});
 async function interrupted(phase: 'before' | 'after', stage: 'closure' | 'later') {
   const f = await managedFixture(); fixtures.push(f);
   const worker = resolve(import.meta.dirname, 'helpers/state-transaction-worker.mjs');
@@ -16,6 +23,9 @@ async function interrupted(phase: 'before' | 'after', stage: 'closure' | 'later'
   const slot = resolve(f.cwd, 'state/release-slot'), statePath = resolve(slot, 'state.json');
   expect(await readFile(resolve(slot, 'checkout/crash-boundary'), 'utf8')).toBe(`${phase}:${stage}`);
   const original = await readFile(statePath, 'utf8');
+  restoreQueries = installReadQueryComponentExecution(Execution, {
+    fixtureManagementRoot: f.cwd, managementOnly: true, reuseSourceIdentity: true,
+  });
   return { ...f, slot, statePath, original, state: JSON.parse(original) };
 }
 

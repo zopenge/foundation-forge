@@ -4,24 +4,27 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseCoverageShard } from './ci-coverage-shards.mjs';
 
-const mergeStepName = 'Merge Windows coverage';
+const windowsMergeStep = 'Merge Windows coverage';
+const linuxMergeStep = 'Merge Linux coverage';
 const linuxBuildJob = 'ubuntu-24.04 / Node.js 24 / shared coverage build';
 const linuxBuildUpload = 'Upload prepared coverage build';
 const windowsGates = 'windows-2025 / Node.js 24 / common gates';
 const jobName = index => `windows-2025 / Node.js 24 / shard ${index}`;
+const linuxJobName = index => `ubuntu-24.04 / Node.js 24 / shard ${index}`;
 const positiveInteger = value => Number.isSafeInteger(value) && value > 0;
 const windowsCoverageNames = count => Array.from({ length: count }, (_, offset) => jobName(offset + 1));
+const linuxCoverageNames = count => Array.from({ length: count }, (_, offset) => linuxJobName(offset + 1));
 const completedStep = (job, name) => job.steps?.some(step => step.name === name
   && step.status === 'completed' && step.conclusion === 'success');
 
-function latestJobs(run, jobs, names) {
+function latestJobs(run, jobs, names, prefix = 'CI_WINDOWS') {
   const latest = new Map();
   for (const job of jobs) {
     if (!names.includes(job.name)) continue;
     if (String(job.run_id) !== run.id || job.head_sha !== run.revision || !positiveInteger(job.id)
-      || !positiveInteger(job.run_attempt) || job.run_attempt > run.attempt) throw new Error('CI_WINDOWS_JOB_BINDING');
+      || !positiveInteger(job.run_attempt) || job.run_attempt > run.attempt) throw new Error(`${prefix}_JOB_BINDING`);
     const previous = latest.get(job.name);
-    if (previous?.run_attempt === job.run_attempt) throw new Error('CI_WINDOWS_JOB_BINDING');
+    if (previous?.run_attempt === job.run_attempt) throw new Error(`${prefix}_JOB_BINDING`);
     if (!previous || job.run_attempt > previous.run_attempt) latest.set(job.name, job);
   }
 
@@ -49,21 +52,28 @@ export function requireLatestLinuxBuildForWindows(run, jobs) {
 }
 
 export function inspectWindowsCoverageJobs(run, jobs, verifyMerge = false) {
-  const names = windowsCoverageNames(run.count);
-  const ordered = latestJobs(run, jobs, names);
+  return inspectCoverageJobs(run, jobs, windowsCoverageNames(run.count), windowsMergeStep, 'CI_WINDOWS', verifyMerge);
+}
+
+export function inspectLinuxCoverageJobs(run, jobs, verifyMerge = false) {
+  return inspectCoverageJobs(run, jobs, linuxCoverageNames(run.count), linuxMergeStep, 'CI_LINUX', verifyMerge);
+}
+
+function inspectCoverageJobs(run, jobs, names, mergeStep, prefix, verifyMerge) {
+  const ordered = latestJobs(run, jobs, names, prefix);
   const merger = ordered[run.index - 1];
   const siblings = verifyMerge ? ordered : ordered.filter((_, offset) => offset !== run.index - 1);
   for (const job of siblings.filter(row => row?.status === 'completed')) {
-    if (job.conclusion !== 'success') throw new Error(`CI_WINDOWS_SHARD_FAILED: ${job.name}`);
+    if (job.conclusion !== 'success') throw new Error(`${prefix}_SHARD_FAILED: ${job.name}`);
   }
   if (!merger || siblings.some(job => job?.status !== 'completed')) return undefined;
   if (verifyMerge) {
     if (ordered.some(job => job.run_attempt > merger.run_attempt)
-      || !completedStep(merger, mergeStepName)) {
-      throw new Error('CI_WINDOWS_MERGE_REQUIRED: rerun the Windows shard that merges coverage');
+      || !completedStep(merger, mergeStep)) {
+      throw new Error(`${prefix}_MERGE_REQUIRED: rerun the shard that merges coverage`);
     }
   } else if (merger.run_attempt !== run.attempt || merger.status !== 'in_progress') {
-    throw new Error('CI_WINDOWS_JOB_BINDING');
+    throw new Error(`${prefix}_JOB_BINDING`);
   }
   return ordered.map(job => job.run_attempt);
 }
@@ -85,14 +95,16 @@ async function readJobs(run, repository, token, deadline) {
   return jobs;
 }
 
-async function runCommand([mode, shard], env) {
+async function runCommand([mode, shard, linuxShard], env) {
   const { GITHUB_REPOSITORY: repository, GITHUB_RUN_ID: id, GITHUB_SHA: revision, GH_TOKEN: token } = env;
   const attempt = Number(env.GITHUB_RUN_ATTEMPT);
-  if (!['wait', 'verify', 'wait-build'].includes(mode) || !/^[\w.-]+\/[\w.-]+$/u.test(repository ?? '')
+  if (!['wait', 'verify', 'wait-build', 'wait-linux'].includes(mode) || !/^[\w.-]+\/[\w.-]+$/u.test(repository ?? '')
     || !/^[1-9]\d*$/u.test(id ?? '') || !/^[a-f0-9]{40}$/u.test(revision ?? '')
     || !positiveInteger(attempt) || !token || (mode !== 'verify' && !env.GITHUB_OUTPUT)) throw new Error('CI_WINDOWS_JOB_INPUT');
   const waitBuild = mode === 'wait-build';
   const run = { id, revision, attempt, ...(waitBuild ? {} : parseCoverageShard(shard)) };
+  const linuxRun = mode === 'verify' ? { ...run, ...parseCoverageShard(linuxShard) } : undefined;
+  const inspect = mode === 'wait-linux' ? inspectLinuxCoverageJobs : inspectWindowsCoverageJobs;
   const deadline = globalThis.AbortSignal.timeout(mode === 'verify' ? 25_000 : 360_000);
   for (;;) {
     const jobs = await readJobs(run, repository, token, deadline);
@@ -104,11 +116,15 @@ async function runCommand([mode, shard], env) {
         return;
       }
     } else {
-      const attempts = inspectWindowsCoverageJobs(run, jobs, mode === 'verify');
+      const attempts = inspect(run, jobs, mode === 'verify');
       if (attempts) {
-        if (mode === 'verify') requireLatestLinuxBuildForWindows(run, jobs);
-        if (mode === 'wait') await appendFile(env.GITHUB_OUTPUT, `attempts=${attempts.join(',')}\n`);
-        process.stdout.write(`Windows coverage ${mode}: shard attempts ${attempts.join(', ')}.\n`);
+        if (mode === 'verify') {
+          if (!inspectLinuxCoverageJobs(linuxRun, jobs, true)) throw new Error('CI_LINUX_MERGE_REQUIRED');
+          requireLatestLinuxBuildForWindows(run, jobs);
+        } else {
+          await appendFile(env.GITHUB_OUTPUT, `attempts=${attempts.join(',')}\n`);
+        }
+        process.stdout.write(`CI coverage ${mode}: shard attempts ${attempts.join(', ')}.\n`);
         return;
       }
     }

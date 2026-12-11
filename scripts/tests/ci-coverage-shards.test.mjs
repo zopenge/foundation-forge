@@ -15,7 +15,7 @@ const part = index => ({ schemaVersion: 1, kind: 'ci-coverage-shard', shard: { i
 const files = [part(1).files[0], part(2).files[0]];
 
 test('Windows coverage waits for the newest sibling result from this run', async () => {
-  const { inspectWindowsCoverageJobs } = await import('../ci-windows-coverage.mjs');
+  const { inspectWindowsCoverageJobs } = await import('../ci-coverage-jobs.mjs');
   const run = { id: '42', revision: binding.commit, attempt: 2, index: 3, count: 4 };
   const job = (index, attempt = 1, overrides = {}) => ({ name: `windows-2025 / Node.js 24 / shard ${index}`,
     id: index + 10 * attempt, run_id: 42, head_sha: run.revision, run_attempt: attempt,
@@ -35,7 +35,7 @@ test('Windows coverage waits for the newest sibling result from this run', async
 });
 
 test('Windows waits for the latest successful Linux build export', async () => {
-  const { inspectLinuxCoverageBuild } = await import('../ci-windows-coverage.mjs');
+  const { inspectLinuxCoverageBuild } = await import('../ci-coverage-jobs.mjs');
   const run = { id: '42', revision: binding.commit, attempt: 2 };
   const producer = (attempt, overrides = {}) => ({
     name: 'ubuntu-24.04 / Node.js 24 / shared coverage build',
@@ -52,8 +52,23 @@ test('Windows waits for the latest successful Linux build export', async () => {
   assert.throws(() => inspectLinuxCoverageBuild(run, [producer(2, { head_sha: 'f'.repeat(40) })]), /CI_WINDOWS_JOB_BINDING/u);
 });
 
+test('Linux merge uses only the newest successful sibling and verifies the current merge', async () => {
+  const { inspectLinuxCoverageJobs } = await import('../ci-coverage-jobs.mjs');
+  const run = { id: '42', revision: binding.commit, attempt: 2, index: 2, count: 2 };
+  const job = (index, attempt, extra = {}) => ({ name: `ubuntu-24.04 / Node.js 24 / shard ${index}`,
+    id: 10 * attempt + index, run_id: 42, head_sha: run.revision, run_attempt: attempt,
+    status: 'completed', conclusion: 'success', ...extra });
+  const old = job(1, 1), current = job(2, 2, { status: 'in_progress', conclusion: null });
+  assert.deepEqual(inspectLinuxCoverageJobs?.(run, [old, current]), [1, 2]);
+  assert.equal(inspectLinuxCoverageJobs(run, [old, job(1, 2, { status: 'queued' }), current]), undefined);
+  assert.throws(() => inspectLinuxCoverageJobs(run, [old, job(1, 2, { conclusion: 'failure' }), current]), /CI_LINUX_SHARD_FAILED/u);
+  const merge = job(2, 2, { steps: [{ name: 'Merge Linux coverage', status: 'completed', conclusion: 'success' }] });
+  assert.deepEqual(inspectLinuxCoverageJobs(run, [job(1, 2), merge], true), [2, 2]);
+  assert.throws(() => inspectLinuxCoverageJobs(run, [job(1, 2), { ...merge, run_attempt: 1 }], true), /CI_LINUX_MERGE_REQUIRED/u);
+});
+
 test('Complete CI requires Windows evidence from the latest Linux build, even after a partial rerun', async () => {
-  const { requireLatestLinuxBuildForWindows } = await import('../ci-windows-coverage.mjs');
+  const { requireLatestLinuxBuildForWindows } = await import('../ci-coverage-jobs.mjs');
   const run = { id: '42', revision: binding.commit, attempt: 3, count: 2 };
   const completed = (name, attempt, step) => ({ name, id: 40 + attempt, run_id: 42, head_sha: run.revision,
     run_attempt: attempt, status: 'completed', conclusion: 'success',

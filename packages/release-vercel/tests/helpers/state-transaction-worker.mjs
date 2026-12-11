@@ -6,9 +6,13 @@ import { createManagedExecution } from '../../dist/node/managed-execution.js';
 import { freezeManagedSource } from '../../dist/node/source.js';
 import { openManagedSlot } from '../../dist/node/managed-paths.js';
 import { createManagedSession } from '../../dist/node/managed-process.js';
+import { Execution } from '../../dist/node/execution.js';
+import { installReadQueryComponentExecution } from './component-command-runtime.mjs';
 
 const [cwd, phase, stage] = process.argv.slice(2);
 if (!cwd || !['before', 'after'].includes(phase) || !['closure', 'later'].includes(stage)) throw new Error('fixture arguments required');
+// 原子写入、真实停止和故障边界照常执行，只复用未变化的夹具来源查询。
+installReadQueryComponentExecution(Execution, { fixtureManagementRoot: cwd, managementOnly: true, reuseSourceIdentity: true });
 const config = validateReleaseConfig(JSON.parse(await readFile(resolve(cwd, 'release.config.json'), 'utf8')));
 const source = await freezeManagedSource(cwd, 'release.config.json', createManagedExecution(cwd, config, undefined, []));
 const slot = await openManagedSlot(source, createManagedExecution(cwd, config, undefined, []));

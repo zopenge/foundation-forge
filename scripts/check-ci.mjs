@@ -171,7 +171,8 @@ export async function runCiCheck(args, signal) {
     .map(file => repoPath(resolve(value.packageRoot, file)))))).flat();
   const expectedScripts = distributed ? (await discoverScriptTestFiles()).map(repoPath) : undefined;
   const latestAttempts = process.env.FORGE_CI_EXPECTED_SHARD_ATTEMPTS;
-  if (latestAttempts !== undefined && (!distributed || !/^[1-9]\d*(?:,[1-9]\d*){1,7}$/u.test(latestAttempts))) {
+  const hostedLinux = hostedActions() && process.platform === 'linux';
+  if (latestAttempts !== undefined && (!(distributed || hostedLinux) || !/^[1-9]\d*(?:,[1-9]\d*){1,7}$/u.test(latestAttempts))) {
     throw new Error('CI_SHARD_ATTEMPT');
   }
   const expectedAttempts = latestAttempts?.split(',').map(Number);
