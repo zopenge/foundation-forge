@@ -84,6 +84,25 @@ importers:
         specifier: 1.20261112.1
         version: 1.20261112.1
 
+  packages/artifact-publish-cloudflare-pages:
+    dependencies:
+      '@noble/hashes':
+        specifier: 2.4.0
+        version: 2.4.0
+      '@openge/forge-artifact-publish':
+        specifier: workspace:0.4.2
+        version: link:../artifact-publish
+      '@openge/forge-byte-stream':
+        specifier: workspace:0.1.0
+        version: link:../byte-stream
+    devDependencies:
+      esbuild:
+        specifier: 0.27.0
+        version: 0.27.0
+      workerd:
+        specifier: 1.20261112.1
+        version: 1.20261112.1
+
   packages/artifact-publish-cos:
     dependencies:
       '@openge/forge-artifact-publish':

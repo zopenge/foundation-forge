@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile, type FileHandle } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, stat, utimes, writeFile, type FileHandle } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -48,9 +48,13 @@ afterEach(async () => {
 });
 
 it.each(['rewrite', 'grow', 'replace'])('rejects a real file %s during capture and closes handles', async kind => {
+  const path = resolve(root, 'a');
   tracked.afterRead = async () => {
-    if (kind === 'replace') await rm(resolve(root, 'a'));
-    await writeFile(resolve(root, 'a'), kind === 'grow' ? 'longer' : 'def');
+    const before = kind === 'rewrite' ? await stat(path) : undefined;
+    if (kind === 'replace') await rm(path);
+    await writeFile(path, kind === 'grow' ? 'longer' : 'def');
+    // A same-size write can retain both timestamps within a filesystem clock tick.
+    if (before) await utimes(path, before.atime, new Date(before.mtimeMs - 120_000));
   };
   await expect(captureArtifactFiles(options())).rejects.toMatchObject({ code: 'INTEGRITY_MISMATCH' });
   for (const handle of tracked.handles) await expect(handle.stat()).rejects.toMatchObject({ code: 'EBADF' });
