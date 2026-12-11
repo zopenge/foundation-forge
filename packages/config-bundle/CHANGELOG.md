@@ -1,5 +1,13 @@
 # 变更记录
 
+## 0.1.3
+
+### Patch Changes
+
+- Updated dependencies [2a0a8a7]
+  - @openge/forge-archive-safety@0.2.0
+  - @openge/forge-archive-zip@0.2.0
+
 ## 0.1.2
 
 ### Patch Changes
