@@ -2,18 +2,22 @@ import { zipArchiveErrorCodes, type ZipArchiveEntryMetadata } from './contracts.
 import { ZipArchiveError } from './errors.js';
 
 const centralDirectoryHeaderSignature = 0x02014b50;
+const dataDescriptorSignature = 0x08074b50;
 const endOfCentralDirectorySignature = 0x06054b50;
 const localFileHeaderSignature = 0x04034b50;
 const maximumCommentBytes = 0xffff;
 const minimumEndRecordBytes = 22;
 const utf8Flag = 0x0800;
+const dataDescriptorFlag = 0x0008;
 
 export interface ParsedZipArchiveEntry extends Omit<ZipArchiveEntryMetadata, 'kind'> {
   readonly dataOffset: number;
+  readonly dataEnd: number;
+  readonly localOffset: number;
   readonly kind: ZipArchiveEntryMetadata['kind'] | 'other' | 'symbolic-link';
 }
 
-export function parseZipCentralDirectory(archive: Uint8Array): readonly ParsedZipArchiveEntry[] {
+export function parseZipCentralDirectory(archive: Uint8Array, maxEntries: number): readonly ParsedZipArchiveEntry[] {
   const view = new DataView(archive.buffer, archive.byteOffset, archive.byteLength);
   const endOffset = findEndRecord(view);
   const diskNumber = readUint16(view, endOffset + 4);
@@ -35,15 +39,17 @@ export function parseZipCentralDirectory(archive: Uint8Array): readonly ParsedZi
   if (centralOffset + centralSize !== endOffset) {
     throw invalidZip();
   }
+  if (entryCount > maxEntries) {
+    throw new ZipArchiveError(zipArchiveErrorCodes.unsafeArchive, { safetyCode: 'ENTRY_LIMIT_EXCEEDED' });
+  }
 
   const entries: ParsedZipArchiveEntry[] = [];
   const paths = new Set<string>();
   let offset = centralOffset;
   for (let index = 0; index < entryCount; index += 1) {
-    if (readUint32(view, offset) !== centralDirectoryHeaderSignature) {
+    if (offset + 46 > endOffset || readUint32(view, offset) !== centralDirectoryHeaderSignature) {
       throw invalidZip();
     }
-    const versionMadeBy = readUint16(view, offset + 4);
     const flags = readUint16(view, offset + 8);
     const method = readUint16(view, offset + 10);
     const crc32 = readUint32(view, offset + 16);
@@ -63,14 +69,18 @@ export function parseZipCentralDirectory(archive: Uint8Array): readonly ParsedZi
     ) {
       throw unsupportedFeature();
     }
-    if ((flags & 0x0001) !== 0 || (method !== 0 && method !== 8)) {
+    if ((method !== 0 && method !== 8) || (flags & ~(utf8Flag | dataDescriptorFlag | (method === 8 ? 6 : 0))) !== 0) {
       throw unsupportedFeature();
+    }
+    if ((method === 0 && compressedBytes !== uncompressedBytes) || (method === 8 && compressedBytes === 0)) {
+      throw invalidZip();
     }
     const entryEnd = offset + 46 + nameLength + extraLength + entryCommentLength;
     if (entryEnd > endOffset) {
       throw invalidZip();
     }
     const nameBytes = archive.subarray(offset + 46, offset + 46 + nameLength);
+    checkExtraFields(view, offset + 46 + nameLength, extraLength);
     if ((flags & utf8Flag) === 0 && nameBytes.some((byte) => byte > 0x7f)) {
       throw unsupportedFeature();
     }
@@ -82,23 +92,18 @@ export function parseZipCentralDirectory(archive: Uint8Array): readonly ParsedZi
       throw new ZipArchiveError(zipArchiveErrorCodes.duplicateEntry, { path });
     }
     paths.add(path);
-    const kind = readEntryKind(versionMadeBy, externalAttributes, path);
-    const dataOffset = readLocalDataOffset(
-      archive,
-      view,
-      localOffset,
-      flags,
-      method,
-      nameBytes,
-      compressedBytes,
-      centralOffset,
-    );
+    const kind = readEntryKind(externalAttributes, path);
+    const { dataOffset, dataEnd } = readLocalSpan(archive, view, centralOffset, {
+      compressedBytes, crc32, flags, localOffset, method, nameBytes, uncompressedBytes,
+    });
     entries.push({
       compressedBytes,
       compression: method === 0 ? 'store' : 'deflate',
       crc32,
+      dataEnd,
       dataOffset,
       kind,
+      localOffset,
       path,
       uncompressedBytes,
     });
@@ -107,6 +112,12 @@ export function parseZipCentralDirectory(archive: Uint8Array): readonly ParsedZi
   if (offset !== endOffset) {
     throw invalidZip();
   }
+  let boundary = 0;
+  for (const entry of entries.toSorted((left, right) => left.localOffset - right.localOffset)) {
+    if (entry.localOffset !== boundary) throw invalidZip();
+    boundary = entry.dataEnd;
+  }
+  if (boundary !== centralOffset) throw invalidZip();
   return entries.toSorted((left, right) => comparePaths(left.path, right.path));
 }
 
@@ -116,24 +127,32 @@ function findEndRecord(view: DataView): number {
   }
   const minimumOffset = Math.max(0, view.byteLength - minimumEndRecordBytes - maximumCommentBytes);
   for (let offset = view.byteLength - minimumEndRecordBytes; offset >= minimumOffset; offset -= 1) {
-    if (readUint32(view, offset) === endOfCentralDirectorySignature) {
+    if (readUint32(view, offset) === endOfCentralDirectorySignature
+      && offset + minimumEndRecordBytes + readUint16(view, offset + 20) === view.byteLength) {
       return offset;
     }
   }
   throw invalidZip();
 }
 
-function readLocalDataOffset(
+interface CentralEntryFields {
+  readonly compressedBytes: number;
+  readonly crc32: number;
+  readonly flags: number;
+  readonly localOffset: number;
+  readonly method: number;
+  readonly nameBytes: Uint8Array;
+  readonly uncompressedBytes: number;
+}
+
+function readLocalSpan(
   archive: Uint8Array,
   view: DataView,
-  localOffset: number,
-  flags: number,
-  method: number,
-  centralNameBytes: Uint8Array,
-  compressedBytes: number,
   centralOffset: number,
-): number {
-  if (readUint32(view, localOffset) !== localFileHeaderSignature) {
+  entry: CentralEntryFields,
+): { dataOffset: number; dataEnd: number } {
+  const { compressedBytes, crc32, flags, localOffset, method, nameBytes, uncompressedBytes } = entry;
+  if (localOffset + 30 > centralOffset || readUint32(view, localOffset) !== localFileHeaderSignature) {
     throw invalidZip();
   }
   if (readUint16(view, localOffset + 6) !== flags || readUint16(view, localOffset + 8) !== method) {
@@ -141,39 +160,52 @@ function readLocalDataOffset(
   }
   const nameLength = readUint16(view, localOffset + 26);
   const extraLength = readUint16(view, localOffset + 28);
-  const localNameBytes = archive.subarray(localOffset + 30, localOffset + 30 + nameLength);
-  if (
-    localNameBytes.length !== centralNameBytes.length
-    || localNameBytes.some((byte, index) => byte !== centralNameBytes[index])
-  ) {
-    throw invalidZip();
-  }
   const dataOffset = localOffset + 30 + nameLength + extraLength;
-  if (dataOffset + compressedBytes > centralOffset || dataOffset > archive.length) {
-    throw invalidZip();
+  const payloadEnd = dataOffset + compressedBytes;
+  if (payloadEnd > centralOffset || nameLength !== nameBytes.length
+    || nameBytes.some((byte, index) => byte !== archive[localOffset + 30 + index])) throw invalidZip();
+  checkExtraFields(view, localOffset + 30 + nameLength, extraLength);
+  const descriptor = (flags & dataDescriptorFlag) !== 0;
+  for (const [fieldOffset, expected] of [[14, crc32], [18, compressedBytes], [22, uncompressedBytes]] as const) {
+    const actual = readUint32(view, localOffset + fieldOffset);
+    if (actual !== expected && !(descriptor && actual === 0)) throw invalidZip();
   }
-  return dataOffset;
+  const dataEnd = descriptor ? readDescriptorEnd(view, payloadEnd, centralOffset, entry) : payloadEnd;
+  return { dataOffset, dataEnd };
 }
 
-function readEntryKind(
-  versionMadeBy: number,
-  externalAttributes: number,
-  path: string,
-): ParsedZipArchiveEntry['kind'] {
-  const platform = versionMadeBy >>> 8;
-  if (platform === 3) {
-    const fileType = (externalAttributes >>> 16) & 0o170000;
-    if (fileType === 0o120000) {
-      return 'symbolic-link';
-    }
-    if (fileType !== 0 && fileType !== 0o040000 && fileType !== 0o100000) {
-      return 'other';
-    }
-    if (fileType === 0o040000) {
-      return 'directory';
-    }
+function readDescriptorEnd(view: DataView, from: number, limit: number, entry: CentralEntryFields): number {
+  function matches(offset: number): boolean {
+    return offset + 12 <= limit && readUint32(view, offset) === entry.crc32
+      && readUint32(view, offset + 4) === entry.compressedBytes
+      && readUint32(view, offset + 8) === entry.uncompressedBytes;
   }
-  return path.endsWith('/') || (externalAttributes & 0x10) !== 0 ? 'directory' : 'file';
+  if (from + 16 <= limit && readUint32(view, from) === dataDescriptorSignature && matches(from + 4)) return from + 16;
+  if (matches(from)) return from + 12;
+  throw invalidZip();
+}
+
+function checkExtraFields(view: DataView, from: number, length: number): void {
+  const end = from + length;
+  let offset = from;
+  while (offset < end) {
+    if (offset + 4 > end) throw invalidZip();
+    const tag = readUint16(view, offset);
+    const size = readUint16(view, offset + 2);
+    if (tag === 1 || tag === 0x7075) throw unsupportedFeature();
+    offset += 4 + size;
+  }
+  if (offset !== end) throw invalidZip();
+}
+
+function readEntryKind(externalAttributes: number, path: string): ParsedZipArchiveEntry['kind'] {
+  const directory = path.endsWith('/');
+  const fileType = (externalAttributes >>> 16) & 0o170000;
+  if (fileType === 0o120000) return 'symbolic-link';
+  if ((externalAttributes & 0x08) !== 0) return 'other';
+  if (fileType !== 0 && fileType !== (directory ? 0o040000 : 0o100000)) return 'other';
+  if (!directory && (externalAttributes & 0x10) !== 0) return 'other';
+  return directory ? 'directory' : 'file';
 }
 
 function decodeName(bytes: Uint8Array): string {
