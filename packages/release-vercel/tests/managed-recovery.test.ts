@@ -46,11 +46,6 @@ const fixture = async (boundary: 'protocol' | 'admission' = 'protocol') => {
   await slot.lock.release();
   return { ...f, source, slot, receipt };
 };
-it('selects the frozen publish receipt after later source/config changes', async () => {
-  const f = await fixture('admission'); await writeFile(resolve(f.cwd, 'release.config.json'), '{"later":"configuration"}'); f.commit();
-  const selected = await selectManagedPublication(f.cwd, 'release.config.json');
-  expect(selected.source.sha).toBe(f.source.sha); expect(selected.source.config).toEqual(f.config);
-});
 it('rejects a source remote change instead of silently retargeting a historical receipt', async () => {
   const f = await fixture('admission'); git(f.cwd, 'remote', 'set-url', 'origin', resolve(f.root, 'different.git'));
   await expect(selectManagedPublication(f.cwd, 'release.config.json')).rejects.toMatchObject({ code: 'SOURCE_CHANGED' });
@@ -61,7 +56,7 @@ it('rejects a replaced slot anchor', async () => {
   await writeFile(f.slot.paths.anchorPath, JSON.stringify({ ...anchor, slotId: '00000000-0000-0000-0000-000000000000' }));
   await expect(selectManagedPublication(f.cwd, 'release.config.json')).rejects.toMatchObject({ code: 'SLOT_STATE' });
 });
-it('status uses the historical target without changing metadata or creating a checkout', async () => {
+it('status uses the same historical receipt after valid and invalid config changes without creating a checkout', async () => {
   const f = await fixture('admission'); Object.assign(f.config.vercel, { projectId: 'prj_changed' });
   await writeFile(resolve(f.cwd, 'release.config.json'), JSON.stringify(f.config)); f.commit();
   const requests: string[] = [], before = await readFile(f.slot.paths.anchorPath);
@@ -74,6 +69,13 @@ it('status uses the historical target without changing metadata or creating a ch
   expect(requests.length).toBeGreaterThan(0); expect(requests.join(' ')).not.toContain('prj_changed');
   expect(await readFile(f.slot.paths.anchorPath)).toEqual(before);
   await expect(readFile(resolve(f.slot.paths.checkoutRoot, 'package.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+
+  await writeFile(resolve(f.cwd, 'release.config.json'), '{"later":true}'); f.commit();
+  const selected = await selectManagedPublication(f.cwd, 'release.config.json');
+  expect(selected.source.sha).toBe(f.source.sha); expect(selected.source.config).toEqual(f.source.config);
+  expect(await runRelease({ cwd: f.cwd, command: 'status', transport }))
+    .toMatchObject({ candidateSha: f.source.sha, error: { code: 'DEPLOYMENT_MISSING' } });
+  expect(await readFile(f.slot.paths.anchorPath)).toEqual(before);
 });
 it('classifies real Git ancestry without fetching or changing refs', async () => {
   const f = await managedFixture(); fixtures.push(f);
@@ -111,11 +113,6 @@ it('recovers a retained old lock with real closed-process evidence and a pending
   const reused = await openManagedSlot(f.source, f.execution);
   expect(reused.slotId).toBe(f.slot.slotId); await reused.lock.release();
 }));
-it('routes public status through the frozen receipt even when current config no longer validates', async () => {
-  const f = await fixture('admission'); await writeFile(resolve(f.cwd, 'release.config.json'), '{"later":true}'); f.commit();
-  const transport: ReleaseTransport = { api: async path => path.startsWith('/v9/projects') ? { id: 'prj_fixture', accountId: 'team_fixture', link: { type: 'github', org: 'fixture', repo: 'repository', repoId: 101, productionBranch: 'main', gitCredentialId: 'fixture', deployHooks: [] } } : { deployments: [] }, buildInfo: async () => ({}) };
-  expect(await runRelease({ cwd: f.cwd, command: 'status', transport })).toMatchObject({ candidateSha: f.source.sha, error: { code: 'DEPLOYMENT_MISSING' } });
-});
 it('reports current candidate observations without rewriting an archived unknown push outcome', async () => {
   const f = await fixture(), state = JSON.parse(await readFile(f.slot.paths.statePath, 'utf8')) as ManagedState;
   const effects = { ...state.effects, releasePush: 'unknown' as const };
