@@ -77,7 +77,7 @@ test('Windows CI accounts for exclusive native files and runs known slow files f
       config: { sequence: { groupOrder: index === 2 ? 1 : 0 }, isolate: true } },
   }));
   const context = { config: { root: resolve('tmp'), shard: { index: 1, count: 2 }, provide: {
-    forgeCoverageShardOrder: true, forgeCoverageExclusiveProject: 'windows-serial', forgeCoverageShardWorkers: 2,
+    forgeCoverageShardOrder: true, forgeCoverageExclusiveProject: 'windows-serial', forgeCoverageSerialWeightFactor: 2,
     forgeCoverageShardWeights: { [files[0].moduleId]: 70, [files[1].moduleId]: 50, [files[2].moduleId]: 60 },
   } }, cache: { getFileTestResults: () => undefined, getFileStats: () => undefined } };
   const sequencer = new Sequencer(context);

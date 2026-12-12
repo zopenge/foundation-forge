@@ -62,7 +62,7 @@ export async function createUnifiedVitestBudgetConfig({ packages, repositoryRoot
   const serialProject = platform === 'win32' && (workers > 1 || shardMode) && serialFiles.length ? 'windows-serial' : undefined;
   const provide = { forgePackageSettings: settings, ...(shardMode || fullOrder ? { forgeCoverageShardWeights: weights } : {}),
     ...(windowsShard && workers > 1 ? { forgeCoverageShardOrder: true,
-      forgeCoverageExclusiveProject: serialProject, forgeCoverageShardWorkers: workers } : {}),
+      forgeCoverageExclusiveProject: serialProject, forgeCoverageSerialWeightFactor: Math.min(workers, 3) } : {}),
     ...(extraWork ? { forgeCoverageShardExtraWork: extraWork } : {}),
     ...(fullOrder ? { forgeCoverageFullOrder: true } : {}) };
   const shared = { pool: createHiddenVitestPool({ workers, exclusiveProject: serialProject }), isolate: true, bail: 1, provide,

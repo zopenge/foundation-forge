@@ -221,8 +221,8 @@ jobs:
         env:
           FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1'
           FORGE_CI_WINDOWS_CORE_COVERAGE: '1'
-          # 按约 15 秒、四槽的容量给覆盖率汇总留出余量。
-          FORGE_CI_WINDOWS_MERGE_WEIGHT: '60'
+          # 按约 15 秒、三槽的实测吞吐给覆盖率汇总留出余量。
+          FORGE_CI_WINDOWS_MERGE_WEIGHT: '45'
       - uses: actions/upload-artifact@v7
         with:
           name: windows-2025-coverage-${{ matrix.shard }}-${{ github.run_attempt }}

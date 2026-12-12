@@ -2,7 +2,7 @@ import { readFile, rename, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { git, managedFixture } from './helpers/managed-fixture.js';
-import { freezeManagedSource } from '../src/node/source.js';
+import { committedFixtureSource } from './helpers/committed-fixture-source.js';
 import { openManagedSlot } from '../src/node/managed-paths.js';
 import { createManagedSession } from '../src/node/managed-process.js';
 import { archiveManagedDisposition, dispositionPath, readManagedDisposition } from '../src/node/managed-disposition.js';
@@ -23,7 +23,7 @@ async function fixture() {
   restoreQueries = installReadQueryComponentExecution(Execution, {
     fixtureManagementRoot: f.cwd, managementOnly: true, reuseSourceIdentity: true,
   });
-  const source = await freezeManagedSource(f.cwd, 'release.config.json', f.execution);
+  const source = await committedFixtureSource(f, f.sha);
   // 建立旧归档只需真实锁与原子存储，后续受测准入仍使用完整的当前槽。
   const old = protocolComponentSlot(await openManagedSlot(source, f.execution));
   await old.store.writeAnchor({ schemaVersion: 2, slotId: old.slotId, slotPath: old.paths.slotRoot, sourceRoot: source.root, configPath: source.configPath });

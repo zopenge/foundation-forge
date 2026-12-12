@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, expect, it } from 'vitest';
 import { managedFixture } from './helpers/managed-fixture.js';
+import { committedFixtureSource } from './helpers/committed-fixture-source.js';
 import { managedRuns } from './helpers/managed-runs.js';
 import { Execution } from '../src/node/execution.js';
 import { installReadQueryComponentExecution } from './helpers/component-command-runtime.mjs';
@@ -18,7 +19,8 @@ afterEach(async () => {
 async function interrupted(phase: 'before' | 'after', stage: 'closure' | 'later') {
   const f = await managedFixture(); fixtures.push(f);
   const worker = resolve(import.meta.dirname, 'helpers/state-transaction-worker.mjs');
-  await expect(promisify(execFile)(process.execPath, [worker, f.cwd, phase, stage], { windowsHide: true, timeout: 120_000 }))
+  const source = await committedFixtureSource(f, f.sha);
+  await expect(promisify(execFile)(process.execPath, [worker, JSON.stringify(source), phase, stage], { windowsHide: true, timeout: 120_000 }))
     .rejects.toMatchObject({ code: 71 });
   const slot = resolve(f.cwd, 'state/release-slot'), statePath = resolve(slot, 'state.json');
   expect(await readFile(resolve(slot, 'checkout/crash-boundary'), 'utf8')).toBe(`${phase}:${stage}`);

@@ -27,15 +27,19 @@ afterEach(async () => {
 
 export function cacheFixtureManagementQueries(root: string) {
   if (process.platform === 'win32' || process.platform === 'linux') restoreQueries.push(installReadQueryComponentExecution(Execution, {
-    fixtureManagementRoot: root, managementOnly: true, reuseSourceIdentity: true,
+    fixtureManagementRoot: root, fixtureCheckoutRoot: resolve(root, 'state/release-slot/checkout'),
+    managementOnly: true, reuseSourceIdentity: true,
   }));
 }
-async function fixture(withAlias = false, acceptance?: ReleaseConfig['acceptance'], completion?: ReleaseConfig['completion'],
+async function fixture(withAlias = false,
+  acceptance?: ReleaseConfig['acceptance'] | ((root: string, defaults: ReleaseConfig['acceptance']) => ReleaseConfig['acceptance']),
+  completion?: ReleaseConfig['completion'],
   limits?: Pick<ReleaseConfig['limits'], 'deploymentMs'>) {
-  const value = await managedFixture(({ config }) => {
+  const value = await managedFixture(({ root, config }) => {
     if (config.source.mode !== 'managed-commit') throw new Error('managed source required');
+    const acceptanceChecks = typeof acceptance === 'function' ? acceptance(root, config.acceptance) : acceptance ?? config.acceptance;
     return { ignorePrebuiltOutput: true, config: {
-      ...config, acceptance: acceptance ?? config.acceptance, ...(completion ? { completion } : {}),
+      ...config, acceptance: acceptanceChecks, ...(completion ? { completion } : {}),
       limits: { ...config.limits, ...limits },
       delivery: { mode: 'prebuilt', maxFiles: 100, maxBytes: 1_048_576,
         ...(withAlias ? { versionAlias: { hostnameTemplate: 'fixture-{sha}.vercel.app' } } : {}),
@@ -97,6 +101,7 @@ export async function fixtureWithComponentQueries(...args: Parameters<typeof fix
   const value = await fixture(...args);
   restoreQueries.push(installReadQueryComponentExecution(Execution, {
     readOnlyCheckoutStatus: true, fixtureManagementRoot: value.cwd, reuseSourceIdentity: true,
+    fixtureCheckoutRoot: resolve(value.cwd, 'state/release-slot/checkout'),
   }));
   return value;
 }

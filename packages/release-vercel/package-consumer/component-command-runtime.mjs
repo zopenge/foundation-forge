@@ -16,7 +16,7 @@ const checkoutStatus = 'status\0--porcelain=v2\0--branch\0--no-ahead-behind\0-z\
 const fixtureManagementCommands = new Set([':(literal)state', ':(icase,literal)state']
   .map(pathspec => ['ls-files', '--cached', '--with-tree=HEAD', '-z', '--', pathspec].join('\0')));
 const fixtureGitStatePaths = ['HEAD', 'refs/heads/dev', 'config', 'index'];
-const fixtureObjectOverrides = ['commondir', 'packed-refs', 'refs/replace', 'objects/info/alternates'];
+const fixtureObjectOverrides = ['commondir', 'refs/replace', 'objects/info/alternates'];
 const fixtureEnvironmentOverrides = new Set([
   'GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY',
   'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_SHALLOW_FILE', 'GIT_NAMESPACE', 'GIT_REPLACE_REF_BASE', 'GIT_NO_REPLACE_OBJECTS',
@@ -28,6 +28,12 @@ const fixtureIdentityCommands = new Set([
   ['config', '--get-regexp', '^remote\\.origin\\.(url|pushurl)$'],
 ].map(args => args.join('\0')));
 
+function fixtureCommittedPath(args) {
+  if (args[0] !== 'rev-parse' || args[1] !== '--verify') return false;
+  const object = args.length === 3 ? args[2] : args.length === 4 && args[2] === '--quiet' ? args[3] : undefined;
+  return typeof object === 'string' && /^[a-f0-9]{40}:(?:\.gitignore|release\.config\.json)$/u.test(object);
+}
+
 async function readFixtureGitState(root) {
   const configEnvironment = [];
   for (const [name, value] of Object.entries(process.env)) {
@@ -35,73 +41,64 @@ async function readFixtureGitState(root) {
     if (fixtureEnvironmentOverrides.has(key)) return undefined;
     if (key.startsWith('GIT_CONFIG_')) configEnvironment.push([key, value]);
   }
-  // 仅复用 managedFixture 的 dev 松散引用，其他形态仍执行原查询。
-  const [files, overrides] = await Promise.all([
+  // 克隆可能压缩远端引用；当前 dev 仍须为松散引用，替换对象的仓库始终实际查询。
+  const [files, overrides, packedRefs] = await Promise.all([
     Promise.all(fixtureGitStatePaths.map(path => readFile(resolve(root, '.git', path)))).catch(() => undefined),
     Promise.all(fixtureObjectOverrides.map(path =>
       lstat(resolve(root, '.git', path)).then(() => true, error => error.code !== 'ENOENT'))),
+    readFile(resolve(root, '.git', 'packed-refs')).catch(error => error.code === 'ENOENT' ? null : undefined),
   ]);
-  if (!overrides.some(Boolean) && files?.[0].toString('utf8').trim() === 'ref: refs/heads/dev') {
-    return { files, configEnvironment };
+  const packedReplacement = packedRefs?.toString('utf8').split(/\r?\n/u).some(line => /\srefs\/replace\//iu.test(line));
+  if (packedRefs !== undefined && !packedReplacement && !overrides.some(Boolean)
+    && files?.[0].toString('utf8').trim() === 'ref: refs/heads/dev') {
+    return { files, packedRefs, configEnvironment };
   }
 }
 
 /** 仅在测试子进程内安装；真实公共入口不变，push/fetch/应用命令保留原执行器。 */
 export function installReadQueryComponentExecution(Execution, {
   readOnlyCheckoutStatus = false, fixtureManagementRoot, managementOnly = false, reuseSourceIdentity = false,
-  checkoutComponentRoot,
+  checkoutComponentRoot, fixtureCheckoutRoot,
 } = {}) {
   const git = Execution.prototype.git, streamGit = Execution.prototype.streamGit, observeCheckout = Execution.prototype.observeCheckout;
   const receiver = value => new Execution(value.cwd, value.config, value.signal, []);
   const useComponent = cwd => !managementOnly && (checkoutComponentRoot === undefined || cwd === checkoutComponentRoot);
-  let previousStreamState, previousIdentity;
-  const streamResults = new Map();
-  const identityResults = new Map();
+  const caches = new Map();
+  const reuseIdentity = cwd => reuseSourceIdentity && (cwd === fixtureManagementRoot || cwd === fixtureCheckoutRoot);
+  async function readFixtureQuery(cwd, invocation, signal, read) {
+    const state = await readFixtureGitState(cwd);
+    if (!state) { caches.delete(cwd); return read(); }
+    if (signal?.aborted) return read();
+    let cache = caches.get(cwd);
+    if (!isDeepStrictEqual(cache?.state, state)) {
+      cache = { state, results: new Map() };
+      caches.set(cwd, cache);
+    }
+    if (cache.results.has(invocation)) return cache.results.get(invocation);
+    const result = await read(), current = await readFixtureGitState(cwd);
+    if (cache === caches.get(cwd) && isDeepStrictEqual(state, current)) cache.results.set(invocation, result);
+    return result;
+  }
   if (!managementOnly || reuseSourceIdentity) Execution.prototype.git = async function (args) {
     const run = () => git.call(useComponent(this.cwd) && readOnlyGit(args) ? receiver(this) : this, args);
     const invocation = args.join('\0');
-    if (!reuseSourceIdentity || this.cwd !== fixtureManagementRoot || !fixtureIdentityCommands.has(invocation)) return run();
-    const state = await readFixtureGitState(this.cwd);
-    if (!state || this.signal?.aborted) return run();
-    if (!isDeepStrictEqual(previousIdentity, state)) {
-      previousIdentity = state;
-      identityResults.clear();
-    }
-    if (identityResults.has(invocation)) return identityResults.get(invocation);
-    const cachedState = previousIdentity;
-    const result = await run();
-    const currentState = await readFixtureGitState(this.cwd);
-    if (previousIdentity === cachedState && isDeepStrictEqual(state, currentState)) {
-      identityResults.set(invocation, result);
-    }
-    return result;
+    if (!reuseIdentity(this.cwd) || !fixtureIdentityCommands.has(invocation) && !fixtureCommittedPath(args)) return run();
+    return readFixtureQuery(this.cwd, invocation, this.signal, run);
   };
   Execution.prototype.streamGit = async function (args, consume, exitCodes) {
     const invocation = args.join('\0');
-    const fixtureBlob = reuseSourceIdentity && args.length === 3 && args[0] === 'cat-file' && args[1] === 'blob'
+    const fixtureBlob = reuseIdentity(this.cwd) && args.length === 3 && args[0] === 'cat-file' && args[1] === 'blob'
       && /^[a-f0-9]{40}$/u.test(args[2]);
-    if (this.cwd === fixtureManagementRoot && exitCodes === undefined
-      && (fixtureBlob || fixtureManagementCommands.has(invocation))) {
-      const input = await readFixtureGitState(this.cwd);
-      if (!input || !isDeepStrictEqual(previousStreamState, input)) {
-        previousStreamState = input;
-        streamResults.clear();
-      }
-      if (input && !this.signal?.aborted) {
-        const cached = streamResults.get(invocation);
-        if (cached) {
-          for (const chunk of cached) consume(Buffer.from(chunk));
-          return;
-        }
-        const cachedState = previousStreamState;
+    if (exitCodes === undefined && (fixtureBlob || this.cwd === fixtureManagementRoot && fixtureManagementCommands.has(invocation))) {
+      let streamed = false;
+      const chunks = await readFixtureQuery(this.cwd, invocation, this.signal, async () => {
+        streamed = true;
         const output = [];
         await streamGit.call(useComponent(this.cwd) ? receiver(this) : this, args, chunk => { output.push(Buffer.from(chunk)); consume(chunk); });
-        const currentState = await readFixtureGitState(this.cwd);
-        if (previousStreamState === cachedState && isDeepStrictEqual(input, currentState)) {
-          streamResults.set(invocation, output);
-        }
-        return;
-      }
+        return output;
+      });
+      if (!streamed) for (const chunk of chunks) consume(Buffer.from(chunk));
+      return;
     }
     if (!useComponent(this.cwd)) return streamGit.call(this, args, consume, exitCodes);
     // 指定的状态查询保留实际读取和结果解析，禁止可选的 Git 索引刷新写入。

@@ -3,7 +3,7 @@ import { windowsCoreReleaseCoverage } from './helpers/full-release-integration.j
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { expect, it } from 'vitest';
-import type { ReleaseConfig, ReleaseReport } from '../src/contracts.js';
+import type { ReleaseReport } from '../src/contracts.js';
 import { runRelease } from '../src/node.js';
 import { Execution } from '../src/node/execution.js';
 import { ReleaseError } from '../src/node/errors.js';
@@ -13,15 +13,13 @@ import type { ManagedState } from '../src/node/managed-state-contracts.js';
 import type { RetirementRecord } from '../src/node/retirement-contracts.js';
 
 it.runIf(process.platform === 'win32' && process.arch === 'x64')('releases drained acceptance locally and resumes only the original prebuilt candidate', async () => {
-  const value = await fixtureWithComponentQueries();
-  const configPath = resolve(value.cwd, 'release.config.json'), marker = resolve(value.root, 'acceptance-started.txt');
-  const config = JSON.parse(await readFile(configPath, 'utf8')) as ReleaseConfig;
   const writer = 'setInterval(()=>require("node:fs").appendFileSync(process.argv[1],"x"),100)';
   const parent = `const fs=require('node:fs');const path=process.argv[1];if(fs.existsSync(path)){if(process.argv[2]==='fail-once'&&fs.readFileSync(path,'utf8')!=='retried'){fs.writeFileSync(path,'retried');process.exit(17)}process.exit(0)}const child=require('node:child_process').spawn(process.execPath,['-e',${JSON.stringify(writer)},path],{stdio:'ignore',detached:true,windowsHide:true});child.unref();setInterval(()=>{if(fs.existsSync(path))process.exit(1)},100)`;
   const retryMode = windowsCoreReleaseCoverage ? 'resume' : 'fail-once';
-  await writeFile(configPath, JSON.stringify({ ...config, acceptance: [...config.acceptance, { command: 'node', args: ['-e', parent, marker, retryMode] }],
-    completion: { idempotent: true, jobs: [{ command: 'node', args: ['-e', 'process.exit(0)'] }] } }));
-  const sha = value.commit();
+  const value = await fixtureWithComponentQueries(false,
+    (root, acceptance) => [...acceptance, { command: 'node', args: ['-e', parent, resolve(root, 'acceptance-started.txt'), retryMode] }],
+    { idempotent: true, jobs: [{ command: 'node', args: ['-e', 'process.exit(0)'] }] });
+  const { sha } = value;
   const failed = await runRelease({ command: 'publish', cwd: value.cwd, transport: value.transport });
   expect(failed, JSON.stringify(failed.error)).toMatchObject({ ok: false, candidateSha: sha, stage: 'acceptance', processes: { status: 'unknown' },
     effects: { deploymentCreate: 'accepted', deploymentPromote: 'not-attempted' },

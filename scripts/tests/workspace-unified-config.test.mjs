@@ -78,7 +78,7 @@ test('Windows local coverage assigns selected files to a single-worker group aft
     const unsplit = await create({ ...options, packages: configured, platform: 'win32', ...selection });
     assert.equal(unsplit.test.projects, undefined);
   }
-  for (const workers of [1, 2]) {
+  for (const workers of [1, 2, 4]) {
     const sharded = await create({ ...options, packages: configured, platform: 'win32', workers,
       env: { FORGE_CHECK_COVERAGE_SHARD: '1' } });
     const [coverage, native] = sharded.test.projects;
@@ -89,6 +89,7 @@ test('Windows local coverage assigns selected files to a single-worker group aft
     assert.equal(native.test.fileParallelism, false);
     assert.equal(native.test.maxWorkers, 1);
     assert.deepEqual(native.test.include, [`one/${serialFile}`]);
+    assert.equal(sharded.test.provide.forgeCoverageSerialWeightFactor, workers > 1 ? Math.min(workers, 3) : undefined);
   }
 });
 
