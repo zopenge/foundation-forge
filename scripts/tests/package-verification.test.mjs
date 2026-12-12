@@ -491,35 +491,41 @@ test('Windows CI consumer partitions keep all public imports and install the rem
     await mkdir(folder, { recursive: true });
     const consumerScript = join(folder, 'verify.mjs');
     await writeFile(consumerScript, name);
-    packages.push({ name: `@example/${name}`, version: '1.0.0', packageRoot, bins: [], exports: [],
+    packages.push({ name: `@example/${name}`, version: '1.0.0', packageRoot, bins: [], exports: [{ specifier: `@example/${name}` }],
       workspaceDependencies: [], verification: { consumerScript, ...(name === 'priority'
         ? { consumerSmokePriority: 1 }
         : { consumerDependencies: ['@example/support'] }) } });
   }
-  packages.push({ name: '@example/runtime', bins: [], exports: [], workspaceDependencies: [], verification: {} },
-    { name: '@example/support', bins: [], exports: [], workspaceDependencies: ['@example/runtime'], verification: {} });
+  packages.push({ name: '@example/runtime', bins: [], exports: [{ specifier: '@example/runtime' }], workspaceDependencies: [], verification: {} },
+    { name: '@example/support', bins: [], exports: [{ specifier: '@example/support/node' }], workspaceDependencies: ['@example/runtime'], verification: {} });
   const names = packages.map(({ name }) => name);
   const runPartition = async consumerSmokePartition => {
-    const executed = [], installs = [];
+    const executed = [], installs = [], imports = [];
     await packageRunner.runCleanPackageConsumer({
       consumerRoot: join(root, consumerSmokePartition), consumerSmokePartition, model: { repositoryRoot: root, packages },
       references: new Map(names.map(name => [name, '1.0.0'])),
       install: async ({ cwd }) => installs.push(Object.keys(JSON.parse(await readFile(join(cwd, 'package.json'), 'utf8')).dependencies)),
-      testRun: { budget: { limit: 1 }, run: async ({ name, workers }) => {
+      testRun: { budget: { limit: 1 }, run: async ({ cwd, name, workers }) => {
         assert.equal(workers, 1);
         executed.push(name);
+        if (name === 'consumer imports') {
+          const script = await readFile(join(cwd, 'verify.mjs'), 'utf8');
+          imports.push(...Array.from(script.matchAll(/await import\("([^"]+)"\);/gu), match => match[1]));
+        }
         return { stdout: '' };
       } },
     });
-    return { executed, installs };
+    return { executed, installs, imports };
   };
   assert.deepEqual(await runPartition('prioritized'), {
     executed: ['consumer imports', 'consumer smoke @example/priority'],
     installs: [['@example/ordinary', '@example/priority', '@example/runtime', '@example/support']],
+    imports: ['@example/ordinary', '@example/priority', '@example/runtime', '@example/support/node'],
   });
   assert.deepEqual(await runPartition('remaining'), {
     executed: ['consumer smoke @example/ordinary'],
     installs: [['@example/ordinary', '@example/runtime', '@example/support']],
+    imports: [],
   });
 });
 

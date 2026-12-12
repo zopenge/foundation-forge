@@ -102,12 +102,15 @@ export async function verifyCompletionConsumer({ cwd, config, git, binary }) {
     const windowsCore = process.platform === 'win32' && process.env.FORGE_CI_WINDOWS_CORE_CONSUMERS === '1';
     const binding = windowsCore ? undefined : await prepareCandidate();
     const published = await measure('publish', 'publish', binding);
+    const preparation = published.report.steps.filter(step => /^(?:install$|prepare:|check:)/u.test(step.name));
+    const requiredPreparation = windowsCore ? ['install', 'prepare:0', 'check:0'] : [];
     if (published.code !== 1 || published.report.candidateSha !== sha || published.report.error?.code !== 'COMPLETION_FAILED'
       || published.report.completion?.status !== 'failed'
       || !published.report.prebuilt?.promotionVerified || published.report.processes?.status !== 'closed'
-      || (binding && published.report.steps.some(step => /^(?:install$|prepare:|check:)/u.test(step.name))))
+      || preparation.length !== requiredPreparation.length
+      || !requiredPreparation.every(name => preparation.some(step => step.name === name && step.ok)))
       throw new Error(`tarball completion failure contract: ${JSON.stringify({ error: published.report.error,
-        elapsedMs: published.elapsedMs, stderr: published.stderr, requests, progress: await progress() })}`);
+        elapsedMs: published.elapsedMs, stderr: published.stderr, preparation, requests, progress: await progress() })}`);
     const receiptPath = resolve(cwd, 'state/release-slot/latest-publish.json'), receipt = await readFile(receiptPath);
     const historyPath = resolve(cwd, 'state/release-slot/history', `${published.report.runId}.json`), history = await readFile(historyPath);
     const readsBefore = server.nativeReads, writesBefore = promotions;
@@ -131,6 +134,7 @@ export async function verifyCompletionConsumer({ cwd, config, git, binary }) {
     const readsBeforeRetry = server.nativeReads;
     const resumed = await measure('retry-completion', 'cli-verify-retry'), completed = resumed.report;
     if (resumed.code !== 0 || !completed.ok || completed.candidateSha !== sha || completed.completion?.status !== 'completed'
+      || completed.processes?.status !== 'closed'
       || completed.steps.some(step => step.name.startsWith('acceptance:'))
       || completed.completion?.attempts.length !== 2 || JSON.stringify(completed.completion.attempts[0]) !== JSON.stringify(published.report.completion.attempts[0])
       || !(await readFile(receiptPath)).equals(receipt) || promotions !== 1 || Number(await readFile(counter, 'utf8')) !== 1 || server.nativeReads <= readsBeforeRetry)
