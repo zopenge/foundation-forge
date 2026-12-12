@@ -8,7 +8,7 @@ import { createTestRunContext } from '../test-run-context.mjs';
 import { ensureTestTemporaryDirectory } from '../test-temporary-directory.mjs';
 import { persistCoverageShard, readCoverageShardArtifacts } from '../ci-coverage-shards.mjs';
 
-test('real isolated Vitest shards retain branch coverage across a partial rerun', { timeout: 60_000 }, async t => {
+test('real isolated Vitest shards retain branch coverage across a partial rerun and report unhandled errors', { timeout: 60_000 }, async t => {
   const { runWorkspaceCoverageBatch, mergeWorkspaceCoverage } = await import('../run-workspace-coverage-batch.mjs');
   assert.equal(typeof mergeWorkspaceCoverage, 'function');
   const repositoryRoot = fileURLToPath(new URL('../../', import.meta.url));
@@ -36,7 +36,8 @@ test('real isolated Vitest shards retain branch coverage across a partial rerun'
   const adapt = current => ({ ...current, run: spec => {
     const args = [...spec.args], index = args.indexOf('--config');
     assert.ok(index >= 0); args[index + 1] = configPath;
-    return current.run({ ...spec, args });
+    return current.run({ ...spec, args, env: { ...spec.env,
+      FORGE_CI_WINDOWS_MERGE_INDEX: '3', FORGE_CI_WINDOWS_MERGE_WEIGHT: '60' } });
   } });
   const adapted = adapt(context);
     await mkdir(resolve(packageRoot, 'src'), { recursive: true });
@@ -88,4 +89,22 @@ coverage: { provider: 'v8', reporter: ['json'], reportsDirectory: resolve(proces
     const coverage = JSON.parse(await readFile(resolve(packageRoot, 'coverage/coverage-final.json'), 'utf8'));
     assert.equal(Object.keys(coverage).length, 1);
     assert.ok(Object.values(Object.values(coverage)[0].b).flat().every(hits => hits > 0));
+    await context.finalize();
+    context = await createTestRunContext({ packages: model.packages, workers: 1, signal: t.signal });
+    await writeFile(resolve(packageRoot, 'tests/positive.test.ts'), `import { it } from 'vitest';
+it('unhandled fixture error', async () => {
+  void Promise.reject(Object.assign(new Error('coverage fixture error'), { code: 'COVERAGE_FIXTURE_INVALID_INPUT' }));
+  await new Promise(accept => setImmediate(accept));
+});
+`);
+    await assert.rejects(runWorkspaceCoverageBatch({ packages, context: adapt(context), shard: '1/2' }), error => {
+      assert.notEqual(error.result?.exitCode, 0);
+      const record = error.message.split('\n').find(line => line.startsWith('WINDOWS_COVERAGE_UNHANDLED '));
+      assert.ok(record);
+      const diagnostic = JSON.parse(record.slice('WINDOWS_COVERAGE_UNHANDLED '.length));
+      assert.equal(diagnostic.code, 'COVERAGE_FIXTURE_INVALID_INPUT');
+      assert.match(diagnostic.file, /positive\.test\.ts$/u);
+      assert.ok(diagnostic.frames.some(frame => frame.includes('positive.test.ts')));
+      return true;
+    });
 });

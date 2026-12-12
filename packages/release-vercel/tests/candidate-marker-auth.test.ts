@@ -1,4 +1,5 @@
-import { fixtureWithManagementCache } from './helpers/prebuilt-publication-fixture.js';
+import { fixtureWithComponentQueries } from './helpers/prebuilt-publication-fixture.js';
+import { fullReleaseIntegration } from './helpers/full-release-integration.js';
 import { readFile } from 'node:fs/promises';
 import { createServer as httpServer, request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http';
 import { createServer as httpsServer } from 'node:https';
@@ -9,6 +10,7 @@ import { setImmediate as immediate } from 'node:timers/promises';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { preparePrebuiltRelease, runRelease } from '../src/node.js';
 import type { PrebuiltReleaseState, RunReleaseOptions } from '../src/index.js';
+import type { ManagedState } from '../src/node/managed-state-contracts.js';
 import { Execution } from '../src/node/execution.js';
 import { createPrebuiltTransport, PrebuiltVerification } from '../src/node/prebuilt-vercel.js';
 import { createCandidateMarkerHeaders } from '../src/node/candidate-marker-auth.js';
@@ -95,7 +97,7 @@ it('binds credentials after native candidate observation and shares them through
   const acceptance = [{ command: 'node', args: ['-e',
     `const samples = ${JSON.stringify([token, cookie].map(value => Buffer.from(value).toString('base64')))}.map(value => Buffer.from(value, 'base64').toString()); if (Object.values(process.env).some(value => samples.some(sample => value.includes(sample)))) process.exit(1);`] }];
   // 两次受管别名查询和两次真实 TLS 读取共用阶段预算，单次请求仍限 1 秒。
-  const value = await fixtureWithManagementCache(true, acceptance, { idempotent: true, jobs: [{ command: 'node', args: ['-e', 'process.exit(0)'] }] },
+  const value = await fixtureWithComponentQueries(true, acceptance, { idempotent: true, jobs: [{ command: 'node', args: ['-e', 'process.exit(0)'] }] },
     { deploymentMs: 10_000 });
   const versionHost = `fixture-${value.sha}.vercel.app`;
   const networkFixture = await network(async (request, response) => {
@@ -143,8 +145,13 @@ it('binds credentials after native candidate observation and shares them through
     expect(request.headers[tokenHeader]).toBeUndefined();
     expect(request.headers.cookie).toBeUndefined();
   }
-  for (const contents of [JSON.stringify(report), await readFile(resolve(value.cwd, 'state/release-slot/latest-publish.json'), 'utf8'),
-    await readFile(resolve(value.cwd, 'state/release-slot/state.json'), 'utf8')]) {
+  const stateText = await readFile(resolve(value.cwd, 'state/release-slot/state.json'), 'utf8');
+  const completion = (JSON.parse(stateText) as ManagedState).processes.find(command => command.name === 'completion:0');
+  expect(completion).toMatchObject({ status: 'closed', terminalSha256: expect.stringMatching(/^[a-f0-9]{64}$/u),
+    closure: { exitCode: 0, ownedScope: { status: 'closed', reason: 'normal', empty: true } } });
+  expect(report.completion?.attempts[0]?.jobs[0]).toMatchObject({ status: 'completed', commandId: completion?.id });
+  expect(report.steps.find(step => step.name === 'completion:0')).toMatchObject({ ok: true, exitCode: 0 });
+  for (const contents of [JSON.stringify(report), await readFile(resolve(value.cwd, 'state/release-slot/latest-publish.json'), 'utf8'), stateText]) {
     expect(contents).not.toContain(token);
     expect(contents).not.toContain(cookie);
   }
@@ -155,8 +162,8 @@ it('binds credentials after native candidate observation and shares them through
   await expect.poll(networkFixture.sockets).toBe(0);
 }, 300_000);
 
-it('waits for the staged predecessor to leave the public edge before completing a promotion', async () => {
-  const value = await fixtureWithManagementCache(false, undefined, { idempotent: true, jobs: [{ command: 'node', args: ['-e', 'process.exit(0)'] }] },
+fullReleaseIntegration('waits for the staged predecessor to leave the public edge before completing a promotion', async () => {
+  const value = await fixtureWithComponentQueries(false, undefined, { idempotent: true, jobs: [{ command: 'node', args: ['-e', 'process.exit(0)'] }] },
     { deploymentMs: 10_000 });
   const previous = { schemaVersion: 1, sourceSha: 'd'.repeat(40), configSha256: 'e'.repeat(64), artifactSha256: 'f'.repeat(64) };
   const publicReads: string[] = [];

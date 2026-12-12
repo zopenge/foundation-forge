@@ -4,7 +4,7 @@ import { afterEach, vi } from 'vitest';
 import type { ReleaseConfig, ReleaseTransport } from '../../src/contracts.js';
 
 const boundary = vi.hoisted(() => ({ counter: '', mode: 'ok' }));
-// 创建部署使用受控 Node 子进程。Git、槽位、锁、事务及关闭协议真实运行；指定的 Windows 夹具可复用同一状态的只读 Git 查询。
+// 创建部署使用受控 Node 子进程。Git、槽位、锁、事务及关闭协议真实运行；指定夹具可复用同一状态的只读 Git 查询。
 vi.mock('../../src/node/execution.js', async importOriginal => {
   const original = await importOriginal<typeof import('../../src/node/execution.js')>();
   return { ...original, vercelInvocation: vi.fn((args: readonly string[]) => {
@@ -26,16 +26,20 @@ afterEach(async () => {
 });
 
 export function cacheFixtureManagementQueries(root: string) {
-  if (process.platform === 'win32') restoreQueries.push(installReadQueryComponentExecution(Execution, {
-    fixtureManagementRoot: root, managementOnly: true, reuseSourceIdentity: true,
+  if (process.platform === 'win32' || process.platform === 'linux') restoreQueries.push(installReadQueryComponentExecution(Execution, {
+    fixtureManagementRoot: root, fixtureCheckoutRoot: resolve(root, 'state/release-slot/checkout'),
+    managementOnly: true, reuseSourceIdentity: true,
   }));
 }
-async function fixture(withAlias = false, acceptance?: ReleaseConfig['acceptance'], completion?: ReleaseConfig['completion'],
+async function fixture(withAlias = false,
+  acceptance?: ReleaseConfig['acceptance'] | ((root: string, defaults: ReleaseConfig['acceptance']) => ReleaseConfig['acceptance']),
+  completion?: ReleaseConfig['completion'],
   limits?: Pick<ReleaseConfig['limits'], 'deploymentMs'>) {
-  const value = await managedFixture(({ config }) => {
+  const value = await managedFixture(({ root, config }) => {
     if (config.source.mode !== 'managed-commit') throw new Error('managed source required');
+    const acceptanceChecks = typeof acceptance === 'function' ? acceptance(root, config.acceptance) : acceptance ?? config.acceptance;
     return { ignorePrebuiltOutput: true, config: {
-      ...config, acceptance: acceptance ?? config.acceptance, ...(completion ? { completion } : {}),
+      ...config, acceptance: acceptanceChecks, ...(completion ? { completion } : {}),
       limits: { ...config.limits, ...limits },
       delivery: { mode: 'prebuilt', maxFiles: 100, maxBytes: 1_048_576,
         ...(withAlias ? { versionAlias: { hostnameTemplate: 'fixture-{sha}.vercel.app' } } : {}),
@@ -92,9 +96,13 @@ async function fixture(withAlias = false, acceptance?: ReleaseConfig['acceptance
     creates: async () => Number(await readFile(boundary.counter, 'utf8')) };
 }
 
-export async function fixtureWithManagementCache(...args: Parameters<typeof fixture>) {
+/** 阶段测试读取真实 Git；应用命令、写入和终止证明仍经过受管执行。 */
+export async function fixtureWithComponentQueries(...args: Parameters<typeof fixture>) {
   const value = await fixture(...args);
-  cacheFixtureManagementQueries(value.cwd);
+  restoreQueries.push(installReadQueryComponentExecution(Execution, {
+    readOnlyCheckoutStatus: true, fixtureManagementRoot: value.cwd, reuseSourceIdentity: true,
+    fixtureCheckoutRoot: resolve(value.cwd, 'state/release-slot/checkout'),
+  }));
   return value;
 }
 

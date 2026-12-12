@@ -18,7 +18,7 @@ const session = await createManagedSession(slot, 'publish');
 if (mode === 'cancelled') {
   const controller = new globalThis.AbortController();
   try {
-    await session.execution.run('fixture-cancelled-command', { command: 'node', args: ['-e', 'process.stdout.write("ready");setInterval(()=>{},100)'] },
+    await session.execution.run('fixture-cancelled-command', { command: 'node', args: ['-e', 'process.stdout.write("ready\\n");setInterval(()=>{},100)'] },
       'CHECK_FAILED', undefined, controller.signal, true, text => { if (text.includes('ready')) controller.abort(); });
     throw new Error('expected cancellation');
   } catch (error) { if (error?.code !== 'CANCELLED') throw error; }

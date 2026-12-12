@@ -1,0 +1,160 @@
+import { appendFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { parseCoverageShard } from './ci-coverage-shards.mjs';
+
+const windowsMergeStep = 'Merge Windows coverage';
+const linuxMergeStep = 'Merge Linux coverage';
+const linuxBuildJob = 'ubuntu-24.04 / Node.js 24 / shared coverage build';
+const linuxBuildUpload = 'Upload prepared coverage build';
+const buildDownloadStep = attempt => `Download prepared Linux build (attempt ${attempt})`;
+const windowsGates = 'windows-2025 / Node.js 24 / common gates';
+const windowsCommonScriptStep = 'Run Windows common script partition';
+const windowsConsumers = 'windows-2025 / Node.js 24 / native build and consumers';
+const windowsConsumerStep = 'Verify native Windows build and remaining consumers';
+const windowsTypecheckStep = 'Typecheck the verified Windows build';
+const windowsScriptStep = 'Run required Windows script tests';
+const jobName = index => `windows-2025 / Node.js 24 / shard ${index}`;
+const linuxJobName = index => `ubuntu-24.04 / Node.js 24 / shard ${index}`;
+const positiveInteger = value => Number.isSafeInteger(value) && value > 0;
+const windowsCoverageNames = count => Array.from({ length: count }, (_, offset) => jobName(offset + 1));
+const linuxCoverageNames = count => Array.from({ length: count }, (_, offset) => linuxJobName(offset + 1));
+const completedStep = (job, name) => job.steps?.some(step => step.name === name
+  && step.status === 'completed' && step.conclusion === 'success');
+
+function latestJobs(run, jobs, names, prefix = 'CI_WINDOWS') {
+  const latest = new Map();
+  for (const job of jobs) {
+    if (!names.includes(job.name)) continue;
+    if (String(job.run_id) !== run.id || job.head_sha !== run.revision || !positiveInteger(job.id)
+      || !positiveInteger(job.run_attempt) || job.run_attempt > run.attempt) throw new Error(`${prefix}_JOB_BINDING`);
+    const previous = latest.get(job.name);
+    if (previous?.run_attempt === job.run_attempt) throw new Error(`${prefix}_JOB_BINDING`);
+    if (!previous || job.run_attempt > previous.run_attempt) latest.set(job.name, job);
+  }
+
+  return names.map(name => latest.get(name));
+}
+
+export function inspectLinuxCoverageBuild(run, jobs) {
+  const [build] = latestJobs(run, jobs, [linuxBuildJob]);
+  if (build?.status !== 'completed') return undefined;
+  if (build.conclusion !== 'success' || !completedStep(build, linuxBuildUpload)) throw new Error('CI_LINUX_BUILD_FAILED');
+  return build.run_attempt;
+}
+
+export function requireLatestLinuxBuildForWindows(run, jobs) {
+  const attempt = inspectLinuxCoverageBuild(run, jobs);
+  if (!attempt) throw new Error('CI_LINUX_BUILD_FAILED');
+  const names = [windowsGates, ...windowsCoverageNames(run.count), windowsConsumers];
+  const steps = latestJobs(run, jobs, names);
+  for (const [index, job] of steps.entries()) {
+    const name = names[index];
+    if (job?.status !== 'completed' || job.conclusion !== 'success'
+      || !completedStep(job, buildDownloadStep(attempt))) {
+      throw new Error(`CI_WINDOWS_BUILD_REQUIRED: ${name} must verify Linux build attempt ${attempt}`);
+    }
+    if (name === windowsConsumers && !completedStep(job, windowsConsumerStep)) {
+      throw new Error('CI_WINDOWS_CONSUMER_REQUIRED: native build comparison and consumer checks must pass');
+    }
+    if (name === windowsConsumers && !completedStep(job, windowsTypecheckStep)) {
+      throw new Error('CI_WINDOWS_TYPECHECK_REQUIRED: the Windows workspace typecheck must pass');
+    }
+    const scriptStep = name === windowsGates ? windowsCommonScriptStep : name === windowsConsumers ? windowsScriptStep : undefined;
+    if (scriptStep && !completedStep(job, scriptStep)) {
+      throw new Error(`CI_WINDOWS_SCRIPTS_REQUIRED: ${name} must pass its Windows script partition`);
+    }
+  }
+  return attempt;
+}
+
+export function inspectWindowsCoverageJobs(run, jobs, verifyMerge = false) {
+  return inspectCoverageJobs(run, jobs, windowsCoverageNames(run.count), windowsMergeStep, 'CI_WINDOWS', verifyMerge);
+}
+
+export function inspectLinuxCoverageJobs(run, jobs, verifyMerge = false, buildAttempt) {
+  return inspectCoverageJobs(run, jobs, linuxCoverageNames(run.count), linuxMergeStep, 'CI_LINUX', verifyMerge, buildAttempt);
+}
+
+function inspectCoverageJobs(run, jobs, names, mergeStep, prefix, verifyMerge, buildAttempt) {
+  const ordered = latestJobs(run, jobs, names, prefix);
+  const merger = ordered[run.index - 1];
+  const siblings = verifyMerge ? ordered : ordered.filter((_, offset) => offset !== run.index - 1);
+  for (const job of siblings.filter(row => row?.status === 'completed')) {
+    if (job.conclusion !== 'success') throw new Error(`${prefix}_SHARD_FAILED: ${job.name}`);
+  }
+  if (!merger || siblings.some(job => job?.status !== 'completed')) return undefined;
+  if (verifyMerge) {
+    if (ordered.some(job => job.run_attempt > merger.run_attempt)
+      || !completedStep(merger, mergeStep)) {
+      throw new Error(`${prefix}_MERGE_REQUIRED: rerun the shard that merges coverage`);
+    }
+    const staleBuild = buildAttempt === undefined ? undefined : ordered.find(job => !completedStep(job, buildDownloadStep(buildAttempt)));
+    if (staleBuild) {
+      throw new Error(`${prefix}_BUILD_REQUIRED: ${staleBuild.name} must verify Linux build attempt ${buildAttempt}`);
+    }
+  } else if (merger.run_attempt !== run.attempt || merger.status !== 'in_progress') {
+    throw new Error(`${prefix}_JOB_BINDING`);
+  }
+  return ordered.map(job => job.run_attempt);
+}
+
+async function readJobs(run, repository, token, deadline) {
+  const jobs = [];
+  let page = 1, pages;
+  do {
+    const url = `https://api.github.com/repos/${repository}/actions/runs/${run.id}/jobs?filter=all&per_page=100&page=${page}`;
+    const signal = globalThis.AbortSignal.any([deadline, globalThis.AbortSignal.timeout(10_000)]);
+    const response = await globalThis.fetch(url, { redirect: 'error', signal,
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' } });
+    if (!response.ok) throw new Error(`CI_WINDOWS_JOB_API: ${response.status}`);
+    const result = await response.json();
+    if (!Array.isArray(result.jobs) || !positiveInteger(result.total_count) || result.total_count > 1_000) throw new Error('CI_WINDOWS_JOB_API_INVALID');
+    pages ??= Math.ceil(result.total_count / 100);
+    jobs.push(...result.jobs);
+  } while (page++ < pages);
+  return jobs;
+}
+
+async function runCommand([mode, shard, linuxShard], env) {
+  const { GITHUB_REPOSITORY: repository, GITHUB_RUN_ID: id, GITHUB_SHA: revision, GH_TOKEN: token } = env;
+  const attempt = Number(env.GITHUB_RUN_ATTEMPT);
+  if (!['wait', 'verify', 'wait-build', 'wait-linux'].includes(mode) || !/^[\w.-]+\/[\w.-]+$/u.test(repository ?? '')
+    || !/^[1-9]\d*$/u.test(id ?? '') || !/^[a-f0-9]{40}$/u.test(revision ?? '')
+    || !positiveInteger(attempt) || !token || (mode !== 'verify' && !env.GITHUB_OUTPUT)) throw new Error('CI_WINDOWS_JOB_INPUT');
+  const waitBuild = mode === 'wait-build';
+  const run = { id, revision, attempt, ...(waitBuild ? {} : parseCoverageShard(shard)) };
+  const linuxRun = mode === 'verify' ? { ...run, ...parseCoverageShard(linuxShard) } : undefined;
+  const inspect = mode === 'wait-linux' ? inspectLinuxCoverageJobs : inspectWindowsCoverageJobs;
+  const deadline = globalThis.AbortSignal.timeout(mode === 'verify' ? 25_000 : 360_000);
+  for (;;) {
+    const jobs = await readJobs(run, repository, token, deadline);
+    if (waitBuild) {
+      const built = inspectLinuxCoverageBuild(run, jobs);
+      if (built) {
+        await appendFile(env.GITHUB_OUTPUT, `attempt=${built}\n`);
+        process.stdout.write(`Windows coverage prepared build: attempt ${built}.\n`);
+        return;
+      }
+    } else {
+      const attempts = inspect(run, jobs, mode === 'verify');
+      if (attempts) {
+        if (mode === 'verify') {
+          const latestBuild = requireLatestLinuxBuildForWindows(run, jobs);
+          if (!inspectLinuxCoverageJobs(linuxRun, jobs, true, latestBuild)) throw new Error('CI_LINUX_MERGE_REQUIRED');
+        } else {
+          await appendFile(env.GITHUB_OUTPUT, `attempts=${attempts.join(',')}\n`);
+        }
+        process.stdout.write(`CI coverage ${mode}: shard attempts ${attempts.join(', ')}.\n`);
+        return;
+      }
+    }
+    if (mode === 'verify') throw new Error('CI_WINDOWS_MERGE_REQUIRED');
+    await delay(3_000, undefined, { signal: deadline });
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  await runCommand(process.argv.slice(2), process.env);
+}

@@ -1,6 +1,6 @@
 import { boundary } from './helpers/completion-publication-fixture.js';
 import { completionPhaseFixture } from './helpers/completion-phase-fixture.js';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { completionDeadline } from './helpers/completion-deadline.js';
 import { hasVerifiedManagedClosure, hasVerifiedManagedStop } from '../src/node/managed-closure.js';
 import { waitForManagedReady } from './helpers/managed-readiness.js';
@@ -10,6 +10,9 @@ it.each(['timeout', 'cancel'] as const)('preserves promoted effects and native s
   const controller = new AbortController();
   const deadline = kind === 'timeout' ? completionDeadline(1000) : undefined;
   boundary.deadline = deadline;
+  vi.stubEnv('FORGE_RELEASE_COMPLETION_CONTEXT', '{"productionUrl":"https://forged.invalid"}');
+  vi.stubEnv('FORGE_RELEASE_URL', 'https://forged.invalid');
+  vi.stubEnv('FORGE_RELEASE_DEPLOYMENT_ID', 'dpl_forged');
   const value = await completionPhaseFixture({ mode: 'wait', signal: controller.signal,
     ...(kind === 'timeout' ? { jobTimeoutMs: 1000 } : {}) });
   const running = value.run(), pending = running.then(() => undefined, (error: unknown) => error);
@@ -20,6 +23,15 @@ it.each(['timeout', 'cancel'] as const)('preserves promoted effects and native s
       controller.abort();
       throw new AggregateError([error, await pending], 'completion observation failed', { cause: error });
     }
+    const current = value.session.state;
+    expect(await value.results()).toEqual([expect.objectContaining({
+      cwd: value.session.execution.cwd, lockRunId: current.runId,
+      context: expect.objectContaining({ sourceSha: value.sha, configSha256: value.source.configSha256,
+        artifactSha256: current.prebuilt?.artifactSha256, deploymentId: 'dpl_candidate', productionUrl: value.config.vercel.productionUrl }),
+      metadata: expect.objectContaining({ FORGE_RELEASE_COMMAND: 'publish', FORGE_RELEASE_SHA: value.sha,
+        FORGE_RELEASE_PHASE: 'completion', FORGE_RELEASE_URL: value.config.vercel.productionUrl,
+        FORGE_RELEASE_DEPLOYMENT_ID: 'dpl_candidate', FORGE_RELEASE_VERSION_URL: `https://fixture-${value.sha}.vercel.app` }),
+    })]);
     if (deadline) {
       deadline.advance(999);
       expect(await value.session.slot.store.read()).toMatchObject({ completion: { status: 'running' } });

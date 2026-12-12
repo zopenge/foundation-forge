@@ -27,12 +27,18 @@ test('one workspace project shares transforms and retains every package root and
 
 test('only explicit CI shard mode discovers package-owned scheduling hints', async () => {
   const hinted = [{ ...packages[0], verification: { coverageWorkers: 8,
-    coverageShardWeights: { 'tests/heavy.test.ts': 900 } } }, packages[1]];
-  const normal = await create({ ...options, packages: hinted, env: {} });
+    coverageShardWeights: { 'tests/heavy.test.ts': 900, 'tests/default.test.ts': 300 },
+    windowsCoverageShardWeights: { 'tests/heavy.test.ts': 700 } } }, packages[1]];
+  const normal = await create({ ...options, packages: hinted, platform: 'win32', env: {} });
   assert.equal(normal.test.sequence, undefined);
-  const sharded = await create({ ...options, packages: hinted, env: { FORGE_CHECK_COVERAGE_SHARD: '1' } });
-  assert.equal(typeof sharded.test.sequence.sequencer, 'function');
-  assert.deepEqual(sharded.test.provide.forgeCoverageShardWeights, { [resolve(packages[0].packageRoot, 'tests/heavy.test.ts')]: 900 });
+  const env = { FORGE_CHECK_COVERAGE_SHARD: '1' };
+  const linux = await create({ ...options, packages: hinted, platform: 'linux', env });
+  const windows = await create({ ...options, packages: hinted, platform: 'win32', env });
+  const heavy = resolve(packages[0].packageRoot, 'tests/heavy.test.ts');
+  const defaultWeight = resolve(packages[0].packageRoot, 'tests/default.test.ts');
+  assert.equal(typeof linux.test.sequence.sequencer, 'function');
+  assert.deepEqual(linux.test.provide.forgeCoverageShardWeights, { [heavy]: 900, [defaultWeight]: 300 });
+  assert.deepEqual(windows.test.provide.forgeCoverageShardWeights, { [heavy]: 700, [defaultWeight]: 300 });
 });
 
 test('explicit fast full ordering uses the same package-owned hints without enabling a shard', async () => {
@@ -44,6 +50,17 @@ test('explicit fast full ordering uses the same package-owned hints without enab
   assert.deepEqual(value.test.provide.forgeCoverageShardWeights, { [resolve(packages[0].packageRoot, 'tests/heavy.test.ts')]: 900 });
   assert.equal(value.test.shard, undefined);
   assert.equal(value.test.include.length, 1); assert.equal(value.test.isolate, true); assert.equal(value.test.bail, 1);
+});
+
+test('supplementary merge work is assigned only in Windows CI coverage shards', async () => {
+  const extraWork = { FORGE_CHECK_COVERAGE_EXTRA_WORK: '{"index":3,"weight":180}' };
+  const env = { ...extraWork, FORGE_CHECK_COVERAGE_SHARD: '1' };
+  const windows = await create({ ...options, workers: 4, platform: 'win32', env });
+  assert.deepEqual(windows.test.provide.forgeCoverageShardExtraWork, { index: 3, weight: 180 });
+  const linux = await create({ ...options, platform: 'linux', env });
+  const normal = await create({ ...options, platform: 'win32', env: extraWork });
+  assert.equal(linux.test.provide.forgeCoverageShardExtraWork, undefined);
+  assert.equal(normal.test.provide.forgeCoverageShardExtraWork, undefined);
 });
 
 test('Windows local coverage assigns selected files to a single-worker group after parallel tests', async () => {
@@ -61,7 +78,7 @@ test('Windows local coverage assigns selected files to a single-worker group aft
     const unsplit = await create({ ...options, packages: configured, platform: 'win32', ...selection });
     assert.equal(unsplit.test.projects, undefined);
   }
-  for (const workers of [1, 2]) {
+  for (const workers of [1, 2, 4]) {
     const sharded = await create({ ...options, packages: configured, platform: 'win32', workers,
       env: { FORGE_CHECK_COVERAGE_SHARD: '1' } });
     const [coverage, native] = sharded.test.projects;
@@ -72,6 +89,7 @@ test('Windows local coverage assigns selected files to a single-worker group aft
     assert.equal(native.test.fileParallelism, false);
     assert.equal(native.test.maxWorkers, 1);
     assert.deepEqual(native.test.include, [`one/${serialFile}`]);
+    assert.equal(sharded.test.provide.forgeCoverageSerialWeightFactor, workers > 1 ? Math.min(workers, 3) : undefined);
   }
 });
 

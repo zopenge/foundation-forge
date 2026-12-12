@@ -13,8 +13,10 @@ permissions:
 
 env:
   FORGE_CI_NODE_VERSION: '24.22.2'
+  FORGE_CI_LINUX_SHARDS: '2'
+  FORGE_CI_LINUX_MERGE_INDEX: '2'
   FORGE_CI_WINDOWS_SHARDS: '4'
-  FORGE_CI_WINDOWS_MERGE_INDEX: '3'
+  FORGE_CI_WINDOWS_MERGE_INDEX: '4'
 
 jobs:
   linux-scan-benchmark:
@@ -38,6 +40,9 @@ jobs:
   verify-gates:
     name: ${{ matrix.os }} / Node.js 24 / common gates
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      actions: read
     env:
       FORGE_CHECK_TEST_WORKERS: '1'
     strategy:
@@ -59,8 +64,28 @@ jobs:
           registry-url: https://registry.npmjs.org
       - run: pnpm install --frozen-lockfile
       - run: pnpm check:ci --gates
+        if: matrix.os != 'windows-2025'
+      - name: Find prepared Linux build
+        if: matrix.os == 'windows-2025'
+        id: prepared-build
+        run: node scripts/ci-coverage-jobs.mjs wait-build
         env:
-          FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: ${{ matrix.os == 'windows-2025' && '1' || '0' }}
+          GH_TOKEN: ${{ github.token }}
+      - name: Download prepared Linux build (attempt ${{ steps.prepared-build.outputs.attempt }})
+        uses: actions/download-artifact@v8
+        if: matrix.os == 'windows-2025'
+        with:
+          name: ubuntu-24.04-ci-build-${{ steps.prepared-build.outputs.attempt }}
+          path: tmp/ci-build
+      - run: pnpm check:ci --gates-from-linux tmp/ci-build
+        if: matrix.os == 'windows-2025'
+        env:
+          FORGE_CI_LINUX_BUILD_ATTEMPT: ${{ steps.prepared-build.outputs.attempt }}
+          FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1'
+          FORGE_CI_WINDOWS_CORE_CONSUMERS: '1'
+      - name: Run Windows common script partition
+        if: matrix.os == 'windows-2025'
+        run: pnpm test:scripts --ci-shard 1/2
 
   build-linux:
     name: ubuntu-24.04 / Node.js 24 / shared coverage build
@@ -80,7 +105,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: pnpm check:ci --stage-build tmp/ci-build
-      - uses: actions/upload-artifact@v7
+      - name: Upload prepared coverage build
+        uses: actions/upload-artifact@v7
         with:
           name: ubuntu-24.04-ci-build-${{ github.run_attempt }}
           path: tmp/ci-build/
@@ -90,8 +116,10 @@ jobs:
 
   verify:
     name: ${{ matrix.os }} / Node.js ${{ matrix.node-version }} / shard ${{ matrix.shard }}
-    needs: [build-linux]
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      actions: read
     env:
       FORGE_CHECK_TEST_WORKERS: '2'
     strategy:
@@ -113,12 +141,20 @@ jobs:
           cache: pnpm
           registry-url: https://registry.npmjs.org
       - run: pnpm install --frozen-lockfile
-      - uses: actions/download-artifact@v8
+      # 检出及依赖安装与构建并行，测试只使用已成功上传的对应构建。
+      - name: Find prepared Linux build
+        id: prepared-build
+        run: node scripts/ci-coverage-jobs.mjs wait-build
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Download prepared Linux build (attempt ${{ steps.prepared-build.outputs.attempt }})
+        uses: actions/download-artifact@v8
         with:
-          pattern: ubuntu-24.04-ci-build-*
-          merge-multiple: true
+          name: ubuntu-24.04-ci-build-${{ steps.prepared-build.outputs.attempt }}
           path: tmp/ci-build
       - run: pnpm check:ci --restore-build tmp/ci-build
+        env:
+          FORGE_CI_LINUX_BUILD_ATTEMPT: ${{ steps.prepared-build.outputs.attempt }}
       - run: pnpm check:ci --coverage-shard ${{ matrix.shard }}/2
       - uses: actions/upload-artifact@v7
         with:
@@ -127,6 +163,31 @@ jobs:
           if-no-files-found: error
           include-hidden-files: true
           retention-days: 1
+      - name: Wait for Linux coverage siblings
+        id: coverage-siblings
+        if: matrix.shard == fromJSON(env.FORGE_CI_LINUX_MERGE_INDEX)
+        run: node scripts/ci-coverage-jobs.mjs wait-linux ${{ env.FORGE_CI_LINUX_MERGE_INDEX }}/${{ env.FORGE_CI_LINUX_SHARDS }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/download-artifact@v8
+        if: matrix.shard == fromJSON(env.FORGE_CI_LINUX_MERGE_INDEX)
+        with:
+          pattern: ubuntu-24.04-coverage-*
+          merge-multiple: true
+          path: tmp/ci-merge-shards
+      - name: Include current Linux coverage part
+        if: matrix.shard == fromJSON(env.FORGE_CI_LINUX_MERGE_INDEX)
+        shell: bash
+        run: |
+          part="part-${FORGE_CI_LINUX_MERGE_INDEX}-attempt-${GITHUB_RUN_ATTEMPT}"
+          if [ ! -d "tmp/ci-merge-shards/$part" ]; then
+            cp -R -- "tmp/ci-shards/$part" "tmp/ci-merge-shards/$part"
+          fi
+      - name: Merge Linux coverage
+        if: matrix.shard == fromJSON(env.FORGE_CI_LINUX_MERGE_INDEX)
+        run: pnpm check:ci --merge tmp/ci-merge-shards
+        env:
+          FORGE_CI_EXPECTED_SHARD_ATTEMPTS: ${{ steps.coverage-siblings.outputs.attempts }}
 
   verify-windows:
     name: windows-2025 / Node.js 24 / shard ${{ matrix.shard }}
@@ -135,7 +196,7 @@ jobs:
       contents: read
       actions: read
     env:
-      # 只有普通覆盖率使用四槽，原生串行项目和脚本组独立执行。
+      # 普通覆盖率最多使用四槽，原生串行项目在同一分片单独执行。
       FORGE_CHECK_TEST_WORKERS: '4'
     strategy:
       fail-fast: false
@@ -150,10 +211,25 @@ jobs:
           cache: pnpm
           registry-url: https://registry.npmjs.org
       - run: pnpm install --frozen-lockfile
-      - run: pnpm build
+      - name: Find prepared Linux build
+        id: prepared-build
+        run: node scripts/ci-coverage-jobs.mjs wait-build
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Download prepared Linux build (attempt ${{ steps.prepared-build.outputs.attempt }})
+        uses: actions/download-artifact@v8
+        with:
+          name: ubuntu-24.04-ci-build-${{ steps.prepared-build.outputs.attempt }}
+          path: tmp/ci-build
+      - run: pnpm check:ci --restore-linux-build tmp/ci-build
+        env:
+          FORGE_CI_LINUX_BUILD_ATTEMPT: ${{ steps.prepared-build.outputs.attempt }}
       - run: pnpm check:ci --coverage-shard ${{ matrix.shard }}/${{ env.FORGE_CI_WINDOWS_SHARDS }}
         env:
           FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1'
+          FORGE_CI_WINDOWS_CORE_COVERAGE: '1'
+          # 按约 15 秒、三槽的实测吞吐给覆盖率汇总留出余量。
+          FORGE_CI_WINDOWS_MERGE_WEIGHT: '45'
       - uses: actions/upload-artifact@v7
         with:
           name: windows-2025-coverage-${{ matrix.shard }}-${{ github.run_attempt }}
@@ -164,7 +240,7 @@ jobs:
       - name: Wait for Windows coverage siblings
         id: coverage-siblings
         if: matrix.shard == fromJSON(env.FORGE_CI_WINDOWS_MERGE_INDEX)
-        run: node scripts/ci-windows-coverage.mjs wait ${{ env.FORGE_CI_WINDOWS_MERGE_INDEX }}/${{ env.FORGE_CI_WINDOWS_SHARDS }}
+        run: node scripts/ci-coverage-jobs.mjs wait ${{ env.FORGE_CI_WINDOWS_MERGE_INDEX }}/${{ env.FORGE_CI_WINDOWS_SHARDS }}
         env:
           GH_TOKEN: ${{ github.token }}
       - uses: actions/download-artifact@v8
@@ -173,6 +249,16 @@ jobs:
           pattern: windows-2025-coverage-*
           merge-multiple: true
           path: tmp/ci-merge-shards
+      - name: Include current Windows coverage part
+        if: matrix.shard == fromJSON(env.FORGE_CI_WINDOWS_MERGE_INDEX)
+        shell: pwsh
+        run: |
+          $part = 'part-{0}-attempt-{1}' -f $env:FORGE_CI_WINDOWS_MERGE_INDEX, $env:GITHUB_RUN_ATTEMPT
+          $destination = Join-Path 'tmp/ci-merge-shards' $part
+          if (-not (Test-Path -LiteralPath $destination)) {
+            $source = Join-Path 'tmp/ci-shards' $part
+            Copy-Item -LiteralPath $source -Destination $destination -Recurse -ErrorAction Stop
+          }
       - name: Merge Windows coverage
         if: matrix.shard == fromJSON(env.FORGE_CI_WINDOWS_MERGE_INDEX)
         run: pnpm check:ci --merge tmp/ci-merge-shards
@@ -180,40 +266,48 @@ jobs:
           FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1'
           FORGE_CI_EXPECTED_SHARD_ATTEMPTS: ${{ steps.coverage-siblings.outputs.attempts }}
 
-  merge:
-    name: ubuntu-24.04 / Node.js 24 / complete coverage
-    needs: [verify]
-    runs-on: ubuntu-24.04
+  verify-windows-consumers:
+    name: windows-2025 / Node.js 24 / native build and consumers
+    runs-on: windows-2025
+    permissions:
+      contents: read
+      actions: read
     env:
-      FORGE_CHECK_TEST_WORKERS: '2'
+      FORGE_CHECK_TEST_WORKERS: '1'
     steps:
       - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 10.33.2
+      - uses: ./.github/actions/setup-windows-ci-pnpm
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ env.FORGE_CI_NODE_VERSION }}
           cache: pnpm
           registry-url: https://registry.npmjs.org
       - run: pnpm install --frozen-lockfile
-      - uses: actions/download-artifact@v8
+      - run: pnpm build
+      - name: Find prepared Linux build
+        id: prepared-build
+        run: node scripts/ci-coverage-jobs.mjs wait-build
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Download prepared Linux build (attempt ${{ steps.prepared-build.outputs.attempt }})
+        uses: actions/download-artifact@v8
         with:
-          pattern: ubuntu-24.04-coverage-*
-          merge-multiple: true
-          path: tmp/ci-shards
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: ubuntu-24.04-ci-build-*
-          merge-multiple: true
+          name: ubuntu-24.04-ci-build-${{ steps.prepared-build.outputs.attempt }}
           path: tmp/ci-build
-      - run: pnpm check:ci --restore-build tmp/ci-build
-      - run: pnpm check:ci --merge tmp/ci-shards
+      - name: Verify native Windows build and remaining consumers
+        run: pnpm check:ci --windows-consumer-remainder tmp/ci-build
+        env:
+          FORGE_CI_LINUX_BUILD_ATTEMPT: ${{ steps.prepared-build.outputs.attempt }}
+          FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1'
+      - name: Typecheck the verified Windows build
+        run: pnpm typecheck:built
+      - name: Run required Windows script tests
+        run: pnpm test:scripts --ci-shard 2/2
 
   complete:
     name: Complete CI
     if: ${{ always() }}
-    needs: [verify-gates, verify, verify-windows, merge]
+    needs: [build-linux, verify-gates, verify, verify-windows, verify-windows-consumers]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -222,12 +316,13 @@ jobs:
       - name: Require all real gates and complete coverage
         shell: bash
         run: |
+          test '${{ needs.build-linux.result }}' = success
           test '${{ needs.verify-gates.result }}' = success
           test '${{ needs.verify.result }}' = success
           test '${{ needs.verify-windows.result }}' = success
-          test '${{ needs.merge.result }}' = success
+          test '${{ needs.verify-windows-consumers.result }}' = success
       - uses: actions/checkout@v6
-      - name: Require the current Windows coverage merge
-        run: node scripts/ci-windows-coverage.mjs verify ${{ env.FORGE_CI_WINDOWS_MERGE_INDEX }}/${{ env.FORGE_CI_WINDOWS_SHARDS }}
+      - name: Require the current coverage merges
+        run: node scripts/ci-coverage-jobs.mjs verify ${{ env.FORGE_CI_WINDOWS_MERGE_INDEX }}/${{ env.FORGE_CI_WINDOWS_SHARDS }} ${{ env.FORGE_CI_LINUX_MERGE_INDEX }}/${{ env.FORGE_CI_LINUX_SHARDS }}
         env:
           GH_TOKEN: ${{ github.token }}

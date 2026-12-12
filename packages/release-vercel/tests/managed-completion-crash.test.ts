@@ -9,11 +9,15 @@ import { serveCompletionTransport } from '../package-consumer/completion-rpc.mjs
 import { completionFixture } from './helpers/completion-fixture.js';
 import { fixtureExec } from './helpers/fixture-exec.js';
 import { managedRuns } from './helpers/managed-runs.js';
+import { Execution } from '../src/node/execution.js';
+import { installReadQueryComponentExecution } from './helpers/component-command-runtime.mjs';
 
 const runs = managedRuns();
+let restoreQueries: (() => void) | undefined;
 const fixtures: { value: Awaited<ReturnType<typeof completionFixture>>; stopped: boolean; server?: Awaited<ReturnType<typeof serveCompletionTransport>> }[] = [];
 afterEach(async () => {
   await runs.close();
+  restoreQueries?.(); restoreQueries = undefined;
   for (const fixture of fixtures.splice(0)) {
     await fixture.server?.close();
     // 只有真实coordinator已退出且所有业务子scope停止已证实，才在worker内回收；否则留给父Job核验。
@@ -24,15 +28,19 @@ it('recovers the archived original intent when the coordinator exits before its 
   const value = await completionFixture({ mode: 'fail' }), entry: typeof fixtures[number] = { value, stopped: false }; fixtures.push(entry);
   const server = await serveCompletionTransport(value.transport); entry.server = server;
   const api = pathToFileURL(resolve(import.meta.dirname, '../dist/node.js')).href;
-  await expect(fixtureExec(process.execPath, [resolve(import.meta.dirname, '../package-consumer/completion-worker.mjs'),
+  await expect(fixtureExec(process.execPath, [resolve(import.meta.dirname, 'helpers/completion-component-worker.mjs'),
     api, value.cwd, server.endpoint, value.createCounter, 'crash-publish-receipt'], { cwd: value.cwd, timeout: 180_000 }))
     .rejects.toMatchObject({ code: 71 });
   const location = await readManagedLocation(value.cwd, 'release.config.json');
   const state = JSON.parse(await readFile(location.paths.statePath, 'utf8')) as ManagedState;
   expect(state.processes.every(hasVerifiedManagedStop)).toBe(true); entry.stopped = true;
+  expect(state.processes.map(command => command.name)).toEqual(expect.arrayContaining(['install', 'completion:0']));
   expect(await inspectManagedRecovery(state, location.paths)).toMatchObject({ owner: 'inactive', processes: 'closed' });
   expect(state.completion).toMatchObject({ status: 'failed' });
   await expect(readFile(resolve(location.paths.slotRoot, 'latest-publish.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+  restoreQueries = installReadQueryComponentExecution(Execution, {
+    fixtureManagementRoot: value.cwd, readOnlyCheckoutStatus: true, reuseSourceIdentity: true,
+  });
   const recovered = await runs.run({ command: 'recover', cwd: value.cwd, transport: value.transport });
   expect(recovered, JSON.stringify(recovered.error)).toMatchObject({ ok: true, processes: { status: 'closed' }, completion: { status: 'failed' } });
   const archived = await readFile(resolve(location.paths.slotRoot, `history/${state.runId}.json`));

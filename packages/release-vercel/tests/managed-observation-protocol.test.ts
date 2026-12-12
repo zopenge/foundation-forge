@@ -6,7 +6,7 @@ import type { CommandRunner } from '@openge/forge-command-runner';
 import { Execution, foregroundGitArguments } from '../src/node/execution.js';
 import { assertCheckoutFrozen } from '../src/node/managed-checkout.js';
 import { createManagedSession } from '../src/node/managed-process.js';
-import { hasVerifiedManagedClosure } from '../src/node/managed-closure.js';
+import { hasVerifiedManagedClosure, hasVerifiedManagedStop } from '../src/node/managed-closure.js';
 import { inspectManagedRecovery } from '../src/node/managed-recovery.js';
 import { restoreManagedTerminal } from '../src/node/managed-terminal.js';
 import { ReleaseError } from '../src/node/errors.js';
@@ -91,18 +91,22 @@ it('组件：授权前取消保留受控停止输入及原错误分类', async (
   await session.assertStopped();
 });
 
-it('组件：批次的前置预算超时保留未调用 runner 的耐久证据', async () => {
+it.each([
+  new ReleaseError('BUDGET_EXCEEDED'),
+  new ReleaseError('BUDGET_UNKNOWN', { reason: 'OBSERVATION_DEADLINE', budgetMs: 31_000 }),
+])('组件：前置预算失败 $code 保留未调用 runner 的耐久证据', async failure => {
   const { slot, session, runner, entry } = await prepared({ queries: 0 });
-  const deadline = new ReleaseError('BUDGET_UNKNOWN', { reason: 'OBSERVATION_DEADLINE', budgetMs: 31_000 });
-  vi.spyOn(session.budget, 'sample').mockRejectedValueOnce(deadline);
+  vi.spyOn(session.budget, 'sample').mockRejectedValueOnce(failure);
   entry.unknown = true;
-  await expect(assertCheckoutFrozen(session)).rejects.toBe(deadline);
+  await expect(assertCheckoutFrozen(session)).rejects.toBe(failure);
   expect(runner.observed).toHaveLength(0);
   const disk = await slot.store.read();
   if (!disk) throw new Error('missing disk state');
   const batch = (await restoreManagedTerminal(slot.paths, disk)).state.processes.at(-1);
-  expect(batch).toMatchObject({ status: 'stopped', observationComplete: true, terminalSha256: expect.stringMatching(/^[a-f0-9]{64}$/u) });
+  expect(batch).toMatchObject({ kind: 'checkout-observation', status: 'stopped', observationComplete: true,
+    terminalSha256: expect.stringMatching(/^[a-f0-9]{64}$/u) });
   expect(batch?.observations).toEqual([]);
+  expect(batch && hasVerifiedManagedStop(batch)).toBe(true);
   await session.assertStopped();
   await expect(session.assertClosed()).rejects.toMatchObject({ code: 'PROCESS_STATE_UNKNOWN' });
   entry.unknown = false;

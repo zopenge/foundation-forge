@@ -8,5 +8,11 @@
     "tests/node/reader-cli.test.ts": 6,
     "tests/snapshot-provenance-node.test.ts": 5,
     "tests/read-catalog.test.ts": 6
+  },
+  "windowsCoverageShardWeights": {
+    "tests/node-cli.test.ts": 10,
+    "tests/node-pipeline.test.ts": 13,
+    "tests/node/reader-cli.test.ts": 12,
+    "tests/read-catalog.test.ts": 14
   }
 }

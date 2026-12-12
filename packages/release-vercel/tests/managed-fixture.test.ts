@@ -2,6 +2,7 @@ import * as processes from 'node:child_process';
 import * as files from 'node:fs/promises';
 import { isAbsolute, relative, resolve } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
+import { prepareFixtureGitHistory } from '../package-consumer/fixture-git-history.mjs';
 import { git, managedFixture } from './helpers/managed-fixture.js';
 
 declare module 'vitest' { interface TaskMeta { fixtureRoots?: string[] } }
@@ -90,6 +91,21 @@ it('keeps fixtures independent through real commit, push, clone and cleanup', as
   expect(git(clone, 'status', '--porcelain=v1', '--untracked-files=all')).toBe('');
   await first.dispose(); await expect(files.lstat(first.root)).rejects.toMatchObject({ code: 'ENOENT' });
   expect(await files.readFile(resolve(second.cwd, 'source.txt'), 'utf8')).toBe('candidate\n');
+});
+
+it('keeps every batched consumer Git command inside its original command deadline', async () => {
+  const owner = await fixture();
+  const cwd = resolve(owner.root, 'consumer-source'), remote = resolve(owner.root, 'consumer-remote.git');
+  await files.mkdir(cwd);
+  await files.writeFile(resolve(cwd, 'source.txt'), 'initial\n');
+  const calls = vi.spyOn(processes, 'spawnSync');
+  const history = await prepareFixtureGitHistory(owner.root, cwd, remote, { 'source.txt': 'candidate\n' },
+    { name: 'Consumer', email: 'consumer@example.invalid', timeout: 600_000 });
+  const options = calls.mock.calls.map(call => call[2]);
+  calls.mockRestore();
+  expect(options.map(option => option?.timeout)).toEqual(Array<number>(5).fill(600_000));
+  expect(git(cwd, 'rev-parse', 'HEAD')).toBe(history.sha);
+  expect(git(remote, 'rev-parse', 'main')).toBe(history.initial);
 });
 
 it('cleans a partially prepared fixture when Git fails and preserves the original error', async () => {
