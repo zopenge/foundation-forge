@@ -7,7 +7,7 @@ import test from 'node:test';
 const paths = [
   "packages/release-vercel/tests/cli.test.ts",
   "packages/release-vercel/tests/managed-release.test.ts",
-  "packages/release-vercel/tests/source-managed.test.ts",
+  "packages/release-vercel/tests/source-managed-tree.test.ts",
   "packages/repository-files/package-consumer/verify.mjs",
   "packages/source-snapshot/package-consumer/verify.mjs",
   "packages/source-snapshot/package-consumer/node-v2.mjs",
