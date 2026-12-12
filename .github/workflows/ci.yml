@@ -186,7 +186,7 @@ jobs:
       contents: read
       actions: read
     env:
-      # 只有普通覆盖率使用四槽，原生串行项目和脚本组独立执行。
+      # 普通覆盖率最多使用四槽，原生串行项目在同一分片单独执行。
       FORGE_CHECK_TEST_WORKERS: '4'
     strategy:
       fail-fast: false
@@ -289,6 +289,8 @@ jobs:
         env:
           FORGE_CI_LINUX_BUILD_ATTEMPT: ${{ steps.prepared-build.outputs.attempt }}
           FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1'
+      - name: Run required Windows script tests
+        run: pnpm test:scripts
 
   complete:
     name: Complete CI

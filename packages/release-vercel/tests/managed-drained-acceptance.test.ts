@@ -116,6 +116,13 @@ it.runIf(process.platform === 'win32' && process.arch === 'x64')('releases drain
   expect(await value.creates()).toBe(1);
   expect(value.promotions()).toBe(1);
   expect(await readFile(archivePath, 'utf8')).toBe(archiveText);
+  if (!windowsCoreReleaseCoverage) {
+    const checked = await runRelease({ command: 'check', cwd: value.cwd, transport: value.transport });
+    expect(checked, JSON.stringify(checked.error)).toMatchObject({ ok: true, slotId: failed.slotId });
+    expect(checked.runId).toBeDefined();
+    expect(checked.runId).not.toBe(verified.runId);
+    return;
+  }
   const next = await openManagedSlot(original.source, new Execution(value.cwd, original.source.config, undefined, []));
   try {
     expect(next.slotId).toBe(failed.slotId);

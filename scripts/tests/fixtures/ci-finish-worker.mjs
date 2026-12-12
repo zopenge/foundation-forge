@@ -3,12 +3,11 @@ import { mock } from 'node:test';
 import { Buffer } from 'node:buffer';
 import * as fs from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 // 仅组件边界：所有文件写入、命令和监督器均不可透传；外层正式context监督本worker。
 const phase = process.argv[2], controller = new globalThis.AbortController();
-const windowsScripts = phase === 'coverage-script-groups';
-if (windowsScripts) {
+const hostedWindows = phase === 'coverage-only-windows';
+if (hostedWindows) {
   Object.defineProperty(process, 'platform', { value: 'win32' });
   Object.assign(process.env, { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted',
     FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1', FORGE_CHECK_TEST_WORKERS: '4' });
@@ -20,11 +19,11 @@ const module = (name, namedExports) => mock.module(new URL(`../../${name}`, impo
 await module('check-fingerprint.mjs', { collectWorkspaceFingerprint: async () => ({ files: {}, environmentDigest: 'fixture' }), collectDistDigests: async () => ({}) });
 await module('workspace-packages.mjs', { discoverWorkspacePackageModel: async () => ({ packages: [] }) });
 let finalized = 0;
-const context = { root, budget: { limit: windowsScripts ? 4 : 1 }, run: async () => { throw primary; },
+const context = { root, budget: { limit: hostedWindows ? 4 : 1 }, run: async () => { throw primary; },
   finalize: async () => {
     finalized++;
     if (phase.startsWith('own-') || phase.startsWith('coverage-failure')) throw cleanup;
-    if (phase !== 'coverage-before-write' && !windowsScripts) controller.abort(reason);
+    if (phase !== 'coverage-before-write' && !hostedWindows) controller.abort(reason);
   } };
 await module('test-run-context.mjs', { createTestRunContext: async () => context });
 await mock.module('node:child_process', { namedExports: { spawnSync: () => ({ status: 0, stdout: 'a'.repeat(40) }) } });
@@ -53,18 +52,8 @@ if (phase.startsWith('own-')) {
   await assert.rejects(operation, error =>
     error instanceof AggregateError && error.errors.includes(primary) && error.errors.includes(cleanup) && error.cause === primary);
 } else {
-  const scriptFile = fileURLToPath(new URL('../first.test.mjs', import.meta.url));
-  let coverageRan = false, scriptsRan = false;
-  if (windowsScripts) await module('run-script-tests.mjs', {
-    discoverScriptTestFiles: async () => [scriptFile],
-    selectCiScriptShard: async () => [scriptFile],
-    runScriptTestSuite: async (handle, options) => {
-      assert.equal(handle.budget.limit, 4);
-      assert.equal(coverageRan, true);
-      assert.notEqual(options.serial, true);
-      assert.deepEqual(options.files, [scriptFile]);
-      scriptsRan = true;
-    },
+  if (hostedWindows) await module('run-script-tests.mjs', {
+    runScriptTestSuite: async () => { throw new Error('coverage-only must not repeat the Windows script gate'); },
   });
   await module('check-full.mjs', { runFullCheck: async options => {
     assert.equal(phase.startsWith('coverage-'), false, 'coverage-only must not repeat common gates');
@@ -73,7 +62,6 @@ if (phase.startsWith('own-')) {
   await module('run-workspace-coverage-batch.mjs', {
     runWorkspaceCoverageBatch: async () => {
       if (phase.startsWith('coverage-failure')) throw primary;
-      coverageRan = true;
       return { blobPath: `${root}/blob.json`, result: { testResults: [], numPassedTests: 0, numPendingTests: 0 } };
     },
     mergeWorkspaceCoverage: async () => {},
@@ -85,10 +73,7 @@ if (phase.startsWith('own-')) {
       assert.equal(index, 1); assert.equal(attempt, process.env.GITHUB_RUN_ATTEMPT ?? null); return 'fixture-part-1';
     },
     persistCoverageShard: async value => {
-      if (windowsScripts) {
-        assert.equal(scriptsRan, true);
-        assert.deepEqual(value.part.scriptFiles, ['scripts/tests/first.test.mjs']);
-      }
+      if (hostedWindows) assert.equal(value.part.scriptFiles, undefined);
       persisted++;
       await Promise.resolve(); controller.abort(reason);
     },

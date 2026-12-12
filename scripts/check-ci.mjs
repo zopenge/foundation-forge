@@ -8,7 +8,6 @@ import { runFullCheck } from './check-full.mjs';
 import { openCheckCancellation } from './check-cancellation.mjs';
 import { coverageShardDirectoryName, parseCoverageShard, persistCoverageShard, readCoverageShardArtifacts } from './ci-coverage-shards.mjs';
 import { comparePreparedLinuxBuild, restorePreparedCoverageBuild, stagePreparedCoverageBuild } from './ci-coverage-build.mjs';
-import { discoverScriptTestFiles, runScriptTestSuite, selectCiScriptShard } from './run-script-tests.mjs';
 import { runWorkspaceCoverageBatch, mergeWorkspaceCoverage } from './run-workspace-coverage-batch.mjs';
 import { discoverPackageTestFiles } from './run-workspace-coverage.mjs';
 import { discoverWorkspacePackageModel } from './workspace-packages.mjs';
@@ -21,7 +20,7 @@ const repoPath = file => relative(repositoryRoot, file).replaceAll('\\', '/');
 const hostedActions = () => process.env.GITHUB_ACTIONS === 'true'
   && process.env.RUNNER_ENVIRONMENT === 'github-hosted';
 const coverageCommands = new Set(['coverage-shard', 'merge', 'stage-build', 'restore-build', 'restore-linux-build']);
-const portableBuildCommands = new Set(['restore-linux-build', 'verify-linux-build', 'gates-from-linux', 'windows-consumer-remainder']);
+const portableBuildCommands = new Set(['restore-linux-build', 'gates-from-linux', 'windows-consumer-remainder']);
 
 export function ciWorkerLimit(kind, { workers = testWorkerLimit(), platform = process.platform, hosted = hostedActions() } = {}) {
   if (portableBuildCommands.has(kind) && (!hosted || platform !== 'win32')) throw new Error('CI_WORKER_BUDGET');
@@ -37,7 +36,7 @@ export function parseCiCheckArguments(args) {
     parseCoverageShard(args[1]); return { kind: args[0].slice(2), shard: args[1] };
   }
   const directoryCommands = ['--merge', '--stage-build', '--restore-build', '--restore-linux-build',
-    '--verify-linux-build', '--gates-from-linux', '--windows-consumer-remainder'];
+    '--gates-from-linux', '--windows-consumer-remainder'];
   if (directoryCommands.includes(args[0]) && args[1] && !args[1].startsWith('--')) {
     return { kind: args[0].slice(2), directory: args[1] };
   }
@@ -74,15 +73,11 @@ export async function runCiCheck(args, signal) {
   const before = await collectWorkspaceFingerprint(repositoryRoot);
   const restoreBuild = directory => restorePreparedCoverageBuild({ repositoryRoot, directory, packages: model.packages,
     attempt: process.env.GITHUB_RUN_ATTEMPT, linuxBuildAttempt, bind: digests => binding(model, before, digests), signal });
-  const compareBuild = (directory, current) => comparePreparedLinuxBuild({ repositoryRoot, directory,
-    attempt: current.attempt, linuxBuildAttempt, binding: current, signal });
-  if (['stage-build', 'restore-build', 'restore-linux-build', 'verify-linux-build'].includes(command.kind)) {
+  if (['stage-build', 'restore-build', 'restore-linux-build'].includes(command.kind)) {
     if (!hostedActions()) throw new Error('CI_BUILD_HOST_REQUIRED');
     const directory = resolve(repositoryRoot, command.directory), packages = model.packages;
     if (command.kind === 'stage-build') {
       await stagePreparedCoverageBuild({ repositoryRoot, directory, packages, binding: await binding(model, before), signal });
-    } else if (command.kind === 'verify-linux-build') {
-      await compareBuild(directory, await binding(model, before));
     } else {
       await restoreBuild(directory);
     }
@@ -108,7 +103,8 @@ export async function runCiCheck(args, signal) {
   if (command.kind === 'windows-consumer-remainder') {
     // 对照同次运行的 Linux 构建，再实际打包和安装 Windows 作业编译的产物。
     const beforeBuild = await binding(model, before);
-    await compareBuild(resolve(repositoryRoot, command.directory), beforeBuild);
+    await comparePreparedLinuxBuild({ repositoryRoot, directory: resolve(repositoryRoot, command.directory),
+      attempt: beforeBuild.attempt, linuxBuildAttempt, binding: beforeBuild, signal });
     const { verifyLocalPackages } = await import('./package-consumer-runner.mjs');
     await verifyLocalPackages({ repositoryRoot, verificationRoot: resolve(repositoryRoot, 'tmp', 'package-verification'),
       consumerSmokePartition: 'remaining', signal });
@@ -128,7 +124,7 @@ export async function runCiCheck(args, signal) {
     const windowsCore = windowsCoverage && process.env.FORGE_CI_WINDOWS_CORE_COVERAGE === '1';
     try { await lstat(resolve(directory, coverageShardDirectoryName(shard.index, process.env.GITHUB_RUN_ATTEMPT ?? null))); throw new Error('CI_SHARD_OUTPUT_EXISTS'); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
-    let partial, context, scriptFiles;
+    let partial, context;
     const coverage = async options => {
       context = options.context; partial = await runWorkspaceCoverageBatch({ ...options, shard: command.shard, extraWork, windowsCore });
     };
@@ -139,12 +135,6 @@ export async function runCiCheck(args, signal) {
       const failures = [];
       try {
         await coverage({ packages: model.packages, context });
-        if (distributed) {
-          signal?.throwIfAborted();
-          const files = await selectCiScriptShard(shard);
-          await runScriptTestSuite(context, { files });
-          scriptFiles = files.map(repoPath);
-        }
       } catch (error) { failures.push(error); }
       try { await context.finalize(); } catch (error) { failures.push(error); }
       if (failures.length === 1) throw failures[0];
@@ -155,7 +145,6 @@ export async function runCiCheck(args, signal) {
     const blob = await readFile(partial.blobPath), part = {
       schemaVersion: 1, kind: 'ci-coverage-shard', shard, binding: await binding(model, before),
       files: partial.result.testResults.map(value => repoPath(value.name)),
-      ...(scriptFiles ? { scriptFiles } : {}),
       passed: partial.result.numPassedTests, skipped: partial.result.numPendingTests,
       audit: JSON.parse(await readFile(resolve(context.root, 'summary.json'), 'utf8')),
       environmentDigest: before.environmentDigest,
@@ -169,7 +158,6 @@ export async function runCiCheck(args, signal) {
   const selected = model.packages.filter(value => value.manifest.scripts?.['test:coverage']);
   const expectedFiles = (await Promise.all(selected.map(async value => (await discoverPackageTestFiles(value.packageRoot))
     .map(file => repoPath(resolve(value.packageRoot, file)))))).flat();
-  const expectedScripts = distributed ? (await discoverScriptTestFiles()).map(repoPath) : undefined;
   const latestAttempts = process.env.FORGE_CI_EXPECTED_SHARD_ATTEMPTS;
   const hostedLinux = hostedActions() && process.platform === 'linux';
   if (latestAttempts !== undefined && (!(distributed || hostedLinux) || !/^[1-9]\d*(?:,[1-9]\d*){1,7}$/u.test(latestAttempts))) {
@@ -178,7 +166,7 @@ export async function runCiCheck(args, signal) {
   const expectedAttempts = latestAttempts?.split(',').map(Number);
   const directory = resolve(repositoryRoot, command.directory);
   const artifacts = await readCoverageShardArtifacts({ repositoryRoot, directory,
-    binding: await binding(model, before), expectedFiles, expectedScripts, expectedAttempts });
+    binding: await binding(model, before), expectedFiles, expectedAttempts });
   signal?.throwIfAborted();
   const context = await createTestRunContext({ packages: model.packages, workers: 1, signal });
   const failures = [];

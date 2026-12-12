@@ -8,7 +8,6 @@ test('CI entry explicitly distinguishes partial shards from report merging', asy
   assert.deepEqual(parseCiCheckArguments(['--stage-build', 'tmp/ci-build']), { kind: 'stage-build', directory: 'tmp/ci-build' });
   assert.deepEqual(parseCiCheckArguments(['--restore-build', 'tmp/ci-build']), { kind: 'restore-build', directory: 'tmp/ci-build' });
   assert.deepEqual(parseCiCheckArguments(['--restore-linux-build', 'tmp/ci-build']), { kind: 'restore-linux-build', directory: 'tmp/ci-build' });
-  assert.deepEqual(parseCiCheckArguments(['--verify-linux-build', 'tmp/ci-build']), { kind: 'verify-linux-build', directory: 'tmp/ci-build' });
   for (const args of [[], ['--full'], ['--shard'], ['--shard', '0/2'], ['--merge'],
     ['--merge', '--shard'], ['--shard', '1/2', '--full']]) assert.throws(() => parseCiCheckArguments(args), /CI_/u);
 });
@@ -31,8 +30,6 @@ test('the two-worker budget belongs only to hosted coverage and its build eviden
   const hostedLinux = { hosted: true, platform: 'linux', workers: 2 };
   assert.equal(ciWorkerLimit('restore-linux-build', { ...hostedLinux, platform: 'win32', workers: 4 }), 4);
   assert.throws(() => ciWorkerLimit('restore-linux-build', hostedLinux), /CI_WORKER_BUDGET/u);
-  assert.equal(ciWorkerLimit('verify-linux-build', { ...hostedLinux, platform: 'win32', workers: 1 }), 1);
-  assert.throws(() => ciWorkerLimit('verify-linux-build', { ...hostedLinux, platform: 'win32', workers: 4 }), /CI_WORKER_BUDGET/u);
   assert.equal(ciWorkerLimit('gates-from-linux', { ...hostedLinux, platform: 'win32', workers: 1 }), 1);
   assert.throws(() => ciWorkerLimit('gates-from-linux', { ...hostedLinux, platform: 'win32', workers: 4 }), /CI_WORKER_BUDGET/u);
   assert.equal(ciWorkerLimit('windows-consumer-remainder', { ...hostedLinux, platform: 'win32', workers: 1 }), 1);

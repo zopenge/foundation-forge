@@ -360,6 +360,12 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
   assert.deepEqual(remainder.env, { ...restoreWindows.env, FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1' });
   assert.equal(remainder['continue-on-error'], undefined);
   assert.equal(windows.steps.some(step => step.run?.includes('--windows-consumer-remainder')), false);
+  const windowsScripts = consumers.steps.find(step => step.name === 'Run required Windows script tests');
+  assert.equal(windowsScripts?.run, 'pnpm test:scripts');
+  assert.equal(windowsScripts.if, undefined);
+  assert.equal(windowsScripts['continue-on-error'], undefined);
+  assert.equal(windowsScripts.env, undefined);
+  assert.ok(consumers.steps.indexOf(remainder) < consumers.steps.indexOf(windowsScripts));
   assert.equal(upload.with['if-no-files-found'], 'error');
   assert.equal(upload.with['include-hidden-files'], true);
   assert.equal(upload.with.path, 'tmp/ci-shards/');

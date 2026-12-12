@@ -35,13 +35,6 @@ export const groupScriptTestFiles = (files, scheduling, count, available = files
 export const discoverScriptTestFiles = async () => (await readdir(directory)).filter(name => name.endsWith('.test.mjs'))
   .sort().map(name => resolve(directory, name));
 
-export async function selectCiScriptShard({ index, count }) {
-  if (!Number.isInteger(index) || index < 1 || index > count) throw invalidScheduling();
-  const [files, scheduling] = await Promise.all([discoverScriptTestFiles(), readScheduling()]);
-  const shards = groupScriptTestFiles(files.map(file => basename(file)), scheduling, count);
-  return shards[index - 1].map(file => resolve(directory, file));
-}
-
 export const runScriptTestSuite = async (context, { files: selected, scheduling: suppliedScheduling, serial = false } = {}) => {
   const available = await discoverScriptTestFiles();
   const files = selected ? selected.map(path => resolve(repositoryRoot, path)) : available;

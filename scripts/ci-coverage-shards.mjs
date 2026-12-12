@@ -58,28 +58,18 @@ export function assertCoverageShardAudit(audit, workers) {
     || audit.observedWorkerLimit < audit.limit || !Array.isArray(audit.remainingWorkers) || audit.remainingWorkers.length) fail('AUDIT');
 }
 
-function inspectScriptFiles({ scriptFiles }, expected) {
-  if (!expected && scriptFiles === undefined) return [];
-  if (!expected || !Array.isArray(scriptFiles) || scriptFiles.length === 0
-    || new Set(scriptFiles).size !== scriptFiles.length || scriptFiles.some(file => !expected.has(file))) fail('SCRIPT_FILES');
-  return scriptFiles;
-}
-
 /** 分片只能合成完整CI证据，不能成为发布准入所需的full收据。 */
-export function validateCoverageShards(parts, binding, expectedFiles, expectedScripts) {
+export function validateCoverageShards(parts, binding, expectedFiles) {
   if (!Array.isArray(parts) || parts.length < 2 || parts.length > 8) fail('INCOMPLETE');
-  const indexes = new Set(), files = [], scripts = [], result = { files, passed: 0, skipped: 0 };
-  const expectedScriptSet = expectedScripts && new Set(expectedScripts);
+  const indexes = new Set(), files = [], result = { files, passed: 0, skipped: 0 };
   for (const part of parts) {
     assertPart(part, binding);
     if (part.shard.count !== parts.length || indexes.has(part.shard.index)) fail('INVALID');
     indexes.add(part.shard.index); files.push(...part.files);
-    scripts.push(...inspectScriptFiles(part, expectedScriptSet));
     result.passed += part.passed; result.skipped += part.skipped;
   }
   files.sort();
   if (new Set(files).size !== files.length || !isDeepStrictEqual(files, [...expectedFiles].sort())) fail('FILES');
-  if (expectedScripts && !isDeepStrictEqual(scripts.sort(), [...expectedScripts].sort())) fail('SCRIPT_FILES');
   return result;
 }
 
@@ -108,10 +98,9 @@ export async function persistCoverageShard({ repositoryRoot, directory, part, bl
   return target;
 }
 
-export async function readCoverageShardArtifacts({ repositoryRoot, directory, binding, expectedFiles, expectedScripts, expectedAttempts }) {
+export async function readCoverageShardArtifacts({ repositoryRoot, directory, binding, expectedFiles, expectedAttempts }) {
   await lstat(directory);
   const root = await ensureTestTemporaryDirectory(repositoryRoot, directory), selected = new Map(), expected = new Set(expectedFiles);
-  const expectedScriptSet = expectedScripts && new Set(expectedScripts);
   let shardCount;
   for (const entry of await readdir(root, { withFileTypes: true })) {
     if (!/^part-[1-8]-attempt-(?:local|[1-9]\d*)$/u.test(entry.name) || !entry.isDirectory() || entry.isSymbolicLink()) fail('ARTIFACT');
@@ -121,7 +110,6 @@ export async function readCoverageShardArtifacts({ repositoryRoot, directory, bi
     if (shardCount !== undefined && shardCount !== part.shard.count) fail('INVALID');
     shardCount = part.shard.count;
     if (part.files.some(file => !expected.has(file))) fail('FILES');
-    inspectScriptFiles(part, expectedScriptSet);
     const bytes = await readBounded(resolve(target, 'blob.json'), 64 * 1024 * 1024);
     if (coverageShardDirectoryName(part.shard.index, part.binding.attempt) !== entry.name || digest(bytes) !== part.blobSha256) fail('BLOB');
     const previous = selected.get(part.shard.index);
@@ -130,6 +118,6 @@ export async function readCoverageShardArtifacts({ repositoryRoot, directory, bi
   }
   const entries = [...selected.values()].sort((left, right) => left.part.shard.index - right.part.shard.index);
   if (expectedAttempts !== undefined && !isDeepStrictEqual(entries.map(value => value.attempt), expectedAttempts)) fail('ATTEMPT');
-  return { expected: validateCoverageShards(entries.map(value => value.part), binding, expectedFiles, expectedScripts),
+  return { expected: validateCoverageShards(entries.map(value => value.part), binding, expectedFiles),
     blobs: entries.map(({ name, bytes }) => ({ name, bytes })) };
 }

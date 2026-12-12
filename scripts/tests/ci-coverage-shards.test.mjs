@@ -92,7 +92,14 @@ test('Complete CI requires Windows evidence from the latest Linux build, even af
   const staleConsumer = completed(consumerName, 1, 'Download prepared Linux build (attempt 1)');
   staleConsumer.steps.push(verified);
   assert.throws(() => requireLatestLinuxBuildForWindows(run, [...otherJobs, staleConsumer]), /CI_WINDOWS_BUILD_REQUIRED:.*native build and consumers/u);
-  assert.doesNotThrow(() => requireLatestLinuxBuildForWindows(run, [...otherJobs, { ...consumers, steps: [...consumers.steps, verified] }]));
+  const verifiedConsumer = { ...consumers, steps: [...consumers.steps, verified] };
+  assert.throws(() => requireLatestLinuxBuildForWindows(run, [...otherJobs, verifiedConsumer]), /CI_WINDOWS_SCRIPTS_REQUIRED/u);
+  const scripts = { name: 'Run required Windows script tests', status: 'completed', conclusion: 'success' };
+  for (const conclusion of ['failure', 'skipped', 'cancelled']) {
+    const job = { ...consumers, steps: [...verifiedConsumer.steps, { ...scripts, conclusion }] };
+    assert.throws(() => requireLatestLinuxBuildForWindows(run, [...otherJobs, job]), /CI_WINDOWS_SCRIPTS_REQUIRED/u);
+  }
+  assert.doesNotThrow(() => requireLatestLinuxBuildForWindows(run, [...otherJobs, { ...consumers, steps: [...verifiedConsumer.steps, scripts] }]));
 });
 
 test('CI shard arguments reject omitted, zero, duplicate separators and unbounded shard counts', async () => {
@@ -107,18 +114,6 @@ test('CI shard arguments reject omitted, zero, duplicate separators and unbounde
 test('complete CI shard evidence covers each current test file exactly once and remains partial', async () => {
   const { validateCoverageShards } = await import('../ci-coverage-shards.mjs');
   assert.deepEqual(validateCoverageShards([part(2), part(1)], binding, files), { files, passed: 2, skipped: 0 });
-});
-
-test('Windows CI merge independently requires every delegated script test exactly once', async () => {
-  const { validateCoverageShards } = await import('../ci-coverage-shards.mjs');
-  const expectedScripts = ['scripts/tests/first.test.mjs', 'scripts/tests/second.test.mjs'];
-  const completed = [part(1), part(2)].map((value, index) => ({ ...value, scriptFiles: [expectedScripts[index]] }));
-  assert.deepEqual(validateCoverageShards(completed, binding, files, expectedScripts), { files, passed: 2, skipped: 0 });
-  for (const scripts of [undefined, [], [expectedScripts[0]], ['scripts/tests/unexpected.test.mjs']]) {
-    const changed = [completed[0], { ...completed[1], scriptFiles: scripts }];
-    assert.throws(() => validateCoverageShards(changed, binding, files, expectedScripts), /CI_SHARD_SCRIPT_FILES/u);
-  }
-  assert.throws(() => validateCoverageShards(completed, binding, files), /CI_SHARD_SCRIPT_FILES/u);
 });
 
 test('CI merge reuses unchanged successful shards from earlier attempts of the same run', async () => {

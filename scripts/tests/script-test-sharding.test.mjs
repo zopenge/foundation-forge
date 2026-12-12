@@ -9,15 +9,15 @@ import { createTestWorkerBudget } from '../test-worker-budget.mjs';
 const { runScriptTestSuite } = scriptTests;
 const groupScriptTestFiles = (...args) => scriptTests.groupScriptTestFiles(...args);
 
-test('Windows CI distributes all existing script files exactly once across complete shard sets', async () => {
+test('the one-worker full script suite includes every discovered file once in one supervised group', async () => {
   const expected = await scriptTests.discoverScriptTestFiles();
-  for (const count of [4, 5, 6, 7, 8]) {
-    const shards = await Promise.all(Array.from({ length: count }, (_, index) =>
-      scriptTests.selectCiScriptShard({ index: index + 1, count })));
-    assert.ok(shards.every(files => files.length > 0));
-    assert.deepEqual(shards.flat().sort(), expected);
-  }
-  await assert.rejects(scriptTests.selectCiScriptShard({ index: 9, count: 8 }), /SCRIPT_TEST_SCHEDULING_INVALID/u);
+  const groups = [];
+  await runScriptTestSuite({ budget: { limit: 1, run: (spec, task) => {
+    assert.equal(spec.workers, 1);
+    return task({ workers: 1 });
+  } }, execute: async spec => { groups.push(spec.args.slice(1)); } });
+  assert.ok(expected.length > 0);
+  assert.deepEqual(groups, [expected]);
 });
 
 const gate = () => { let resolve; const promise = new Promise(accept => { resolve = accept; }); return { promise, resolve }; };
