@@ -20,6 +20,16 @@ test('the one-worker full script suite includes every discovered file once in on
   assert.deepEqual(groups, [expected]);
 });
 
+test('the two Windows CI script partitions cover every discovered file exactly once', async () => {
+  const expected = await scriptTests.discoverScriptTestFiles();
+  const groups = await Promise.all(['1/2', '2/2'].map(shard => scriptTests.selectScriptSuiteFiles(['--ci-shard', shard])));
+  assert.ok(groups.every(group => group.length > 0));
+  assert.deepEqual(groups.flat().sort(), expected);
+  assert.equal(await scriptTests.selectScriptSuiteFiles([]), undefined);
+  await assert.rejects(scriptTests.selectScriptSuiteFiles(['--ci-shard', '3/2']), /CI_SHARD_ARGUMENT/u);
+  await assert.rejects(scriptTests.selectScriptSuiteFiles(['--ci-shard']), /SCRIPT_TEST_SCHEDULING_INVALID/u);
+});
+
 const gate = () => { let resolve; const promise = new Promise(accept => { resolve = accept; }); return { promise, resolve }; };
 const fixtures = ['scripts/tests/test-worker-budget.test.mjs', 'scripts/tests/spawn-options.test.mjs',
   'scripts/tests/script-test-launch.test.mjs', 'scripts/tests/script-test-sharding.test.mjs', 'scripts/tests/quick-check.test.mjs'];

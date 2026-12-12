@@ -97,7 +97,7 @@ Vitest调度编号可能在旧worker退出前复用，因此真实fork槽持有�
 
 Linux 公共门禁通过 `pnpm check:ci --gates` 执行完整构建、静态检查、脚本测试和真实 tarball 消费者验证。Windows 公共门禁通过 `pnpm check:ci --gates-from-linux <目录>` 恢复已核对的同次编译产物，并在 Windows 上实际打包、安装和验证消费者。覆盖率分片从干净 checkout 安装依赖，准备构建产物后调用 `pnpm check:ci --coverage-shard <index/count>`。Windows 四片的普通覆盖率每台最多四个 worker，Linux 两片每台最多两个 worker。Windows 分片将包内声明的原生进程测试放到同一分片的串行项目，在普通测试排空后由一个 worker 执行。两个平台的公共门禁与覆盖率汇总各以一个 worker 执行。根上下文审计实际 worker 预算。公共门禁与覆盖率分片均不产生 full 收据。旧 `--shard` 保留包含公共门禁的行为，供已有调用使用。
 
-Windows 公共门禁在恢复已验证的构建并完成干净消费者安装后，并行执行消费者验收和 lint、循环依赖检查。Windows 原生构建与消费者作业对已比对的原生构建执行完整类型检查，随后通过 `pnpm test:scripts` 发现全部脚本测试，在单 worker 预算内逐文件隔离执行。Windows 多 worker 分片将串行文件按其独占的容量折算权重，同组优先调度已知的长用例。更新 `coverageShardWeights` 时使用可比较的 CI 文件耗时，核对两个平台的最慢分片。覆盖率汇总独立核验全部覆盖率测试文件的完整并集。
+Windows 公共门禁在恢复已验证的构建并完成干净消费者安装后，并行执行消费者验收和 lint、循环依赖检查。Windows 原生构建与消费者作业对已比对的原生构建执行完整类型检查。这两个 Windows 作业各使用一个 worker，按 `pnpm test:scripts` 发现的完整文件集合分配互补的脚本测试，逐文件隔离执行。Windows 多 worker 分片将串行文件按其独占的容量折算权重，同组优先调度已知的长用例。更新 `coverageShardWeights` 时使用可比较的 CI 文件耗时，核对两个平台的最慢分片。覆盖率汇总独立核验全部覆盖率测试文件的完整并集。
 
 Windows 分片可通过包内 `windowsCoverageShardWeights` 覆盖个别文件的通用权重。根据对应平台的同条件计时校准权重，保持分片合并的测试集合验证。
 

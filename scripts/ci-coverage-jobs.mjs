@@ -9,6 +9,7 @@ const linuxMergeStep = 'Merge Linux coverage';
 const linuxBuildJob = 'ubuntu-24.04 / Node.js 24 / shared coverage build';
 const linuxBuildUpload = 'Upload prepared coverage build';
 const windowsGates = 'windows-2025 / Node.js 24 / common gates';
+const windowsCommonScriptStep = 'Run Windows common script partition';
 const windowsConsumers = 'windows-2025 / Node.js 24 / native build and consumers';
 const windowsConsumerStep = 'Verify native Windows build and remaining consumers';
 const windowsTypecheckStep = 'Typecheck the verified Windows build';
@@ -59,8 +60,9 @@ export function requireLatestLinuxBuildForWindows(run, jobs) {
     if (name === windowsConsumers && !completedStep(job, windowsTypecheckStep)) {
       throw new Error('CI_WINDOWS_TYPECHECK_REQUIRED: the Windows workspace typecheck must pass');
     }
-    if (name === windowsConsumers && !completedStep(job, windowsScriptStep)) {
-      throw new Error('CI_WINDOWS_SCRIPTS_REQUIRED: the full Windows script suite must pass');
+    const scriptStep = name === windowsGates ? windowsCommonScriptStep : name === windowsConsumers ? windowsScriptStep : undefined;
+    if (scriptStep && !completedStep(job, scriptStep)) {
+      throw new Error(`CI_WINDOWS_SCRIPTS_REQUIRED: ${name} must pass its Windows script partition`);
     }
   }
 }

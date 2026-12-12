@@ -83,6 +83,9 @@ jobs:
           FORGE_CI_LINUX_BUILD_ATTEMPT: ${{ steps.prepared-build.outputs.attempt }}
           FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1'
           FORGE_CI_WINDOWS_CORE_CONSUMERS: '1'
+      - name: Run Windows common script partition
+        if: matrix.os == 'windows-2025'
+        run: pnpm test:scripts --ci-shard 1/2
 
   build-linux:
     name: ubuntu-24.04 / Node.js 24 / shared coverage build
@@ -292,7 +295,7 @@ jobs:
       - name: Typecheck the verified Windows build
         run: pnpm typecheck:built
       - name: Run required Windows script tests
-        run: pnpm test:scripts
+        run: pnpm test:scripts --ci-shard 2/2
 
   complete:
     name: Complete CI

@@ -3,6 +3,7 @@ import { basename, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { discoverWorkspacePackageModel } from './workspace-packages.mjs';
 import { createTestRunContext } from './test-run-context.mjs';
+import { parseCoverageShard } from './ci-coverage-shards.mjs';
 
 const repositoryRoot = fileURLToPath(new URL('../', import.meta.url));
 const directory = resolve(repositoryRoot, 'scripts/tests');
@@ -34,6 +35,15 @@ export const groupScriptTestFiles = (files, scheduling, count, available = files
 
 export const discoverScriptTestFiles = async () => (await readdir(directory)).filter(name => name.endsWith('.test.mjs'))
   .sort().map(name => resolve(directory, name));
+
+export async function selectScriptSuiteFiles(args) {
+  if (!args.length) return undefined;
+  if (args.length !== 2 || args[0] !== '--ci-shard') throw invalidScheduling();
+  const { index, count } = parseCoverageShard(args[1]);
+  const [files, scheduling] = await Promise.all([discoverScriptTestFiles(), readScheduling()]);
+  const groups = groupScriptTestFiles(files.map(file => basename(file)), scheduling, count);
+  return groups[index - 1].map(file => resolve(directory, file));
+}
 
 export const runScriptTestSuite = async (context, { files: selected, scheduling: suppliedScheduling, serial = false } = {}) => {
   const available = await discoverScriptTestFiles();
@@ -67,9 +77,10 @@ export const runScriptTestSuite = async (context, { files: selected, scheduling:
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   let context;
   try {
+    const files = await selectScriptSuiteFiles(process.argv.slice(2));
     const model = await discoverWorkspacePackageModel({ repositoryRoot });
     context = await createTestRunContext({ packages: model.packages });
-    await runScriptTestSuite(context);
+    await runScriptTestSuite(context, { files });
   } catch (error) { process.stderr.write(`${error.stack ?? error}\n`); process.exitCode = 1; }
   finally { try { await context?.finalize(); } catch (error) { process.stderr.write(`${error.stack ?? error}\n`); process.exitCode = 1; } }
 }

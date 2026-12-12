@@ -75,6 +75,8 @@ test('Complete CI requires Windows evidence from the latest Linux build, even af
     steps: [{ name: step, status: 'completed', conclusion: 'success' }] });
   const linux = completed('ubuntu-24.04 / Node.js 24 / shared coverage build', 2, 'Upload prepared coverage build');
   const gates = completed('windows-2025 / Node.js 24 / common gates', 3, 'Download prepared Linux build (attempt 2)');
+  const gatesWithoutScripts = { ...gates, steps: [...gates.steps] };
+  gates.steps.push({ name: 'Run Windows common script partition', status: 'completed', conclusion: 'success' });
   const shard = (index, sourceAttempt) => completed(`windows-2025 / Node.js 24 / shard ${index}`, 3,
     `Download prepared Linux build (attempt ${sourceAttempt})`);
   assert.throws(() => requireLatestLinuxBuildForWindows?.(run, [linux, gates, shard(1, 1), shard(2, 2)]),
@@ -104,7 +106,10 @@ test('Complete CI requires Windows evidence from the latest Linux build, even af
     const job = { ...typedConsumer, steps: [...typedConsumer.steps, { ...scripts, conclusion }] };
     assert.throws(() => requireLatestLinuxBuildForWindows(run, [...otherJobs, job]), /CI_WINDOWS_SCRIPTS_REQUIRED/u);
   }
-  assert.doesNotThrow(() => requireLatestLinuxBuildForWindows(run, [...otherJobs, { ...typedConsumer, steps: [...typedConsumer.steps, scripts] }]));
+  const completedConsumer = { ...typedConsumer, steps: [...typedConsumer.steps, scripts] };
+  assert.throws(() => requireLatestLinuxBuildForWindows(run, [linux, gatesWithoutScripts, shard(1, 2), shard(2, 2), completedConsumer]),
+    /CI_WINDOWS_SCRIPTS_REQUIRED:.*common gates/u);
+  assert.doesNotThrow(() => requireLatestLinuxBuildForWindows(run, [...otherJobs, completedConsumer]));
 });
 
 test('CI shard arguments reject omitted, zero, duplicate separators and unbounded shard counts', async () => {

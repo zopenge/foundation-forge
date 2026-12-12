@@ -361,7 +361,7 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
   assert.equal(remainder['continue-on-error'], undefined);
   assert.equal(windows.steps.some(step => step.run?.includes('--windows-consumer-remainder')), false);
   const windowsScripts = consumers.steps.find(step => step.name === 'Run required Windows script tests');
-  assert.equal(windowsScripts?.run, 'pnpm test:scripts');
+  assert.equal(windowsScripts?.run, 'pnpm test:scripts --ci-shard 2/2');
   assert.equal(windowsScripts.if, undefined);
   assert.equal(windowsScripts['continue-on-error'], undefined);
   assert.equal(windowsScripts.env, undefined);
@@ -399,6 +399,11 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
   assert.equal(gates['runs-on'], '${{ matrix.os }}');
   const gate = gates.steps.find(step => step.run === 'pnpm check:ci --gates');
   const windowsGate = gates.steps.find(step => step.run === 'pnpm check:ci --gates-from-linux tmp/ci-build');
+  const commonScripts = gates.steps.find(step => step.name === 'Run Windows common script partition');
+  assert.equal(commonScripts?.run, 'pnpm test:scripts --ci-shard 1/2');
+  assert.equal(commonScripts.if, "matrix.os == 'windows-2025'");
+  assert.equal(commonScripts['continue-on-error'], undefined);
+  assert.ok(gates.steps.indexOf(windowsGate) < gates.steps.indexOf(commonScripts));
   const gateBuild = gates.steps.find(step => step.uses === 'actions/download-artifact@v8');
   assert.equal(gate.if, "matrix.os != 'windows-2025'");
   assert.equal(windowsGate?.if, "matrix.os == 'windows-2025'");
