@@ -86,3 +86,15 @@ test('Windows CI accounts for exclusive native files and runs known slow files f
   assert.deepEqual(await sequencer.shard(files), [files[0], files[1]]);
   assert.deepEqual(await sequencer.sort([files[3], files[1], files[0]]), [files[0], files[1], files[3]]);
 });
+
+test('Windows CI spreads costly native serial files before assigning ordinary tests', async () => {
+  const { balanceCoverageShards } = await import('../vitest-shard-sequencer.mjs');
+  const files = ['ordinary-large', 'ordinary-small', 'native-large', 'native-small'].map((name, index) => ({
+    moduleId: resolve('tmp', `${name}.test.ts`), project: { name: index >= 2 ? 'windows-serial' : 'workspace' },
+  }));
+  const weights = Object.fromEntries(files.map((file, index) => [file.moduleId, [54, 32, 6, 4][index]]));
+  const options = { exclusiveProject: 'windows-serial', serialWeightFactor: 3 };
+  const parts = balanceCoverageShards(files, weights, 2, options);
+  assert.deepEqual(parts, [[files[2], files[1]], [files[3], files[0]]]);
+  assert.deepEqual(balanceCoverageShards([...files].reverse(), weights, 2, options), parts);
+});

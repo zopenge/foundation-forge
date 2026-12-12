@@ -10,8 +10,10 @@ export function balanceCoverageShards(files, weights, count, { exclusiveProject,
   for (const [path, weight] of hints) if (!known.has(path) || typeof weight !== 'number' || !Number.isFinite(weight)
     || weight <= 0 || weight > 86_400) throw new Error('CI_SHARD_WEIGHT_INVALID');
   // 独占文件按普通分片的实测吞吐折算，进程池单独执行独占和槽位限制。
-  const ordered = files.map((spec, index) => ({ spec, path: paths[index], weight: (hints.get(paths[index]) ?? 1)
-    * (exclusiveProject && spec.project?.name === exclusiveProject ? serialWeightFactor : 1) }))
+  const ordered = files.map((spec, index) => {
+    const path = paths[index], serial = Boolean(exclusiveProject && spec.project?.name === exclusiveProject);
+    return { spec, path, serial, weight: (hints.get(path) ?? 1) * (serial ? serialWeightFactor : 1) };
+  })
     .sort((a, b) => b.weight - a.weight || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const parts = Array.from({ length: count }, () => ({ weight: 0, files: [] }));
   if (extraWork !== undefined) {
@@ -23,6 +25,8 @@ export function balanceCoverageShards(files, weights, count, { exclusiveProject,
     part.files.push(lightest.spec);
     part.weight = weight + lightest.weight;
   }
+  // 先分散独占的串行用例，再按剩余容量填入可并行的用例。各组保留原先的权重顺序。
+  if (exclusiveProject) ordered.sort((a, b) => Number(b.serial) - Number(a.serial));
   for (const row of ordered) {
     let target = 0;
     for (let index = 1; index < count; index++) if (parts[index].weight < parts[target].weight) target = index;
