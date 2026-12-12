@@ -116,7 +116,6 @@ jobs:
 
   verify:
     name: ${{ matrix.os }} / Node.js ${{ matrix.node-version }} / shard ${{ matrix.shard }}
-    needs: [build-linux]
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -142,12 +141,20 @@ jobs:
           cache: pnpm
           registry-url: https://registry.npmjs.org
       - run: pnpm install --frozen-lockfile
-      - uses: actions/download-artifact@v8
+      # 检出及依赖安装与构建并行，测试只使用已成功上传的对应构建。
+      - name: Find prepared Linux build
+        id: prepared-build
+        run: node scripts/ci-coverage-jobs.mjs wait-build
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Download prepared Linux build (attempt ${{ steps.prepared-build.outputs.attempt }})
+        uses: actions/download-artifact@v8
         with:
-          pattern: ubuntu-24.04-ci-build-*
-          merge-multiple: true
+          name: ubuntu-24.04-ci-build-${{ steps.prepared-build.outputs.attempt }}
           path: tmp/ci-build
       - run: pnpm check:ci --restore-build tmp/ci-build
+        env:
+          FORGE_CI_LINUX_BUILD_ATTEMPT: ${{ steps.prepared-build.outputs.attempt }}
       - run: pnpm check:ci --coverage-shard ${{ matrix.shard }}/2
       - uses: actions/upload-artifact@v7
         with:
@@ -300,7 +307,7 @@ jobs:
   complete:
     name: Complete CI
     if: ${{ always() }}
-    needs: [verify-gates, verify, verify-windows, verify-windows-consumers]
+    needs: [build-linux, verify-gates, verify, verify-windows, verify-windows-consumers]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -309,6 +316,7 @@ jobs:
       - name: Require all real gates and complete coverage
         shell: bash
         run: |
+          test '${{ needs.build-linux.result }}' = success
           test '${{ needs.verify-gates.result }}' = success
           test '${{ needs.verify.result }}' = success
           test '${{ needs.verify-windows.result }}' = success

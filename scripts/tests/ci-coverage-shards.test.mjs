@@ -65,6 +65,10 @@ test('Linux merge uses only the newest successful sibling and verifies the curre
   const merge = job(2, 2, { steps: [{ name: 'Merge Linux coverage', status: 'completed', conclusion: 'success' }] });
   assert.deepEqual(inspectLinuxCoverageJobs(run, [job(1, 2), merge], true), [2, 2]);
   assert.throws(() => inspectLinuxCoverageJobs(run, [job(1, 2), { ...merge, run_attempt: 1 }], true), /CI_LINUX_MERGE_REQUIRED/u);
+  const fromBuild = (shard, attempt) => ({ ...shard, steps: [...(shard.steps ?? []),
+    { name: `Download prepared Linux build (attempt ${attempt})`, status: 'completed', conclusion: 'success' }] });
+  assert.throws(() => inspectLinuxCoverageJobs(run, [fromBuild(job(1, 2), 1), fromBuild(merge, 2)], true, 2), /CI_LINUX_BUILD_REQUIRED:.*shard 1/u);
+  assert.deepEqual(inspectLinuxCoverageJobs(run, [fromBuild(job(1, 2), 2), fromBuild(merge, 2)], true, 2), [2, 2]);
 });
 
 test('Complete CI requires Windows evidence from the latest Linux build, even after a partial rerun', async () => {
@@ -309,11 +313,13 @@ test('an explicit prepared build binds the producer bytes, source, platform and 
     workers: 2, dist: bindingDigest(await collectDistDigests([from])) };
   await stagePreparedCoverageBuild({ repositoryRoot: root, directory, packages: [from], binding: published });
   const staged = resolve(directory, 'build-attempt-1/build/demo/dist/index.js');
-  const restore = (changes = {}) => restorePreparedCoverageBuild({ repositoryRoot: root, directory, packages: [into], attempt: '2',
+  const restore = (changes = {}, linuxBuildAttempt = '1') => restorePreparedCoverageBuild({
+    repositoryRoot: root, directory, packages: [into], attempt: '2', linuxBuildAttempt,
     bind: async values => ({ ...published, attempt: '2', dist: bindingDigest(values), ...changes }) });
   for (const changes of [{ run: '43' }, { platform: 'win32' }, { source: 'f'.repeat(64) }]) {
     await assert.rejects(restore(changes), /CI_(BUILD_ARTIFACT|SHARD)_INVALID/u);
   }
+  await assert.rejects(restore({}, '2'), /CI_BUILD_ARTIFACT_INVALID/u);
   await writeFile(staged, 'changed');
   await assert.rejects(restore(), /CI_(BUILD_ARTIFACT|SHARD)_INVALID/u);
   await assert.rejects(lstat(resolve(into.packageRoot, 'dist')), { code: 'ENOENT' });
@@ -326,7 +332,7 @@ test('an explicit prepared build binds the producer bytes, source, platform and 
   await stagePreparedCoverageBuild({ repositoryRoot: root, directory, packages: [from], binding: { ...published, attempt: '2' } });
   const windows = { ...published, platform: 'win32', workers: 4, repositoryRoot: root, attempt: '2' };
   const portable = { repositoryRoot: root, directory, packages: [into], attempt: '2',
-    bind: values => ({ ...windows, dist: bindingDigest(values) }), linuxBuildAttempt: '2' };
+    bind: values => ({ ...windows, dist: bindingDigest(values) }), linuxBuildAttempt: '2', portable: true };
   await restorePreparedCoverageBuild(portable);
   assert.equal(await readFile(resolve(into.packageRoot, 'dist/index.js'), 'utf8'), content);
   assert.equal(await comparePreparedLinuxBuild({ ...portable, binding: windows }), undefined);

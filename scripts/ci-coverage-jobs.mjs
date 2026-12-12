@@ -8,6 +8,7 @@ const windowsMergeStep = 'Merge Windows coverage';
 const linuxMergeStep = 'Merge Linux coverage';
 const linuxBuildJob = 'ubuntu-24.04 / Node.js 24 / shared coverage build';
 const linuxBuildUpload = 'Upload prepared coverage build';
+const buildDownloadStep = attempt => `Download prepared Linux build (attempt ${attempt})`;
 const windowsGates = 'windows-2025 / Node.js 24 / common gates';
 const windowsCommonScriptStep = 'Run Windows common script partition';
 const windowsConsumers = 'windows-2025 / Node.js 24 / native build and consumers';
@@ -51,7 +52,7 @@ export function requireLatestLinuxBuildForWindows(run, jobs) {
   for (const [index, job] of steps.entries()) {
     const name = names[index];
     if (job?.status !== 'completed' || job.conclusion !== 'success'
-      || !completedStep(job, `Download prepared Linux build (attempt ${attempt})`)) {
+      || !completedStep(job, buildDownloadStep(attempt))) {
       throw new Error(`CI_WINDOWS_BUILD_REQUIRED: ${name} must verify Linux build attempt ${attempt}`);
     }
     if (name === windowsConsumers && !completedStep(job, windowsConsumerStep)) {
@@ -65,17 +66,18 @@ export function requireLatestLinuxBuildForWindows(run, jobs) {
       throw new Error(`CI_WINDOWS_SCRIPTS_REQUIRED: ${name} must pass its Windows script partition`);
     }
   }
+  return attempt;
 }
 
 export function inspectWindowsCoverageJobs(run, jobs, verifyMerge = false) {
   return inspectCoverageJobs(run, jobs, windowsCoverageNames(run.count), windowsMergeStep, 'CI_WINDOWS', verifyMerge);
 }
 
-export function inspectLinuxCoverageJobs(run, jobs, verifyMerge = false) {
-  return inspectCoverageJobs(run, jobs, linuxCoverageNames(run.count), linuxMergeStep, 'CI_LINUX', verifyMerge);
+export function inspectLinuxCoverageJobs(run, jobs, verifyMerge = false, buildAttempt) {
+  return inspectCoverageJobs(run, jobs, linuxCoverageNames(run.count), linuxMergeStep, 'CI_LINUX', verifyMerge, buildAttempt);
 }
 
-function inspectCoverageJobs(run, jobs, names, mergeStep, prefix, verifyMerge) {
+function inspectCoverageJobs(run, jobs, names, mergeStep, prefix, verifyMerge, buildAttempt) {
   const ordered = latestJobs(run, jobs, names, prefix);
   const merger = ordered[run.index - 1];
   const siblings = verifyMerge ? ordered : ordered.filter((_, offset) => offset !== run.index - 1);
@@ -87,6 +89,10 @@ function inspectCoverageJobs(run, jobs, names, mergeStep, prefix, verifyMerge) {
     if (ordered.some(job => job.run_attempt > merger.run_attempt)
       || !completedStep(merger, mergeStep)) {
       throw new Error(`${prefix}_MERGE_REQUIRED: rerun the shard that merges coverage`);
+    }
+    const staleBuild = buildAttempt === undefined ? undefined : ordered.find(job => !completedStep(job, buildDownloadStep(buildAttempt)));
+    if (staleBuild) {
+      throw new Error(`${prefix}_BUILD_REQUIRED: ${staleBuild.name} must verify Linux build attempt ${buildAttempt}`);
     }
   } else if (merger.run_attempt !== run.attempt || merger.status !== 'in_progress') {
     throw new Error(`${prefix}_JOB_BINDING`);
@@ -135,8 +141,8 @@ async function runCommand([mode, shard, linuxShard], env) {
       const attempts = inspect(run, jobs, mode === 'verify');
       if (attempts) {
         if (mode === 'verify') {
-          if (!inspectLinuxCoverageJobs(linuxRun, jobs, true)) throw new Error('CI_LINUX_MERGE_REQUIRED');
-          requireLatestLinuxBuildForWindows(run, jobs);
+          const latestBuild = requireLatestLinuxBuildForWindows(run, jobs);
+          if (!inspectLinuxCoverageJobs(linuxRun, jobs, true, latestBuild)) throw new Error('CI_LINUX_MERGE_REQUIRED');
         } else {
           await appendFile(env.GITHUB_OUTPUT, `attempts=${attempts.join(',')}\n`);
         }

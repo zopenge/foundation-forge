@@ -304,7 +304,7 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
   assert.deepEqual(workflow.jobs.verify.strategy.matrix.os, ['ubuntu-24.04']);
   assert.deepEqual(workflow.jobs.verify.strategy.matrix.shard, [1, 2]);
   assert.equal(workflow.jobs.verify.strategy.matrix.include, undefined);
-  assert.deepEqual(workflow.jobs.verify.needs, ['build-linux']);
+  assert.equal(workflow.jobs.verify.needs, undefined);
   const builder = workflow.jobs['build-linux'];
   assert.equal(builder['runs-on'], 'ubuntu-24.04');
   const stage = builder.steps.find(step => step.run === 'pnpm check:ci --stage-build tmp/ci-build');
@@ -315,10 +315,21 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
   assert.equal(share.with.name, 'ubuntu-24.04-ci-build-${{ github.run_attempt }}');
   assert.equal(share.with['retention-days'], 1);
   const steps = workflow.jobs.verify.steps;
-  assert.ok(steps.some((step) => step.run === 'pnpm install --frozen-lockfile'));
+  const linuxInstall = steps.find(step => step.run === 'pnpm install --frozen-lockfile');
+  const linuxBuild = steps.find(step => step.id === 'prepared-build');
+  const linuxPreparedDownload = steps.find(step => step.with?.path === 'tmp/ci-build');
+  const linuxRestore = steps.find(step => step.run === 'pnpm check:ci --restore-build tmp/ci-build');
+  assert.ok(linuxInstall && linuxBuild && linuxPreparedDownload && linuxRestore);
+  assert.equal(linuxBuild.run, 'node scripts/ci-coverage-jobs.mjs wait-build');
+  assert.deepEqual(linuxBuild.env, { GH_TOKEN: '${{ github.token }}' });
+  assert.equal(linuxPreparedDownload.name, 'Download prepared Linux build (attempt ${{ steps.prepared-build.outputs.attempt }})');
+  assert.deepEqual(linuxPreparedDownload.with, { name: 'ubuntu-24.04-ci-build-${{ steps.prepared-build.outputs.attempt }}', path: 'tmp/ci-build' });
+  assert.deepEqual(linuxRestore.env, { FORGE_CI_LINUX_BUILD_ATTEMPT: '${{ steps.prepared-build.outputs.attempt }}' });
   assert.equal(steps.some((step) => step.run === 'pnpm build'), false);
-  assert.ok(steps.findIndex(step => step.run === 'pnpm check:ci --restore-build tmp/ci-build')
-    < steps.findIndex(step => step.run === 'pnpm check:ci --coverage-shard ${{ matrix.shard }}/2'));
+  const linuxCoverage = steps.find(step => step.run === 'pnpm check:ci --coverage-shard ${{ matrix.shard }}/2');
+  assert.ok(linuxCoverage);
+  const linuxOrder = [linuxInstall, linuxBuild, linuxPreparedDownload, linuxRestore, linuxCoverage].map(step => steps.indexOf(step));
+  assert.deepEqual(linuxOrder, linuxOrder.toSorted((a, b) => a - b));
   const windows = workflow.jobs['verify-windows'];
   assert.equal(windows['runs-on'], 'windows-2025');
   assert.equal(windows.needs, undefined);
@@ -436,7 +447,7 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
   assert.ok(steps.indexOf(download) < steps.indexOf(linuxLocalPart));
   assert.ok(steps.indexOf(linuxLocalPart) < steps.indexOf(combine));
   const complete = workflow.jobs.complete;
-  assert.deepEqual(complete.needs, ['verify-gates', 'verify', 'verify-windows', 'verify-windows-consumers']);
+  assert.deepEqual(complete.needs, ['build-linux', 'verify-gates', 'verify', 'verify-windows', 'verify-windows-consumers']);
   assert.equal(complete.if, '${{ always() }}');
   assert.equal(complete['runs-on'], 'ubuntu-24.04');
   assert.equal(complete.steps[0].run.trim(), complete.needs.map(name => `test '\${{ needs.${name}.result }}' = success`).join('\n'));

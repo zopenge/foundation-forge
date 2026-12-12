@@ -67,12 +67,14 @@ export async function runCiCheck(args, signal) {
   if (['windows-consumer-remainder', 'gates-from-linux'].includes(command.kind) && !distributed) {
     throw new Error('CI_WINDOWS_CONSUMER_HOST_REQUIRED');
   }
-  const linuxBuildAttempt = portableBuildCommands.has(command.kind) ? process.env.FORGE_CI_LINUX_BUILD_ATTEMPT : undefined;
-  if (portableBuildCommands.has(command.kind) && !linuxBuildAttempt) throw new Error('CI_BUILD_ATTEMPT_REQUIRED');
+  const portable = portableBuildCommands.has(command.kind);
+  const requiresBuildAttempt = portable || command.kind === 'restore-build';
+  const linuxBuildAttempt = requiresBuildAttempt ? process.env.FORGE_CI_LINUX_BUILD_ATTEMPT : undefined;
+  if (requiresBuildAttempt && !linuxBuildAttempt) throw new Error('CI_BUILD_ATTEMPT_REQUIRED');
   const model = await discoverWorkspacePackageModel({ repositoryRoot });
   const before = await collectWorkspaceFingerprint(repositoryRoot);
   const restoreBuild = directory => restorePreparedCoverageBuild({ repositoryRoot, directory, packages: model.packages,
-    attempt: process.env.GITHUB_RUN_ATTEMPT, linuxBuildAttempt, bind: digests => binding(model, before, digests), signal });
+    attempt: process.env.GITHUB_RUN_ATTEMPT, linuxBuildAttempt, portable, bind: digests => binding(model, before, digests), signal });
   if (['stage-build', 'restore-build', 'restore-linux-build'].includes(command.kind)) {
     if (!hostedActions()) throw new Error('CI_BUILD_HOST_REQUIRED');
     const directory = resolve(repositoryRoot, command.directory), packages = model.packages;

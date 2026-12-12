@@ -84,10 +84,10 @@ export async function comparePreparedLinuxBuild({ binding: current, ...options }
   assertPortableLinuxBinding(binding, current);
 }
 
-export async function restorePreparedCoverageBuild({ packages, bind, ...options }) {
+export async function restorePreparedCoverageBuild({ packages, bind, portable = false, ...options }) {
   const { repositoryRoot, linuxBuildAttempt, signal } = options;
+  if (portable && linuxBuildAttempt === undefined) throw invalidBuild();
   const { prepared, binding } = await readPreparedCoverageBuild(options);
-  const portable = linuxBuildAttempt !== undefined;
   return restoreBuildSnapshot({ repositoryRoot, snapshot: resolve(prepared, 'build'), packages, signal, portable,
     verify: async digests => {
       const expected = await bind(digests);
