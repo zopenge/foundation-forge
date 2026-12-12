@@ -37,7 +37,7 @@ test('real isolated Vitest shards retain branch coverage across a partial rerun'
     const args = [...spec.args], index = args.indexOf('--config');
     assert.ok(index >= 0); args[index + 1] = configPath;
     return current.run({ ...spec, args, env: { ...spec.env,
-      FORGE_CI_WINDOWS_MERGE_INDEX: '3', FORGE_CI_WINDOWS_REMAINDER_WEIGHT: '175' } });
+      FORGE_CI_WINDOWS_MERGE_INDEX: '3', FORGE_CI_WINDOWS_MERGE_WEIGHT: '60' } });
   } });
   const adapted = adapt(context);
     await mkdir(resolve(packageRoot, 'src'), { recursive: true });

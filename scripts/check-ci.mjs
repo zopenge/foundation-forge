@@ -21,7 +21,7 @@ const repoPath = file => relative(repositoryRoot, file).replaceAll('\\', '/');
 const hostedActions = () => process.env.GITHUB_ACTIONS === 'true'
   && process.env.RUNNER_ENVIRONMENT === 'github-hosted';
 const coverageCommands = new Set(['coverage-shard', 'merge', 'stage-build', 'restore-build', 'restore-linux-build']);
-const portableBuildCommands = new Set(['restore-linux-build', 'verify-linux-build', 'gates-from-linux']);
+const portableBuildCommands = new Set(['restore-linux-build', 'verify-linux-build', 'gates-from-linux', 'windows-consumer-remainder']);
 
 export function ciWorkerLimit(kind, { workers = testWorkerLimit(), platform = process.platform, hosted = hostedActions() } = {}) {
   if (portableBuildCommands.has(kind) && (!hosted || platform !== 'win32')) throw new Error('CI_WORKER_BUDGET');
@@ -33,11 +33,12 @@ export function ciWorkerLimit(kind, { workers = testWorkerLimit(), platform = pr
 export function parseCiCheckArguments(args) {
   if (args.length === 1 && args[0] === '--gates') return { kind: 'gates' };
   if (args.length !== 2) throw new Error('CI_ARGUMENT: --shard <index/count> | --merge <directory>');
-  if (['--shard', '--coverage-shard', '--windows-consumer-remainder'].includes(args[0])) {
+  if (['--shard', '--coverage-shard'].includes(args[0])) {
     parseCoverageShard(args[1]); return { kind: args[0].slice(2), shard: args[1] };
   }
-  if (['--merge', '--stage-build', '--restore-build', '--restore-linux-build', '--verify-linux-build', '--gates-from-linux'].includes(args[0])
-    && args[1] && !args[1].startsWith('--')) {
+  const directoryCommands = ['--merge', '--stage-build', '--restore-build', '--restore-linux-build',
+    '--verify-linux-build', '--gates-from-linux', '--windows-consumer-remainder'];
+  if (directoryCommands.includes(args[0]) && args[1] && !args[1].startsWith('--')) {
     return { kind: args[0].slice(2), directory: args[1] };
   }
   throw new Error('CI_ARGUMENT');
@@ -73,14 +74,15 @@ export async function runCiCheck(args, signal) {
   const before = await collectWorkspaceFingerprint(repositoryRoot);
   const restoreBuild = directory => restorePreparedCoverageBuild({ repositoryRoot, directory, packages: model.packages,
     attempt: process.env.GITHUB_RUN_ATTEMPT, linuxBuildAttempt, bind: digests => binding(model, before, digests), signal });
+  const compareBuild = (directory, current) => comparePreparedLinuxBuild({ repositoryRoot, directory,
+    attempt: current.attempt, linuxBuildAttempt, binding: current, signal });
   if (['stage-build', 'restore-build', 'restore-linux-build', 'verify-linux-build'].includes(command.kind)) {
     if (!hostedActions()) throw new Error('CI_BUILD_HOST_REQUIRED');
     const directory = resolve(repositoryRoot, command.directory), packages = model.packages;
     if (command.kind === 'stage-build') {
       await stagePreparedCoverageBuild({ repositoryRoot, directory, packages, binding: await binding(model, before), signal });
     } else if (command.kind === 'verify-linux-build') {
-      const current = await binding(model, before);
-      await comparePreparedLinuxBuild({ repositoryRoot, directory, attempt: current.attempt, linuxBuildAttempt, binding: current, signal });
+      await compareBuild(directory, await binding(model, before));
     } else {
       await restoreBuild(directory);
     }
@@ -99,17 +101,15 @@ export async function runCiCheck(args, signal) {
       ...(distributed ? { scriptTests: false, consumerSmokePartition: 'prioritized' } : {}) });
     await assertUnchanged(before); signal?.throwIfAborted();
     process.stdout.write(distributed
-      ? 'CI common gates complete; Windows shard jobs also require the remaining consumer smoke checks.\n'
+      ? 'CI common gates complete; the Windows consumer job verifies the remaining smoke checks.\n'
       : 'CI common gates complete; coverage shards and their complete merge are still required.\n');
     return;
   }
   if (command.kind === 'windows-consumer-remainder') {
-    // 只使用同一分片已构建的产物，仍逐个打包并从干净消费者安装。
-    const { verifyLocalPackages } = await import('./package-consumer-runner.mjs');
-    const { assertCurrentCoverageShardBuild } = await import('./ci-coverage-shards.mjs');
+    // 对照同次运行的 Linux 构建，再实际打包和安装 Windows 作业编译的产物。
     const beforeBuild = await binding(model, before);
-    const shard = parseCoverageShard(command.shard), directory = resolve(repositoryRoot, 'tmp/ci-shards');
-    await assertCurrentCoverageShardBuild({ repositoryRoot, directory, shard, binding: beforeBuild });
+    await compareBuild(resolve(repositoryRoot, command.directory), beforeBuild);
+    const { verifyLocalPackages } = await import('./package-consumer-runner.mjs');
     await verifyLocalPackages({ repositoryRoot, verificationRoot: resolve(repositoryRoot, 'tmp', 'package-verification'),
       consumerSmokePartition: 'remaining', signal });
     await assertUnchanged(before);
@@ -122,9 +122,9 @@ export async function runCiCheck(args, signal) {
   if (command.kind === 'shard' || command.kind === 'coverage-shard') {
     const shard = parseCoverageShard(command.shard), directory = resolve(repositoryRoot, 'tmp/ci-shards');
     const windowsCoverage = distributed && command.kind === 'coverage-shard';
-    const remainderWeight = process.env.FORGE_CI_WINDOWS_REMAINDER_WEIGHT;
-    const extraWork = windowsCoverage && remainderWeight !== undefined
-      ? { index: Number(process.env.FORGE_CI_WINDOWS_MERGE_INDEX), weight: Number(remainderWeight) } : undefined;
+    const mergeWeight = process.env.FORGE_CI_WINDOWS_MERGE_WEIGHT;
+    const extraWork = windowsCoverage && mergeWeight !== undefined
+      ? { index: Number(process.env.FORGE_CI_WINDOWS_MERGE_INDEX), weight: Number(mergeWeight) } : undefined;
     const windowsCore = windowsCoverage && process.env.FORGE_CI_WINDOWS_CORE_COVERAGE === '1';
     try { await lstat(resolve(directory, coverageShardDirectoryName(shard.index, process.env.GITHUB_RUN_ATTEMPT ?? null))); throw new Error('CI_SHARD_OUTPUT_EXISTS'); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }

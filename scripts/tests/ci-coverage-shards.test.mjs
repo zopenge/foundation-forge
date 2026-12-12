@@ -82,7 +82,17 @@ test('Complete CI requires Windows evidence from the latest Linux build, even af
   const staleGates = completed('windows-2025 / Node.js 24 / common gates', 1, 'Download prepared Linux build (attempt 1)');
   assert.throws(() => requireLatestLinuxBuildForWindows(run, [linux, staleGates, shard(1, 2), shard(2, 2)]),
     /CI_WINDOWS_BUILD_REQUIRED:.*common gates/u);
-  assert.doesNotThrow(() => requireLatestLinuxBuildForWindows(run, [linux, gates, shard(1, 2), shard(2, 2)]));
+  const otherJobs = [linux, gates, shard(1, 2), shard(2, 2)];
+  const consumerName = 'windows-2025 / Node.js 24 / native build and consumers';
+  const consumers = completed(consumerName, 3, 'Download prepared Linux build (attempt 2)');
+  const verified = { name: 'Verify native Windows build and remaining consumers', status: 'completed', conclusion: 'success' };
+  assert.throws(() => requireLatestLinuxBuildForWindows(run, otherJobs), /CI_WINDOWS_BUILD_REQUIRED:.*native build and consumers/u);
+  assert.throws(() => requireLatestLinuxBuildForWindows(run, [...otherJobs, { ...consumers, steps: [...consumers.steps,
+    { ...verified, conclusion: 'skipped' }] }]), /CI_WINDOWS_CONSUMER_REQUIRED/u);
+  const staleConsumer = completed(consumerName, 1, 'Download prepared Linux build (attempt 1)');
+  staleConsumer.steps.push(verified);
+  assert.throws(() => requireLatestLinuxBuildForWindows(run, [...otherJobs, staleConsumer]), /CI_WINDOWS_BUILD_REQUIRED:.*native build and consumers/u);
+  assert.doesNotThrow(() => requireLatestLinuxBuildForWindows(run, [...otherJobs, { ...consumers, steps: [...consumers.steps, verified] }]));
 });
 
 test('CI shard arguments reject omitted, zero, duplicate separators and unbounded shard counts', async () => {
@@ -97,24 +107,6 @@ test('CI shard arguments reject omitted, zero, duplicate separators and unbounde
 test('complete CI shard evidence covers each current test file exactly once and remains partial', async () => {
   const { validateCoverageShards } = await import('../ci-coverage-shards.mjs');
   assert.deepEqual(validateCoverageShards([part(2), part(1)], binding, files), { files, passed: 2, skipped: 0 });
-});
-
-test('the Windows consumer build matches the current coverage shard receipt', async context => {
-  const { assertCurrentCoverageShardBuild, persistCoverageShard } = await import('../ci-coverage-shards.mjs');
-  const repositoryRoot = fileURLToPath(new URL('../..', import.meta.url));
-  const base = await ensureTestTemporaryDirectory(repositoryRoot, resolve(repositoryRoot, 'tmp/ci-shard-tests'));
-  const directory = await mkdtemp(resolve(base, 'consumer-build-'));
-  context.after(() => rm(directory, { recursive: true, force: true }));
-  const coverageBinding = { ...binding, dist: 'e'.repeat(64), workers: 4 };
-  const coveragePart = { ...part(2), binding: coverageBinding, audit: { ...audit, limit: 4, observedWorkerLimit: 4 } };
-  await persistCoverageShard({ repositoryRoot, directory, part: coveragePart, blob: Buffer.from('{}') });
-  const options = { repositoryRoot, directory, shard: coveragePart.shard, binding: { ...coverageBinding, workers: 1 } };
-  await assertCurrentCoverageShardBuild(options);
-  for (const field of ['commit', 'source', 'dist']) {
-    await assert.rejects(assertCurrentCoverageShardBuild({ ...options, binding: { ...options.binding, [field]: 'f'.repeat(64) } }), /CI_SHARD_INVALID/u);
-  }
-  await assert.rejects(assertCurrentCoverageShardBuild({ ...options, shard: { index: 2, count: 3 } }), /CI_SHARD_INVALID/u);
-  await assert.rejects(assertCurrentCoverageShardBuild({ ...options, binding: { ...options.binding, attempt: '2' } }), { code: 'ENOENT' });
 });
 
 test('Windows CI merge independently requires every delegated script test exactly once', async () => {
@@ -333,7 +325,10 @@ test('an explicit prepared build binds the producer bytes, source, platform and 
   await restorePreparedCoverageBuild(portable);
   assert.equal(await readFile(resolve(into.packageRoot, 'dist/index.js'), 'utf8'), content);
   assert.equal(await comparePreparedLinuxBuild({ ...portable, binding: windows }), undefined);
-  await assert.rejects(comparePreparedLinuxBuild({ ...portable, binding: { ...windows, dist: 'd'.repeat(64) } }), /CI_SHARD_INVALID/u);
+  for (const mismatch of [{ commit: 'd'.repeat(40) }, { source: 'd'.repeat(64) }, { dist: 'd'.repeat(64) }]) {
+    await assert.rejects(comparePreparedLinuxBuild({ ...portable, binding: { ...windows, ...mismatch } }), /CI_SHARD_INVALID/u);
+  }
+  await assert.rejects(comparePreparedLinuxBuild({ ...portable, linuxBuildAttempt: '1', binding: windows }), /CI_BUILD_ARTIFACT_INVALID/u);
 
   await unlink(resolve(into.packageRoot, 'dist/index.js'));
   await rmdir(resolve(into.packageRoot, 'dist'));

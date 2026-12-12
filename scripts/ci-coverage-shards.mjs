@@ -95,16 +95,6 @@ const readBounded = async (path, limit) => {
 const readCoverageShardManifest = async target =>
   JSON.parse((await readBounded(resolve(target, 'manifest.json'), 2 * 1024 * 1024)).toString('utf8'));
 
-export async function assertCurrentCoverageShardBuild({ repositoryRoot, directory, shard, binding }) {
-  const target = resolve(directory, coverageShardDirectoryName(shard.index, binding.attempt));
-  await lstat(target);
-  const root = await ensureTestTemporaryDirectory(repositoryRoot, target);
-  const part = await readCoverageShardManifest(root);
-  if (!isDeepStrictEqual(part?.shard, shard) || part.binding?.attempt !== binding.attempt) fail('INVALID');
-  // 消费者有独立的单槽预算，其余构建和运行身份仍须与覆盖率收据一致。
-  assertPart(part, { ...binding, workers: part.binding.workers });
-}
-
 export async function persistCoverageShard({ repositoryRoot, directory, part, blob }) {
   const shard = parseCoverageShard(`${part.shard?.index}/${part.shard?.count}`);
   if (part.schemaVersion !== 1 || part.kind !== 'ci-coverage-shard') fail('INVALID');

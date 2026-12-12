@@ -201,8 +201,6 @@ jobs:
           cache: pnpm
           registry-url: https://registry.npmjs.org
       - run: pnpm install --frozen-lockfile
-      - run: pnpm build
-        if: matrix.shard == fromJSON(env.FORGE_CI_WINDOWS_MERGE_INDEX)
       - name: Find prepared Linux build
         id: prepared-build
         run: node scripts/ci-coverage-jobs.mjs wait-build
@@ -214,25 +212,14 @@ jobs:
           name: ubuntu-24.04-ci-build-${{ steps.prepared-build.outputs.attempt }}
           path: tmp/ci-build
       - run: pnpm check:ci --restore-linux-build tmp/ci-build
-        if: matrix.shard != fromJSON(env.FORGE_CI_WINDOWS_MERGE_INDEX)
         env:
           FORGE_CI_LINUX_BUILD_ATTEMPT: ${{ steps.prepared-build.outputs.attempt }}
-      - run: pnpm check:ci --verify-linux-build tmp/ci-build
-        if: matrix.shard == fromJSON(env.FORGE_CI_WINDOWS_MERGE_INDEX)
-        env:
-          FORGE_CI_LINUX_BUILD_ATTEMPT: ${{ steps.prepared-build.outputs.attempt }}
-          FORGE_CHECK_TEST_WORKERS: '1'
       - run: pnpm check:ci --coverage-shard ${{ matrix.shard }}/${{ env.FORGE_CI_WINDOWS_SHARDS }}
         env:
           FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1'
           FORGE_CI_WINDOWS_CORE_COVERAGE: '1'
-          # 为原生构建对照、真实消费者检查及汇总预留容量。
-          FORGE_CI_WINDOWS_REMAINDER_WEIGHT: '150'
-      - run: pnpm check:ci --windows-consumer-remainder ${{ matrix.shard }}/${{ env.FORGE_CI_WINDOWS_SHARDS }}
-        if: matrix.shard == fromJSON(env.FORGE_CI_WINDOWS_MERGE_INDEX)
-        env:
-          FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1'
-          FORGE_CHECK_TEST_WORKERS: '1'
+          # 按约 15 秒、四槽的容量给覆盖率汇总留出余量。
+          FORGE_CI_WINDOWS_MERGE_WEIGHT: '60'
       - uses: actions/upload-artifact@v7
         with:
           name: windows-2025-coverage-${{ matrix.shard }}-${{ github.run_attempt }}
@@ -269,10 +256,44 @@ jobs:
           FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1'
           FORGE_CI_EXPECTED_SHARD_ATTEMPTS: ${{ steps.coverage-siblings.outputs.attempts }}
 
+  verify-windows-consumers:
+    name: windows-2025 / Node.js 24 / native build and consumers
+    runs-on: windows-2025
+    permissions:
+      contents: read
+      actions: read
+    env:
+      FORGE_CHECK_TEST_WORKERS: '1'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-windows-ci-pnpm
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.FORGE_CI_NODE_VERSION }}
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Find prepared Linux build
+        id: prepared-build
+        run: node scripts/ci-coverage-jobs.mjs wait-build
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Download prepared Linux build (attempt ${{ steps.prepared-build.outputs.attempt }})
+        uses: actions/download-artifact@v8
+        with:
+          name: ubuntu-24.04-ci-build-${{ steps.prepared-build.outputs.attempt }}
+          path: tmp/ci-build
+      - name: Verify native Windows build and remaining consumers
+        run: pnpm check:ci --windows-consumer-remainder tmp/ci-build
+        env:
+          FORGE_CI_LINUX_BUILD_ATTEMPT: ${{ steps.prepared-build.outputs.attempt }}
+          FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1'
+
   complete:
     name: Complete CI
     if: ${{ always() }}
-    needs: [verify-gates, verify, verify-windows]
+    needs: [verify-gates, verify, verify-windows, verify-windows-consumers]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -284,6 +305,7 @@ jobs:
           test '${{ needs.verify-gates.result }}' = success
           test '${{ needs.verify.result }}' = success
           test '${{ needs.verify-windows.result }}' = success
+          test '${{ needs.verify-windows-consumers.result }}' = success
       - uses: actions/checkout@v6
       - name: Require the current coverage merges
         run: node scripts/ci-coverage-jobs.mjs verify ${{ env.FORGE_CI_WINDOWS_MERGE_INDEX }}/${{ env.FORGE_CI_WINDOWS_SHARDS }} ${{ env.FORGE_CI_LINUX_MERGE_INDEX }}/${{ env.FORGE_CI_LINUX_SHARDS }}

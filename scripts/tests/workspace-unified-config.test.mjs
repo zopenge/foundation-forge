@@ -52,7 +52,7 @@ test('explicit fast full ordering uses the same package-owned hints without enab
   assert.equal(value.test.include.length, 1); assert.equal(value.test.isolate, true); assert.equal(value.test.bail, 1);
 });
 
-test('supplementary consumer work is assigned only in Windows CI coverage shards', async () => {
+test('supplementary merge work is assigned only in Windows CI coverage shards', async () => {
   const extraWork = { FORGE_CHECK_COVERAGE_EXTRA_WORK: '{"index":3,"weight":180}' };
   const env = { ...extraWork, FORGE_CHECK_COVERAGE_SHARD: '1' };
   const windows = await create({ ...options, workers: 4, platform: 'win32', env });

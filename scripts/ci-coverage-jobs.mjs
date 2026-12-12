@@ -9,6 +9,8 @@ const linuxMergeStep = 'Merge Linux coverage';
 const linuxBuildJob = 'ubuntu-24.04 / Node.js 24 / shared coverage build';
 const linuxBuildUpload = 'Upload prepared coverage build';
 const windowsGates = 'windows-2025 / Node.js 24 / common gates';
+const windowsConsumers = 'windows-2025 / Node.js 24 / native build and consumers';
+const windowsConsumerStep = 'Verify native Windows build and remaining consumers';
 const jobName = index => `windows-2025 / Node.js 24 / shard ${index}`;
 const linuxJobName = index => `ubuntu-24.04 / Node.js 24 / shard ${index}`;
 const positiveInteger = value => Number.isSafeInteger(value) && value > 0;
@@ -41,12 +43,16 @@ export function inspectLinuxCoverageBuild(run, jobs) {
 export function requireLatestLinuxBuildForWindows(run, jobs) {
   const attempt = inspectLinuxCoverageBuild(run, jobs);
   if (!attempt) throw new Error('CI_LINUX_BUILD_FAILED');
-  const names = [windowsGates, ...windowsCoverageNames(run.count)];
+  const names = [windowsGates, ...windowsCoverageNames(run.count), windowsConsumers];
   const steps = latestJobs(run, jobs, names);
   for (const [index, job] of steps.entries()) {
+    const name = names[index];
     if (job?.status !== 'completed' || job.conclusion !== 'success'
       || !completedStep(job, `Download prepared Linux build (attempt ${attempt})`)) {
-      throw new Error(`CI_WINDOWS_BUILD_REQUIRED: ${names[index]} must verify Linux build attempt ${attempt}`);
+      throw new Error(`CI_WINDOWS_BUILD_REQUIRED: ${name} must verify Linux build attempt ${attempt}`);
+    }
+    if (name === windowsConsumers && !completedStep(job, windowsConsumerStep)) {
+      throw new Error('CI_WINDOWS_CONSUMER_REQUIRED: native build comparison and consumer checks must pass');
     }
   }
 }
