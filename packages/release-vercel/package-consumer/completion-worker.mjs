@@ -4,6 +4,7 @@ import { basename, dirname, resolve } from 'node:path';
 import { URL, pathToFileURL } from 'node:url';
 import process from 'node:process';
 import { mock } from 'node:test';
+import { installReadQueryComponentExecution } from './component-command-runtime.mjs';
 import { completionRpcTransport } from './completion-rpc.mjs';
 
 const [apiUrl, cwd, endpoint, counter, mode, binary, binding] = process.argv.slice(2);
@@ -33,6 +34,15 @@ if (cli) {
 }
 const { preparePrebuiltRelease, runRelease, ReleaseError } = await import(apiUrl);
 const { Execution } = await import(new URL('./node/execution.js', apiUrl));
+// 常规 Windows CI 的 alpha check 已验证完整查询日志。完成流程继续实时查询 checkout，
+// 以及真实执行 fetch、快进、安装、应用命令和原生关闭，只复用固定来源的只读结果。
+if (process.platform === 'win32' && process.env.FORGE_CI_WINDOWS_CORE_CONSUMERS === '1'
+  && (mode === 'publish' || mode === 'cli-verify-retry')) {
+  installReadQueryComponentExecution(Execution, {
+    fixtureManagementRoot: cwd, reuseSourceIdentity: true,
+    checkoutComponentRoot: resolve(cwd, 'state/release-slot/checkout'), readOnlyCheckoutStatus: true,
+  });
+}
 const execute = Execution.prototype.run;
 const createScript = `
 const f=require('node:fs');const [counter,flag,global,...args]=process.argv.slice(1);

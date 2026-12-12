@@ -10,7 +10,7 @@
 
 `managed-directory-observation` 在真实目录枚举和子文件元数据暂停之间执行祖先目录重命名，覆盖 Windows 搜索句柄阻塞安装器的反例，并核对旧扫描被丢弃、在原预算内完整重启。另一个真实反例将祖先替换成外部 junction，必须拒绝观察成功；容量、取消和祖先待处理名称上限继续核对句柄关闭和原 500000 条目门槛。`managed-install-policy` 经真实 Git clone 和真实 pnpm 验证 Windows copy 参数、冻结锁字节、同槽依赖标记、旧硬链接身份及源码不变；POSIX 保留原安装参数。它们不冒充消费者生产发布，也不改变观察截止、三次整扫重试或恢复证据要求。
 
-`managed-prebuilt-publication` 用真实独立 checkout 恢复制品，并且只晋升原部署。常规 Windows CI 还用同一 checkout 验证晋升响应丢失后的绑定续发、只读状态及原收据字节，独立的无绑定重试由 Linux 和完整验收保留。`prebuilt-phase-input` 从真实锁和持久状态直接核对篡改后的制品被拒绝，省去为该反例重新 clone 和安装。别名、丢失响应和只读状态用例仍执行真实 Git 查询，重复的只读查询无需创建受管命令日记。写入、应用命令、锁和停止凭证继续使用实际执行路径。真实 tarball 消费者及 `managed-completion` 保留完整 Native 接入验证。
+`managed-prebuilt-publication` 用真实独立 checkout 恢复制品，并且只晋升原部署。常规 Windows CI 还用同一 checkout 验证晋升响应丢失后的绑定续发、只读状态及原收据字节，独立的无绑定重试由 Linux 和完整验收保留。`prebuilt-phase-input` 从真实锁和持久状态直接核对篡改后的制品被拒绝，省去为该反例重新 clone 和安装。别名、丢失响应和只读状态用例仍执行真实 Git 查询，重复的只读查询无需创建受管命令日记。写入、应用命令、锁和停止凭证继续使用实际执行路径。常规 Windows 真包的 alpha check 验证完整的原生受管查询和关闭，后续发布和 CLI 恢复沿用受限的只读 checkout 查询组件。完整真包验收按原路径执行所有查询。
 
 | 原故障场景 | 重组后的验证 | 保留的关键断言 |
 |---|---|---|

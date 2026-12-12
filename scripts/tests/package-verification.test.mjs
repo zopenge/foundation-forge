@@ -479,7 +479,7 @@ test('four-slot consumers queue the prioritized smoke before ordinary smokes', a
   assert.deepEqual(queued.toSorted(), packages.map(({ name }) => `consumer smoke ${name}`).sort());
 });
 
-test('Windows CI consumer partitions run every smoke once and retain all public imports', async (context) => {
+test('Windows CI consumer partitions keep all public imports and install the remaining smoke closure', async (context) => {
   await mkdir(resolve('tmp', 'tests'), { recursive: true });
   const root = await mkdtemp(resolve('tmp', 'tests', 'smoke-partition-'));
   context.after(() => rm(root, { recursive: true, force: true }));
@@ -492,8 +492,12 @@ test('Windows CI consumer partitions run every smoke once and retain all public 
     const consumerScript = join(folder, 'verify.mjs');
     await writeFile(consumerScript, name);
     packages.push({ name: `@example/${name}`, version: '1.0.0', packageRoot, bins: [], exports: [],
-      workspaceDependencies: [], verification: { consumerScript, ...(name === 'priority' ? { consumerSmokePriority: 1 } : {}) } });
+      workspaceDependencies: [], verification: { consumerScript, ...(name === 'priority'
+        ? { consumerSmokePriority: 1 }
+        : { consumerDependencies: ['@example/support'] }) } });
   }
+  packages.push({ name: '@example/runtime', bins: [], exports: [], workspaceDependencies: [], verification: {} },
+    { name: '@example/support', bins: [], exports: [], workspaceDependencies: ['@example/runtime'], verification: {} });
   const names = packages.map(({ name }) => name);
   const runPartition = async consumerSmokePartition => {
     const executed = [], installs = [];
@@ -507,11 +511,16 @@ test('Windows CI consumer partitions run every smoke once and retain all public 
         return { stdout: '' };
       } },
     });
-    assert.deepEqual(installs, [names]);
-    return executed;
+    return { executed, installs };
   };
-  assert.deepEqual(await runPartition('prioritized'), ['consumer imports', 'consumer smoke @example/priority']);
-  assert.deepEqual(await runPartition('remaining'), ['consumer smoke @example/ordinary']);
+  assert.deepEqual(await runPartition('prioritized'), {
+    executed: ['consumer imports', 'consumer smoke @example/priority'],
+    installs: [['@example/ordinary', '@example/priority', '@example/runtime', '@example/support']],
+  });
+  assert.deepEqual(await runPartition('remaining'), {
+    executed: ['consumer smoke @example/ordinary'],
+    installs: [['@example/ordinary', '@example/runtime', '@example/support']],
+  });
 });
 
 test('consumer smoke directories leave bounded path space and remain distinct for long package names', async (context) => {

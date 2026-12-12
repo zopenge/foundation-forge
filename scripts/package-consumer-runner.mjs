@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 import { createPackageManagerInvocation } from './package-manager-command.mjs';
+import { planConsumerPackages } from './consumer-package-selection.mjs';
 import {
   createConsumerConfiguration,
   createConsumerImportScript,
@@ -321,9 +322,16 @@ export const runCleanPackageConsumer = async ({
   if (consumerSmokePartition !== undefined && (smokePackageNames !== undefined || (!prioritizedSmokes && !remainingSmokes))) {
     throw new Error('CONSUMER_SMOKE_PARTITION');
   }
+  const smokes = model.packages.filter((packageValue) =>
+    packageValue.verification.consumerScript !== undefined
+      && (smokePackageNames === undefined || smokePackageNames.has(packageValue.name))
+      && (consumerSmokePartition === undefined
+        || prioritizedSmokes === (packageValue.verification.consumerSmokePriority !== undefined)));
+  // 公共作业负责全部入口。独立 Windows 作业仍真实安装其 smoke 所需 tarball 的完整依赖闭包。
+  const installedPackages = remainingSmokes ? planConsumerPackages(model, smokes.map(({ name }) => name)).packages : model.packages;
   const started = performance.now();
   const { dependencies, overrides } = createConsumerConfiguration({
-    packages: model.packages,
+    packages: installedPackages,
     references,
   });
   await mkdir(consumerRoot, { recursive: true });
@@ -346,18 +354,15 @@ export const runCleanPackageConsumer = async ({
     `${npmrc.trimEnd()}\nnode-linker=isolated\npackage-import-method=auto\n`,
     'utf8',
   );
-  await writeFile(resolve(consumerRoot, 'verify.mjs'), createConsumerImportScript(model.packages), 'utf8');
+  if (!remainingSmokes) {
+    await writeFile(resolve(consumerRoot, 'verify.mjs'), createConsumerImportScript(installedPackages), 'utf8');
+  }
   await onPhase('install');
   await install({ cwd: consumerRoot, env });
   process.stdout.write(`pack:check consumer install: ${((performance.now() - started) / 1_000).toFixed(2)}s\n`);
-  const binaries = Object.fromEntries(model.packages.flatMap((packageValue) => packageValue.bins.map(
+  const binaries = Object.fromEntries(installedPackages.flatMap((packageValue) => packageValue.bins.map(
     ({ name, target }) => [name, resolve(packageInstallationPath(consumerRoot, packageValue.name), target)],
   )));
-  const smokes = model.packages.filter((packageValue) =>
-    packageValue.verification.consumerScript !== undefined
-      && (smokePackageNames === undefined || smokePackageNames.has(packageValue.name))
-      && (consumerSmokePartition === undefined
-        || prioritizedSmokes === (packageValue.verification.consumerSmokePriority !== undefined)));
   await onPhase('checks');
   const own = !testRun;
   testRun ??= await createTestRunContext({ packages: (await discoverWorkspacePackageModel({ repositoryRoot: toolingRoot })).packages });

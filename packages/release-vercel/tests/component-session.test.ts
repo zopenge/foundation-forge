@@ -90,6 +90,23 @@ it.runIf(process.platform === 'win32')('rechecks a fixture management path when 
   } finally { restore?.(); vi.restoreAllMocks(); await f.dispose(); }
 });
 
+it('limits checkout component execution to the selected fixture repository', async () => {
+  const f = await managedFixture();
+  const other = new Execution(f.remote, f.config, undefined, []);
+  const checkout = new Execution(f.cwd, f.config, undefined, []);
+  const queries = vi.spyOn(Execution.prototype, 'git');
+  const observations = vi.spyOn(Execution.prototype, 'observeCheckout');
+  const restore = installReadQueryComponentExecution(Execution, { checkoutComponentRoot: f.cwd });
+  try {
+    const root = await checkout.observeCheckout(() => checkout.git(['rev-parse', '--show-toplevel']));
+    expect(resolve(root)).toBe(f.cwd);
+    await expect(other.observeCheckout(() => other.git(['rev-parse', '--show-toplevel']))).rejects.toMatchObject({ code: 'GIT_FAILED' });
+    expect(queries.mock.contexts[0]).not.toBe(checkout);
+    expect(queries.mock.contexts[1]).toBe(other);
+    expect(observations.mock.contexts).toEqual([other]);
+  } finally { restore(); vi.restoreAllMocks(); await f.dispose(); }
+});
+
 it('reuses only explicitly scoped source identity reads until real fixture Git metadata changes', async () => {
   const f = await managedFixture();
   let other: Awaited<ReturnType<typeof managedFixture>> | undefined;
