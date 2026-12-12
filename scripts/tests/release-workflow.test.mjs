@@ -366,6 +366,11 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
   assert.equal(windowsScripts['continue-on-error'], undefined);
   assert.equal(windowsScripts.env, undefined);
   assert.ok(consumers.steps.indexOf(remainder) < consumers.steps.indexOf(windowsScripts));
+  const windowsTypes = consumers.steps.find(step => step.name === 'Typecheck the verified Windows build');
+  assert.equal(windowsTypes?.run, 'pnpm typecheck:built');
+  assert.equal(windowsTypes.if, undefined);
+  assert.equal(windowsTypes['continue-on-error'], undefined);
+  assert.ok(consumers.steps.indexOf(remainder) < consumers.steps.indexOf(windowsTypes));
   assert.equal(upload.with['if-no-files-found'], 'error');
   assert.equal(upload.with['include-hidden-files'], true);
   assert.equal(upload.with.path, 'tmp/ci-shards/');

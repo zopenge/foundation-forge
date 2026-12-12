@@ -28,10 +28,12 @@ const runPnpmScript = (name, { signal } = {}) => new Promise((resolvePromise, re
 
 export const runFullCheck = async ({ run = runPnpmScript, verify = verifyLocalPackages,
   createContext = createTestRunContext, scriptTests = runScriptTestSuite, coverage = runWorkspaceCoverage,
-  signal, label = 'check:full', platform = process.platform, overlapConsumerStaticChecks = false, consumerSmokePartition } = {}) => {
+  signal, label = 'check:full', platform = process.platform, overlapConsumerStaticChecks = false, consumerSmokePartition,
+  checkTypes = true } = {}) => {
   if (consumerSmokePartition !== undefined && (consumerSmokePartition !== 'prioritized' || coverage !== false || scriptTests !== false)) {
     throw new Error('FULL_CHECK_CONSUMER_PARTITION');
   }
+  if (!checkTypes && consumerSmokePartition !== 'prioritized') throw new Error('FULL_CHECK_TYPECHECK_REQUIRED');
   const started = performance.now();
   let testRun, workspace;
   const failures = [], background = [], cancellation = new globalThis.AbortController();
@@ -81,13 +83,13 @@ export const runFullCheck = async ({ run = runPnpmScript, verify = verifyLocalPa
     });
   };
   const runLint = () => timed('lint', () => run('lint', { signal: activeSignal }));
-  const typecheckBuilt = async () => {
-    await timed('typecheck:built', () => run('typecheck:built', { signal: activeSignal }));
+  const runBuiltStaticChecks = async () => {
+    if (checkTypes) await timed('typecheck:built', () => run('typecheck:built', { signal: activeSignal }));
     await timed('packages:check-cycles:built', () => run('packages:check-cycles:built', { signal: activeSignal }));
   };
   const runConsumerStaticChecks = async () => {
     if (lintWithConsumers) await runLint();
-    await typecheckBuilt();
+    await runBuiltStaticChecks();
   };
   const runScripts = () => scriptTests === false ? Promise.resolve() : timed('test:scripts', () => scriptTests(testRun));
   let built = false;
@@ -97,7 +99,7 @@ export const runFullCheck = async ({ run = runPnpmScript, verify = verifyLocalPa
     if (lateLint) start(async () => { await scripts; await runLint(); });
     if (pipelined) {
       // build之后产物只读；先避开脚本与tsc的争用，再并行静态检查和coverage。
-      start(async () => { await scripts; await typecheckBuilt(); });
+      start(async () => { await scripts; await runBuiltStaticChecks(); });
       if (coverage !== false && !overlapConsumers) start(async () => {
         await scripts;
         // pnpm安装会大量写文件；避免与仍受原短时限约束的真实文件系统回归重叠。

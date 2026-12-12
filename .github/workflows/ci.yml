@@ -289,6 +289,8 @@ jobs:
         env:
           FORGE_CI_LINUX_BUILD_ATTEMPT: ${{ steps.prepared-build.outputs.attempt }}
           FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1'
+      - name: Typecheck the verified Windows build
+        run: pnpm typecheck:built
       - name: Run required Windows script tests
         run: pnpm test:scripts
 

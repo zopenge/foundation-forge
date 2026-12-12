@@ -93,7 +93,7 @@ export async function runCiCheck(args, signal) {
     } : undefined;
     await runFullCheck({ signal, label: 'check:ci-gates', coverage: false, overlapConsumerStaticChecks: process.platform === 'win32',
       verify,
-      ...(distributed ? { scriptTests: false, consumerSmokePartition: 'prioritized' } : {}) });
+      ...(distributed ? { scriptTests: false, consumerSmokePartition: 'prioritized', checkTypes: false } : {}) });
     await assertUnchanged(before); signal?.throwIfAborted();
     process.stdout.write(distributed
       ? 'CI common gates complete; the Windows consumer job verifies the remaining smoke checks.\n'

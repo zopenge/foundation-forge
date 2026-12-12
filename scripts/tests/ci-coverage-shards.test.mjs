@@ -93,13 +93,18 @@ test('Complete CI requires Windows evidence from the latest Linux build, even af
   staleConsumer.steps.push(verified);
   assert.throws(() => requireLatestLinuxBuildForWindows(run, [...otherJobs, staleConsumer]), /CI_WINDOWS_BUILD_REQUIRED:.*native build and consumers/u);
   const verifiedConsumer = { ...consumers, steps: [...consumers.steps, verified] };
-  assert.throws(() => requireLatestLinuxBuildForWindows(run, [...otherJobs, verifiedConsumer]), /CI_WINDOWS_SCRIPTS_REQUIRED/u);
+  const typecheck = { name: 'Typecheck the verified Windows build', status: 'completed', conclusion: 'success' };
+  assert.throws(() => requireLatestLinuxBuildForWindows(run, [...otherJobs, verifiedConsumer]), /CI_WINDOWS_TYPECHECK_REQUIRED/u);
+  assert.throws(() => requireLatestLinuxBuildForWindows(run, [...otherJobs, { ...verifiedConsumer,
+    steps: [...verifiedConsumer.steps, { ...typecheck, conclusion: 'skipped' }] }]), /CI_WINDOWS_TYPECHECK_REQUIRED/u);
+  const typedConsumer = { ...verifiedConsumer, steps: [...verifiedConsumer.steps, typecheck] };
+  assert.throws(() => requireLatestLinuxBuildForWindows(run, [...otherJobs, typedConsumer]), /CI_WINDOWS_SCRIPTS_REQUIRED/u);
   const scripts = { name: 'Run required Windows script tests', status: 'completed', conclusion: 'success' };
   for (const conclusion of ['failure', 'skipped', 'cancelled']) {
-    const job = { ...consumers, steps: [...verifiedConsumer.steps, { ...scripts, conclusion }] };
+    const job = { ...typedConsumer, steps: [...typedConsumer.steps, { ...scripts, conclusion }] };
     assert.throws(() => requireLatestLinuxBuildForWindows(run, [...otherJobs, job]), /CI_WINDOWS_SCRIPTS_REQUIRED/u);
   }
-  assert.doesNotThrow(() => requireLatestLinuxBuildForWindows(run, [...otherJobs, { ...consumers, steps: [...verifiedConsumer.steps, scripts] }]));
+  assert.doesNotThrow(() => requireLatestLinuxBuildForWindows(run, [...otherJobs, { ...typedConsumer, steps: [...typedConsumer.steps, scripts] }]));
 });
 
 test('CI shard arguments reject omitted, zero, duplicate separators and unbounded shard counts', async () => {
