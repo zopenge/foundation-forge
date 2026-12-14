@@ -1,6 +1,6 @@
 {
   "name": "@openge/forge-artifact-publish-cloudflare-pages",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Explicit Cloudflare Pages Direct Upload Provider for bounded artifact publication",
   "type": "module",
   "main": "./dist/index.js",
@@ -29,7 +29,7 @@
   "bugs": { "url": "https://github.com/zopenge/foundation-forge/issues" },
   "dependencies": {
     "@noble/hashes": "2.4.0",
-    "@openge/forge-artifact-publish": "workspace:0.4.2",
+    "@openge/forge-artifact-publish": "workspace:0.4.3",
     "@openge/forge-byte-stream": "workspace:0.1.0"
   },
   "devDependencies": {

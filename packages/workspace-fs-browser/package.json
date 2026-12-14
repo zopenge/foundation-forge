@@ -1,6 +1,6 @@
 {
   "name": "@openge/forge-workspace-fs-browser",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Explicit browser workspaces with transactional persistent storage",
   "type": "module",
   "main": "./dist/index.js",
@@ -47,7 +47,7 @@
     "url": "https://github.com/zopenge/foundation-forge/issues"
   },
   "dependencies": {
-    "@openge/forge-artifact-integrity": "workspace:0.2.0",
+    "@openge/forge-artifact-integrity": "workspace:0.2.1",
     "@openge/forge-workspace-fs": "workspace:1.0.0"
   },
   "devDependencies": {

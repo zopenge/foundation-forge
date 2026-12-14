@@ -1,5 +1,12 @@
 # @openge/forge-artifact-publish-cloudflare-pages
 
+## 0.1.1
+
+### Patch Changes
+
+- Updated dependencies [953effe]
+  - @openge/forge-artifact-publish@0.4.3
+
 ## 0.1.0
 
 ### Minor Changes

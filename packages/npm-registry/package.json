@@ -1,6 +1,6 @@
 {
   "name": "@openge/forge-npm-registry",
-  "version": "0.1.0-rc.0",
+  "version": "0.1.0",
   "description": "Read-only npm registry metadata, version inspection and streaming tarball verification",
   "type": "module",
   "main": "./dist/index.js",
