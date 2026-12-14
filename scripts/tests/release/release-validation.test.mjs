@@ -1,10 +1,25 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 import { checkReleaseEvidence, releaseScope } from '../../release/release-validation.mjs';
 import { inspectReleaseCoverageJobs } from '../../ci/ci-coverage-jobs.mjs';
 import { ciWorkerLimit } from '../../ci/check-ci.mjs';
+
+test('真实发布入口在执行前拒绝非托管主机，准备和合并均能结束模块加载', () => {
+  for (const args of [['--prepare-release'], []]) {
+    const cli = fileURLToPath(new URL('../../check/check-full.mjs', import.meta.url));
+    const result = spawnSync(process.execPath, [cli, ...args], {
+      env: { ...process.env, FORGE_RELEASE_SHARDS: '2', RUNNER_ENVIRONMENT: 'fixture' },
+      encoding: 'utf8', windowsHide: true, timeout: 5000,
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /RELEASE_CHECK_SCOPE/u);
+    assert.doesNotMatch(result.stdout, /pack:check/u);
+  }
+});
 
 test('Release 只接收同次成功上传的两个只读分片，禁止跨尝试拼接', () => {
   const run = { id: '99', revision: 'a'.repeat(40), attempt: 2, count: 2 };

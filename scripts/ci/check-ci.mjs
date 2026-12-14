@@ -4,7 +4,6 @@ import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { collectDistDigests, collectWorkspaceFingerprint } from '../check/check-fingerprint.mjs';
-import { runFullCheck } from '../check/check-full.mjs';
 import { openCheckCancellation } from '../check/check-cancellation.mjs';
 import { coverageShardDirectoryName, parseCoverageShard, persistCoverageShard, readCoverageShardArtifacts } from './ci-coverage-shards.mjs';
 import { comparePreparedLinuxBuild, restorePreparedCoverageBuild, stagePreparedCoverageBuild } from './ci-coverage-build.mjs';
@@ -62,6 +61,9 @@ async function assertUnchanged(before) {
   const after = await collectWorkspaceFingerprint(repositoryRoot);
   if (JSON.stringify(before) !== JSON.stringify(after)) throw new Error('CI_SOURCE_CHANGED');
 }
+
+// Release 的完整入口仍在等待分片合并。仅普通 gates 和一体式分片需要再载入完整调度。
+const runFullCheck = async options => (await import('../check/check-full.mjs')).runFullCheck(options);
 
 export async function runCiCheck(args, signal) {
   signal?.throwIfAborted();
