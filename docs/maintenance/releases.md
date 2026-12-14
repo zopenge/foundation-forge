@@ -140,6 +140,10 @@ pnpm 脚本参数直接写在命令后，不添加额外的 `--`。例如
 
 ## 发布后的等待、报告与续验
 
+需要单独诊断 registry 可见性时，可使用 [npm 只读核验](../packages/release-tooling/npm-registry.md)。标签已经指向目标版本、元数据中的摘要匹配、实际下载的归档通过核验是三种不同的证据。仅标签可见时继续观察，不能据此重新上传。核验失败或结果未知时，不得推断包不存在。
+
+仓库自动化仍独立执行首发检查。提示性探测不确定时报告 `FIRST_PUBLISH_UNKNOWN` 并继续，确认缺包时报告 `FIRST_PUBLISH_REQUIRED`。所有常规发布入口都必须在打包与发布前重新检查 canonical registry，无法确认时停止。单包只读检查不能替代来源证明、Git 标签和隔离消费者验收。
+
 Bootstrap 将 npm publish、Trusted Publisher、registry 和 consumer 分阶段记录。
 只有全部必需阶段通过才输出“发布验证完成”；消费者失败时仍返回非零，但会明确
 保留已经发布成功的包版本和完成阶段，不再统一称为 publisher 失败。

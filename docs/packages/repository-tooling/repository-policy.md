@@ -26,7 +26,7 @@ Node 入口 `@openge/forge-repository-policy/node` 提供三项只读能力：
 
 ## Manifest
 
-首期持久配置为 `.forge/repository-policy.json`。JSON 必须是严格 UTF-8；允许文件开头单个 UTF-8 BOM，但不允许注释、尾逗号、重复 key 或容错解析结果。
+首期持久配置为 `.forge/repository-policy.json`。JSON 必须是严格 UTF-8，允许文件开头单个 UTF-8 BOM。文件与 CLI 请求复用[严格 JSON 解析](../data-formats/deterministic-json.md)，同一对象内重复的键返回 `DUPLICATE_JSON_KEY`。注释、尾逗号、非有限数值以及超过 64 层的对象或数组返回 `INVALID_SCHEMA`。
 
 规则正文保持原始 UTF-8 文本，包括 BOM、CRLF 和中文。单份 source 的 `sha256` 与 `utf8Bytes` 均按原始字节计算。
 

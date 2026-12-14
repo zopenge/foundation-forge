@@ -1,0 +1,34 @@
+{
+  "name": "@openge/forge-npm-registry",
+  "version": "0.1.0-rc.0",
+  "description": "Read-only npm registry metadata, version inspection and streaming tarball verification",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" }
+  },
+  "files": ["dist", "README.md", "LICENSE", "NOTICE"],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "lint": "eslint . --max-warnings 0",
+    "typecheck": "tsc -p tsconfig.json --noEmit --pretty false",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage"
+  },
+  "sideEffects": false,
+  "engines": { "node": ">=22.14.0" },
+  "license": "Apache-2.0",
+  "publishConfig": { "access": "public" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zopenge/foundation-forge.git",
+    "directory": "packages/npm-registry"
+  },
+  "homepage": "https://github.com/zopenge/foundation-forge#readme",
+  "bugs": { "url": "https://github.com/zopenge/foundation-forge/issues" },
+  "dependencies": {
+    "@noble/hashes": "2.4.0",
+    "@openge/forge-byte-stream": "workspace:0.1.0"
+  }
+}

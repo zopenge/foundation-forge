@@ -1,1 +1,1 @@
-{ "browserExports": ["."], "consumerDependencies": ["@openge/forge-generated-artifacts"] }
+{ "browserExports": [".", "./http"], "consumerDependencies": ["@openge/forge-generated-artifacts"] }

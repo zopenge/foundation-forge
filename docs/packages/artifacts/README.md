@@ -7,8 +7,10 @@
 | 需求 | 使用 package |
 | --- | --- |
 | 校验便携相对路径或 Node 根目录包含关系 | [`@openge/forge-path-safety`](path-safety.md) |
+| 在 Node 中有界读取单个文件，核对打开前后的身份并支持复核 | [`@openge/forge-file-snapshot`](file-snapshot.md) |
 | 计算或验证字节与 RFC 8785 规范 JSON 的 SHA-256 和字节长度 | [`@openge/forge-artifact-integrity`](artifact-integrity.md) |
 | 按块收发、限制并发和总容量、校验后封存文件 | [`@openge/forge-artifact-transfer`](artifact-transfer.md) |
+| 对已知长度的远端制品发出并发区间请求，按原顺序送入同一传输流程 | [`@openge/forge-artifact-transfer/http`](artifact-transfer.md) |
 | 校验归档 entry 路径、类型、数量和展开大小 | [`@openge/forge-archive-safety`](archive-safety.md) |
 | 内存中的确定性 ZIP32 编解码与安全检查 | [`@openge/forge-archive-zip`](archive-zip.md) |
 | 声明生成物计划、比较快照并安全发布文件 | [`@openge/forge-generated-artifacts`](generated-artifacts.md) |
@@ -19,5 +21,9 @@
 | 创建带 manifest 的确定性配置 ZIP，并在 Node 中预检或导入 | [`@openge/forge-config-bundle`](config-bundle.md) |
 
 ## 组合关系
+
+如果已有一个响应体，只需要限制实际读取量或逐块处理，可直接用[有界字节流](../data-formats/byte-stream.md)。若需要将字节写入目标、确认提交状态或验证整个制品，使用制品传输。HTTP Range 入口负责分段，最终摘要仍在整份制品上计算。
+
+路径包含检查只判断位置。需要固定本次读取的内容时使用单文件快照，再对返回的字节计算摘要。文件身份复核可以发现被观察到的替换或变化，无法阻止随后发生的写入。
 
 底层原语只负责单一安全或确定性问题；上层 package 显式组合它们。`config-bundle` 负责配置包组合，`artifact-publish` 负责中立对象发布编排，COS Provider 单向依赖发布 Core；这些能力都不负责产品文件选择、Secret 规则或业务配置语义。

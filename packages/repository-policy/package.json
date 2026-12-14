@@ -52,7 +52,6 @@
   "dependencies": {
     "@openge/forge-artifact-integrity": "workspace:*",
     "@openge/forge-deterministic-json": "workspace:*",
-    "@openge/forge-path-safety": "workspace:0.2.0",
-    "jsonc-parser": "3.3.1"
+    "@openge/forge-path-safety": "workspace:0.2.0"
   }
 }
