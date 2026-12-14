@@ -29,7 +29,8 @@ export default tseslint.config(
   },
   {
     ignores: [
-      '**/coverage/**',
+      'coverage/**',
+      'packages/**/coverage/**',
       '**/dist/**',
       'node_modules/**',
       '**/.tmp/**',

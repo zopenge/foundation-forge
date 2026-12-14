@@ -5,7 +5,7 @@ description: 验证 Foundation Forge 包、调整 exports 或 browserExports、�
 
 # 验证包交付
 
-先确认改动影响的公开行为与运行环境。核对目标包 `package.json`、`package.verify.json`、对应测试和包内 `package-consumer/verify.mjs`（如有）。发现逻辑见[工作区模型](../../../scripts/workspace-packages.mjs)和[包验证器](../../../scripts/package-verification.mjs)。
+先确认改动影响的公开行为与运行环境。核对目标包 `package.json`、`package.verify.json`、对应测试和包内 `package-consumer/verify.mjs`（如有）。发现逻辑见[工作区模型](../../../scripts/packages/workspace-packages.mjs)和[包验证器](../../../scripts/packages/package-verification.mjs)。
 
 ## 按入口确定证据
 
@@ -17,7 +17,7 @@ description: 验证 Foundation Forge 包、调整 exports 或 browserExports、�
 | CLI | 有 `bin` 时提供包内消费脚本，运行安装得到的命令 | 校验成功和失败的退出码、标准输出、错误输出及副作用 |
 | 文件、连接、进程 | 验证成功、首败、超时、取消、重复释放与未确认结果 | 检查资源所有者及关闭证据，外层退出不能证明后代关闭 |
 
-默认导入检查只加载运行时入口，消费者类型需要包内脚本显式编译。对照[消费执行器](../../../scripts/package-consumer-runner.mjs)和[工作区文件系统的真实消费示例](../../../packages/workspace-fs/package-consumer/verify.mjs)核对复制范围、编译与断言。
+默认导入检查只加载运行时入口，消费者类型需要包内脚本显式编译。对照[消费执行器](../../../scripts/packages/package-consumer-runner.mjs)和[工作区文件系统的真实消费示例](../../../packages/workspace-fs/package-consumer/verify.mjs)核对复制范围、编译与断言。
 
 额外工作区包仅用于消费验证时由本包 `consumerDependencies` 声明。需要声明消费时使用验证器提供的 `PACKAGE_CONSUMER_TYPESCRIPT`，让类型 fixture 从消费目录解析安装包。不要在中央脚本列举包或用源码别名绕过打包。
 

@@ -12,7 +12,7 @@ import type { ReleaseTransport } from '../src/contracts.js';
 import { runRelease } from '../src/node.js';
 import { assertManagedRemoteSettled } from '../src/node/managed-remote-state.js';
 import { protocolComponentSlot } from './helpers/component-session.js';
-import { createTestTaskScope } from '../../../scripts/test-task-scope.mjs';
+import { createTestTaskScope } from '../../../scripts/shared/test-task-scope.mjs';
 import { createManagedSession } from '../src/node/managed-process.js';
 import { Execution } from '../src/node/execution.js';
 import { installReadQueryComponentExecution } from './helpers/component-command-runtime.mjs';

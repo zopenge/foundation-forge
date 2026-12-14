@@ -4,8 +4,8 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { openCheckCancellation } from '../check-cancellation.mjs';
-import { findPnpmCliPath } from '../package-manager-command.mjs';
+import { openCheckCancellation } from '../check/check-cancellation.mjs';
+import { findPnpmCliPath } from '../shared/package-manager-command.mjs';
 
 const require = createRequire(import.meta.url);
 const shimRoot = fileURLToPath(new URL('./', import.meta.url));

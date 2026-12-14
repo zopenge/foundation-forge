@@ -1,7 +1,7 @@
 import { execFile, type ExecFileException } from 'node:child_process';
 import { lstat, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { isAbsolute, relative, resolve } from 'node:path';
-import { ensureTestTemporaryDirectory } from '../../../scripts/test-temporary-directory.mjs';
+import { ensureTestTemporaryDirectory } from '../../../scripts/shared/test-temporary-directory.mjs';
 
 const repositoryRoot = resolve(import.meta.dirname, '../../..');
 const testRoot = resolve(repositoryRoot, 'tmp/repository-files-tests');

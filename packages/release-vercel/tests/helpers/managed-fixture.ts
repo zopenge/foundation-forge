@@ -3,7 +3,7 @@ import { isAbsolute, relative, resolve } from 'node:path';
 import type { ReleaseConfig } from '../../src/contracts.js';
 import { createManagedExecution } from '../../src/node/managed-execution.js';
 import { git, prepareManagedFixtureHistory } from './managed-fixture-git.js';
-import { ensureTestTemporaryDirectory } from '../../../../scripts/test-temporary-directory.mjs';
+import { ensureTestTemporaryDirectory } from '../../../../scripts/shared/test-temporary-directory.mjs';
 
 export { git } from './managed-fixture-git.js';
 type ConfigureCandidate = (fixture: { root: string; config: ReleaseConfig }) => { config: ReleaseConfig; ignorePrebuiltOutput?: boolean };

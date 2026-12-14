@@ -22,13 +22,13 @@ node scripts/hidden-pnpm/pnpm.cjs run check:full
 
 ## 取消与关闭
 
-使用检查命令输出的本次 cancellation file 发出取消，或由 [SIGINT / SIGTERM 处理器](../../scripts/check-cancellation.mjs)发出。只操作已核实属于该运行的通道。取消文件提供协作通知，首次构建前的外层进程和非协作原生后代不保证立即停止。
+使用检查命令输出的本次 cancellation file 发出取消，或由 [SIGINT / SIGTERM 处理器](../../scripts/check/check-cancellation.mjs)发出。只操作已核实属于该运行的通道。取消文件提供协作通知，首次构建前的外层进程和非协作原生后代不保证立即停止。
 
 1. 确认不再放行新作用域，活动任务接收取消，排队与运行中的任务都完成收尾。
 2. 分别核对检查命令终态、父侧 Job 是否为空、dispose 结果、worker 事件与租约归还。主动终止可以清空 Job，但不能据此补造正常成功。清理失败须与首错一起保留。
 3. 完整收据仅在写入和关闭独占暂存后，复查取消并同步替换。提交点之前取消须失败，不能改写共享收据。提交后的迟到取消不追改已提交结果。
 
-定向回归见[取消](../../scripts/tests/check-cancellation.test.mjs)、[入口与环境](../../scripts/tests/hidden-pnpm.test.mjs)、[启动参数](../../scripts/tests/spawn-options.test.mjs)。注入测试只能证明对应逻辑。需要窗口证据时使用下述独立探针。
+定向回归见[取消](../../scripts/tests/check/check-cancellation.test.mjs)、[入口与环境](../../scripts/tests/testing/hidden-pnpm.test.mjs)、[启动参数](../../scripts/tests/testing/spawn-options.test.mjs)。注入测试只能证明对应逻辑。需要窗口证据时使用下述独立探针。
 
 ## Windows 短时窗口取证
 

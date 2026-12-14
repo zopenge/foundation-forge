@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { afterEach, expect, it, vi } from 'vitest';
 import { acquireLocalDirectoryLease, type LocalDirectoryLease, type LocalDirectoryLeaseOptions } from '../src/index.js';
-import { ensureTestTemporaryDirectory } from '../../../scripts/test-temporary-directory.mjs';
+import { ensureTestTemporaryDirectory } from '../../../scripts/shared/test-temporary-directory.mjs';
 
 const native = it.runIf(process.arch === 'x64' && ['win32', 'linux'].includes(process.platform));
 const options: LocalDirectoryLeaseOptions = { scope: { namespace: 'FoundationForge.TestLease', discriminator: 'fixture' } };

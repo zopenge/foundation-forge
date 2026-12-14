@@ -4,4 +4,4 @@ runs:
   using: composite
   steps:
     - shell: cmd
-      run: node scripts/setup-windows-ci-pnpm.mjs
+      run: node scripts/ci/setup-windows-ci-pnpm.mjs

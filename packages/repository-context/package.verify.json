@@ -15,6 +15,7 @@
     "tests/node-store-races.test.ts",
     "tests/response-pagination.test.ts"
   ],
+  "windowsFastSerialCoverageTests": ["tests/response-pagination.test.ts"],
   "coverageShardWeights": {
     "tests/node-cli-budget.test.ts": 2,
     "tests/node-frozen.test.ts": 6,

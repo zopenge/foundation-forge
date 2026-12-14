@@ -5,6 +5,8 @@ node_modules/
 # Build outputs
 dist/
 coverage/
+!scripts/coverage/
+!scripts/tests/coverage/
 *.tsbuildinfo
 
 # Tool caches and temporary files

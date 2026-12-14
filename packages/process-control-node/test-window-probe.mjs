@@ -7,8 +7,8 @@ import process from 'node:process';
 import { clearTimeout, setTimeout } from 'node:timers';
 import { fileURLToPath, URL } from 'node:url';
 import { deflateSync } from 'node:zlib';
-import { ensureTestTemporaryDirectory } from '../../scripts/test-temporary-directory.mjs';
-import { createTestRunContext } from '../../scripts/test-run-context.mjs';
+import { ensureTestTemporaryDirectory } from '../../scripts/shared/test-temporary-directory.mjs';
+import { createTestRunContext } from '../../scripts/testing/test-run-context.mjs';
 
 const repositoryRoot = fileURLToPath(new URL('../../', import.meta.url));
 

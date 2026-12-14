@@ -12,7 +12,7 @@ export interface TemporaryRepository {
   cleanup(): Promise<void>;
 }
 
-export { createTestTaskScope } from '../../../scripts/test-task-scope.mjs';
+export { createTestTaskScope } from '../../../scripts/shared/test-task-scope.mjs';
 
 export const createTemporaryRepository = async (): Promise<TemporaryRepository> => {
   const rootDir = join(repositoryRoot, 'tmp', 'tests', `repository-${randomUUID()}`);

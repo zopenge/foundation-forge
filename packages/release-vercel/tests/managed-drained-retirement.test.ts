@@ -1,3 +1,4 @@
+import './helpers/publication-input.js';
 import { fixtureWithComponentQueries } from './helpers/prebuilt-publication-fixture.js';
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';

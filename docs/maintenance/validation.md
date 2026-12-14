@@ -24,26 +24,28 @@ pnpm --filter "<package>" exec vitest run "<test-file>"
 
 ## 影响范围与收据
 
-[选择器](../../scripts/check-mode.mjs)比较最近完整收据和当前输入。源码变化传递到工作区内依赖它的包。[quick](../../scripts/check-quick.mjs) 在受管上下文中执行零警告 lint、选中包的构建和类型检查、按 `quick-*.test.mjs` 发现的脚本回归及选中测试。包默认执行全部测试，可在包内 `package.verify.json` 显式声明 `quickTests`。
+[选择器](../../scripts/check/check-mode.mjs)比较最近完整收据和当前输入。源码变化传递到工作区内依赖它的包。[quick](../../scripts/check/check-quick.mjs) 在受管上下文中执行零警告 lint、选中包的构建和类型检查、按 `quick-*.test.mjs` 发现的脚本回归及选中测试。包默认执行全部测试，可在包内 `package.verify.json` 显式声明 `quickTests`。
 
 普通文档变更仍需执行脚本回归和文档检查。删除文件、修改工具链或未入选的集成测试、监督运行时变更、环境不匹配、依赖输出变化等会要求 full。判断依据是实际选择结果。quick 既不发布覆盖率，也不刷新完整验收收据。
 
-[完整入口](../../scripts/check-runner.mjs)在所有阶段成功、输入未漂移后写入 `validation.kind=full`，绑定环境、输入、构建与真实 tarball 摘要。内部 `check:full:run` 无权独立签发收据。发布前及各发布阶段仍需核验匹配的完整收据。独立 [CI](ci.md) 不产生本地发布收据。发布流程见[发布手册](releases.md)。
+[完整入口](../../scripts/check/check-runner.mjs)在所有阶段成功、输入未漂移后写入 `validation.kind=full`，绑定环境、输入、构建与真实 tarball 摘要。内部 `check:full:run` 无权独立签发收据。发布前及各发布阶段仍需核验匹配的完整收据。独立 [CI](ci.md) 不产生本地发布收据。发布流程见[发布手册](releases.md)。
 
 ## 验包与文档
 
 - 工作区模型发现所有公开包、显式入口和命令。`package.verify.json` 必须声明 `browserExports`，即使集合为空。浏览器检查沿打包后的相对引用和工作区公开入口追踪依赖，实际浏览器行为仍需运行时测试。
 - 真实消费者安装 tarball 并导入公开入口，按约定执行包内 `package-consumer/verify.mjs`。暴露 `bin` 时必须提供该脚本。测试专用 `consumerDependencies` 最多 32 个互异工作区包，registry 验证在网络访问前核对闭包，不扩大发布目标。类型 fixture 使用 `PACKAGE_CONSUMER_TYPESCRIPT` 从安装后的声明解析。
-- [文档检查](../../scripts/verify-documentation.mjs)覆盖 quick 和完整打包入口。仓库使用 Markdown 行内链接和井号标题，锚点可含中文。每个公开包在一个能力域拥有与包目录同名的中文页，须从[中文首页](../README.md)经该域 README 直达。技能目录须具备同名元数据和非空描述，技能正文及参考资料不得记录临时或个人路径。
+- [文档检查](../../scripts/validation/verify-documentation.mjs)覆盖 quick 和完整打包入口。仓库使用 Markdown 行内链接和井号标题，锚点可含中文。每个公开包在一个能力域拥有与包目录同名的中文页，须从[中文首页](../README.md)经该域 README 直达。技能目录须具备同名元数据和非空描述，技能正文及参考资料不得记录临时或个人路径。
 
 ## 调度与资源
 
-[完整调度](../../scripts/check-full.mjs)按[共享预算](../../scripts/test-worker-budget.mjs)安排阶段。默认两个测试 worker，`FORGE_CHECK_TEST_WORKERS` 接受 1、2、4、6、8。它限制独立测试并发，构建工具、夹具和原生监督进程仍有自己的生命周期。
+[完整调度](../../scripts/check/check-full.mjs)按[共享预算](../../scripts/testing/test-worker-budget.mjs)安排阶段。`FORGE_CHECK_TEST_WORKERS` 可显式指定 1、2、4、6、8、10。在未显式指定预算和上级上限时，`pnpm check:full` 检查资源，满足快速模式条件选择八槽，若同时有至少 16 个可用逻辑 CPU 和 24 GiB 可用内存则选择十槽。未达八槽条件时使用两槽。自动选择仅传入本轮子进程，收据同时保留原始调用环境和实际选择。构建工具、夹具和原生监督进程有各自的生命周期。
 
-- 一、二槽依次执行重阶段。四、六槽在构建结束后复用同一上下文，脚本通过后安排静态检查，覆盖率还需等待消费者安装。Windows 的流水线先等待安装再启动脚本。任何消费者正在读取产物时不得重建。
-- 八槽快速完整验收要求至少 8 个可用逻辑 CPU、12 GiB 可用内存和工作卷 20 GiB 可用空间。资源不足返回 `FAST_CHECK_RESOURCES`，与显式较低预算冲突返回 `FAST_CHECK_BUDGET_CONFLICT`。脚本结束后至多六槽覆盖率与串行消费者重叠。
+- 一、二槽依次执行重阶段。四、六槽在构建结束后复用同一上下文。Windows 四、六槽先安装再运行脚本。Linux 四槽给覆盖率三槽、消费者一槽。任何消费者正在读取产物时不得重建。
+- 八槽快速完整验收要求至少 8 个可用逻辑 CPU、12 GiB 可用内存和工作卷 20 GiB 可用空间。显式选择快速模式时资源不足返回 `FAST_CHECK_RESOURCES`，与较低预算冲突返回 `FAST_CHECK_BUDGET_CONFLICT`。Windows 八槽和十槽脚本与打包并行，脚本结束后开始安装。六槽或八槽覆盖率与最多两个消费者共享同一预算，所有消费者关闭后即可回收私有安装树。
+- 本地 Windows 八槽和十槽使用 [pnpm 虚拟存储](https://pnpm.io/10.x/settings#enableglobalvirtualstore)，限定在工作区临时目录。只保存第三方依赖组。每轮新建消费者、重新安装全部 tarball，并把工作区包与本次解包文件逐一比对。CI 和发布不使用此缓存。Windows 非分片覆盖率核对 Git 安装目录和构建标识，在专用测试进程使用同一安装中的可执行文件，保留宿主设置。
+- `windowsFastSerialCoverageTests` 是原生独占清单的子集，仅用于本地八槽和十槽全量。未声明时保留整个独占组。托管 CI 继续使用原有平台分片和完整独占清单。
 - 覆盖率、脚本与消费者共享预约。包内 `coverageWorkers`、`coverageShardWeights`、`windowsCoverageShardWeights`、`windowsSerialCoverageTests` 和 `consumerSmokePriority` 分别影响适用阶段的预算、顺序或分组。调整前检查实际运行配置与[CI 分片](ci.md#ci-公共门禁与覆盖率分片)，保留测试完整并集和门槛。
-- 脚本文件逐个由受管 Node 进程隔离。真实 fork 退出由父侧观察，不能提前释放槽位。首败停止新任务并等待活动任务排空，核对后代关闭、实际 worker 峰值、事件及租约。覆盖率汇总成功后才替换各包报告，回滚失败须保留恢复信息。
+- 脚本测试位于 `scripts/tests/<类别>/`，按类别内的 `*.test.mjs` 发现，排除 `fixtures`。权重使用带类别的相对路径。脚本文件逐个由受管 Node 进程隔离。真实 fork 退出由父侧观察，不能提前释放槽位。首败停止新任务并等待活动任务排空，核对后代关闭、实际 worker 峰值、事件及租约。覆盖率汇总成功后才替换各包报告，回滚失败须保留恢复信息。
 
 ## 工作目录与清理
 

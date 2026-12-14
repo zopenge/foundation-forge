@@ -1,4 +1,6 @@
+import './helpers/publication-input.js';
 import { fixtureWithComponentQueries } from './helpers/prebuilt-publication-fixture.js';
+import { expectBlockedCandidateStatus } from './helpers/prebuilt-status-fixture.js';
 import { fullReleaseIntegration } from './helpers/full-release-integration.js';
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -63,6 +65,7 @@ it('continues the exact accepted candidate with its sealed inputs and original r
   expect(stopped, JSON.stringify(stopped.error)).toMatchObject({ ok: false, stage: 'deployment', processes: { status: 'closed' },
     prebuilt: { deploymentId: 'dpl_candidate', createEffect: 'accepted', promoteEffect: 'not-attempted', acceptanceVerified: false } });
   if (!stopped.runId || !stopped.prebuilt?.deploymentId) throw new Error('accepted candidate receipt required');
+  await expectBlockedCandidateStatus(value, stopped, 'none');
   const { sourceSha: sha, configSha256, artifactSha256, deploymentId } = stopped.prebuilt;
   const resumePrebuilt = { runId: stopped.runId, sha, configSha256, artifactSha256, deploymentId };
   const receiptPath = resolve(value.cwd, 'state/release-slot/latest-publish.json');

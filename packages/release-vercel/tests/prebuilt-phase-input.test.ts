@@ -8,7 +8,7 @@ import { prebuiltConfiguration } from './helpers/prebuilt-configuration.js';
 import { managedPhaseSession } from './helpers/managed-phase-session.js';
 import { freezePrebuiltArtifact } from '../src/node/prebuilt-artifact.js';
 import { restorePreparedArtifact } from '../src/node/prepared-prebuilt.js';
-import { ensureTestTemporaryDirectory } from '../../../scripts/test-temporary-directory.mjs';
+import { ensureTestTemporaryDirectory } from '../../../scripts/shared/test-temporary-directory.mjs';
 
 const owned: Awaited<ReturnType<typeof prebuiltFixture>>[] = [];
 afterEach(async () => { for (const value of owned.splice(0)) await value.dispose(); });

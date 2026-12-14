@@ -1,3 +1,4 @@
+import './helpers/publication-input.js';
 import { fixtureWithComponentQueries } from './helpers/prebuilt-publication-fixture.js';
 import { windowsCoreReleaseCoverage } from './helpers/full-release-integration.js';
 import { readFile, writeFile } from 'node:fs/promises';

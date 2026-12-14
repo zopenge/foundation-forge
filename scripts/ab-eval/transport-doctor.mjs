@@ -4,7 +4,7 @@ import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 
 import { auditOpenCodeEvidence, runOpenCodeArm, spawnBounded } from './opencode.mjs';
-import { ensureTestTemporaryDirectory } from '../test-temporary-directory.mjs';
+import { ensureTestTemporaryDirectory } from '../shared/test-temporary-directory.mjs';
 
 const fail=code=>Object.assign(new Error(code),{code});
 const within=(base,target)=>{

@@ -1,4 +1,6 @@
+import './helpers/publication-input.js';
 import { fixtureWithComponentQueries } from './helpers/prebuilt-publication-fixture.js';
+import { expectBlockedCandidateStatus } from './helpers/prebuilt-status-fixture.js';
 import { fullReleaseIntegration } from './helpers/full-release-integration.js';
 import { runRelease } from '../src/node.js';
 import { ReleaseError } from '../src/node/errors.js';
@@ -16,6 +18,7 @@ fullReleaseIntegration('persists alias uncertainty, exposes readonly context, an
       effects: { versionAliasAssign: 'unknown' } });
     const receipt = resolve(value.cwd, 'state/release-slot/latest-publish.json');
     const before = await readFile(receipt);
+    await expectBlockedCandidateStatus(value, first, 'alias');
     let verificationRunId = '';
     for (const command of ['status', 'verify'] as const) {
       const observed = await runRelease({ command, cwd: value.cwd, transport: value.transport });
