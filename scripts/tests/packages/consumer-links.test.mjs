@@ -45,10 +45,10 @@ test('新建的消费者只复用第三方依赖，工作区包与新 tarball �
   await assert.rejects(lstat(resolve(second.store, '@local')), { code: 'ENOENT' });
   const next = await install(second.store);
   await writeFile(resolve(next, 'stale.js'), 'stale');
-  await assert.rejects(second.verify(consumer), /CONSUMER_PACKAGE_DIFFERENT/u);
+  await assert.rejects(second.verify(), /CONSUMER_PACKAGE_DIFFERENT/u);
   await rm(resolve(next, 'stale.js'));
   await writeFile(resolve(next, 'package.json'), 'v2');
-  await assert.rejects(second.verify(consumer), /CONSUMER_PACKAGE_DIFFERENT/u);
+  await assert.rejects(second.verify(), /CONSUMER_PACKAGE_DIFFERENT/u);
   await assert.rejects(second.save(), /CONSUMER_LINKS_UNVERIFIED/u);
 });
 

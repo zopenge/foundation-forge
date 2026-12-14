@@ -20,10 +20,14 @@ const repoPath = file => relative(repositoryRoot, file).replaceAll('\\', '/');
 const hostedActions = () => process.env.GITHUB_ACTIONS === 'true'
   && process.env.RUNNER_ENVIRONMENT === 'github-hosted';
 const coverageCommands = new Set(['coverage-shard', 'merge', 'stage-build', 'restore-build', 'restore-linux-build']);
+const isReleaseShardRun = () => hostedActions() && process.platform === 'linux'
+  && process.env.GITHUB_WORKFLOW === 'Release' && process.env.FORGE_RELEASE_SHARDS === '2'
+  && ['release', 'release-coverage'].includes(process.env.GITHUB_JOB);
 const portableBuildCommands = new Set(['restore-linux-build', 'gates-from-linux', 'windows-consumer-remainder']);
 
-export function ciWorkerLimit(kind, { workers = testWorkerLimit(), platform = process.platform, hosted = hostedActions() } = {}) {
+export function ciWorkerLimit(kind, { workers = testWorkerLimit(), platform = process.platform, hosted = hostedActions(), release = false } = {}) {
   if (portableBuildCommands.has(kind) && (!hosted || platform !== 'win32')) throw new Error('CI_WORKER_BUDGET');
+  if (workers === 4 && release && hosted && platform === 'linux' && ['coverage-shard', 'merge'].includes(kind)) return workers;
   const parallel = (workers === 2 && ['linux', 'win32'].includes(platform)) || (workers === 4 && platform === 'win32');
   if (workers === 1 || (parallel && hosted && coverageCommands.has(kind))) return workers;
   throw new Error('CI_WORKER_BUDGET');
@@ -48,7 +52,7 @@ async function binding(model, input, distDigests) {
   if (head.status !== 0 || !/^[a-f0-9]{40}$/u.test(head.stdout.trim())) throw new Error('CI_SOURCE_UNKNOWN');
   const commit = head.stdout.trim();
   if (process.env.GITHUB_SHA && process.env.GITHUB_SHA !== commit) throw new Error('CI_SOURCE_CHANGED');
-  return { commit, source: digest(input.files), dist: digest(distDigests ?? await collectDistDigests(model.packages)),
+  return { commit, ...(isReleaseShardRun() ? { workflow: 'Release' } : {}), source: digest(input.files), dist: digest(distDigests ?? await collectDistDigests(model.packages)),
     node: process.version, platform: process.platform, architecture: process.arch, workers: testWorkerLimit(), repositoryRoot,
     vitest: JSON.parse(await readFile(resolve(repositoryRoot, 'node_modules/vitest/package.json'), 'utf8')).version,
     run: process.env.GITHUB_RUN_ID ?? null, attempt: process.env.GITHUB_RUN_ATTEMPT ?? null };
@@ -62,7 +66,8 @@ async function assertUnchanged(before) {
 export async function runCiCheck(args, signal) {
   signal?.throwIfAborted();
   const command = parseCiCheckArguments(args);
-  const workers = ciWorkerLimit(command.kind);
+  const release = isReleaseShardRun();
+  const workers = ciWorkerLimit(command.kind, { release });
   const distributed = hostedActions() && process.platform === 'win32' && process.env.FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS === '1';
   if (['windows-consumer-remainder', 'gates-from-linux'].includes(command.kind) && !distributed) {
     throw new Error('CI_WINDOWS_CONSUMER_HOST_REQUIRED');
@@ -165,7 +170,8 @@ export async function runCiCheck(args, signal) {
   if (latestAttempts !== undefined && (!(distributed || hostedLinux) || !/^[1-9]\d*(?:,[1-9]\d*){1,7}$/u.test(latestAttempts))) {
     throw new Error('CI_SHARD_ATTEMPT');
   }
-  const expectedAttempts = latestAttempts?.split(',').map(Number);
+  const expectedAttempts = release ? Array.from({ length: 2 }, () => Number(process.env.GITHUB_RUN_ATTEMPT))
+    : latestAttempts?.split(',').map(Number);
   const directory = resolve(repositoryRoot, command.directory);
   const artifacts = await readCoverageShardArtifacts({ repositoryRoot, directory,
     binding: await binding(model, before), expectedFiles, expectedAttempts });

@@ -169,11 +169,16 @@ export const runFullCheck = async ({ run = runPnpmScript, verify = verifyLocalPa
 if (process.argv[1] && resolve(process.argv[1]) === scriptPath) {
   let cancellation;
   try {
-    if (process.argv.slice(2).some(value => value !== '--serial')) throw new Error('unsupported full check option');
+    const prepare = process.argv.length === 3 && process.argv[2] === '--prepare-release';
+    if (!prepare && process.argv.slice(2).some(value => value !== '--serial')) throw new Error('unsupported full check option');
     if (process.argv.includes('--serial')) process.env.FORGE_CHECK_TEST_WORKERS = '1';
     cancellation = openCheckCancellation();
     process.stdout.write(`check cancellation file: ${cancellation.path}\n`);
-    testWorkerLimit(); await runFullCheck({ signal: cancellation.signal });
+    testWorkerLimit();
+    if (prepare || process.env.FORGE_RELEASE_SHARDS !== undefined) {
+      const { runReleaseCheck } = await import('../release/release-validation.mjs');
+      await runReleaseCheck({ signal: cancellation.signal, runFullCheck, prepare });
+    } else await runFullCheck({ signal: cancellation.signal });
   }
   catch (error) {
     let primary = error;

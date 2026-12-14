@@ -37,6 +37,17 @@ function latestJobs(run, jobs, names, prefix = 'CI_WINDOWS') {
   return names.map(name => latest.get(name));
 }
 
+export function inspectReleaseCoverageJobs(run, jobs) {
+  const names = Array.from({ length: run.count }, (_, index) => 'Release coverage ' + (index + 1));
+  const selected = latestJobs(run, jobs, names, 'RELEASE_COVERAGE');
+  for (const job of selected) {
+    if (job?.run_attempt !== run.attempt || job.status !== 'completed') continue;
+    if (job.conclusion !== 'success' || !completedStep(job, 'Upload Release coverage')) throw new Error('RELEASE_COVERAGE_FAILED');
+  }
+  if (selected.some(job => job?.run_attempt !== run.attempt || job.status !== 'completed')) return undefined;
+  return selected.map(job => job.run_attempt);
+}
+
 export function inspectLinuxCoverageBuild(run, jobs) {
   const [build] = latestJobs(run, jobs, [linuxBuildJob]);
   if (build?.status !== 'completed') return undefined;
@@ -120,13 +131,14 @@ async function readJobs(run, repository, token, deadline) {
 async function runCommand([mode, shard, linuxShard], env) {
   const { GITHUB_REPOSITORY: repository, GITHUB_RUN_ID: id, GITHUB_SHA: revision, GH_TOKEN: token } = env;
   const attempt = Number(env.GITHUB_RUN_ATTEMPT);
-  if (!['wait', 'verify', 'wait-build', 'wait-linux'].includes(mode) || !/^[\w.-]+\/[\w.-]+$/u.test(repository ?? '')
+  if (!['wait', 'verify', 'wait-build', 'wait-linux', 'wait-release'].includes(mode) || !/^[\w.-]+\/[\w.-]+$/u.test(repository ?? '')
     || !/^[1-9]\d*$/u.test(id ?? '') || !/^[a-f0-9]{40}$/u.test(revision ?? '')
     || !positiveInteger(attempt) || !token || (mode !== 'verify' && !env.GITHUB_OUTPUT)) throw new Error('CI_WINDOWS_JOB_INPUT');
   const waitBuild = mode === 'wait-build';
   const run = { id, revision, attempt, ...(waitBuild ? {} : parseCoverageShard(shard)) };
   const linuxRun = mode === 'verify' ? { ...run, ...parseCoverageShard(linuxShard) } : undefined;
-  const inspect = mode === 'wait-linux' ? inspectLinuxCoverageJobs : inspectWindowsCoverageJobs;
+  const inspect = mode === 'wait-release' ? inspectReleaseCoverageJobs
+    : mode === 'wait-linux' ? inspectLinuxCoverageJobs : inspectWindowsCoverageJobs;
   const deadline = globalThis.AbortSignal.timeout(mode === 'verify' ? 25_000 : 360_000);
   for (;;) {
     const jobs = await readJobs(run, repository, token, deadline);

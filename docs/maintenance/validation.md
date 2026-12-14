@@ -40,7 +40,7 @@ pnpm --filter "<package>" exec vitest run "<test-file>"
 
 [完整调度](../../scripts/check/check-full.mjs)按[共享预算](../../scripts/testing/test-worker-budget.mjs)安排阶段。`FORGE_CHECK_TEST_WORKERS` 可显式指定 1、2、4、6、8、10。在未显式指定预算和上级上限时，`pnpm check:full` 检查资源，满足快速模式条件选择八槽，若同时有至少 16 个可用逻辑 CPU 和 24 GiB 可用内存则选择十槽。未达八槽条件时使用两槽。自动选择仅传入本轮子进程，收据同时保留原始调用环境和实际选择。构建工具、夹具和原生监督进程有各自的生命周期。
 
-- 一、二槽依次执行重阶段。四、六槽在构建结束后复用同一上下文。Windows 四、六槽先安装再运行脚本。Linux 四槽给覆盖率三槽、消费者一槽。任何消费者正在读取产物时不得重建。
+- 一、二槽依次执行重阶段。四、六槽在构建结束后复用同一上下文。Windows 四、六槽先安装再运行脚本。单机 Linux 四槽给覆盖率三槽、消费者一槽。[Release 工作流](releases.md)独立分配两个只读作业给覆盖率。任何消费者正在读取产物时不得重建。
 - 八槽快速完整验收要求至少 8 个可用逻辑 CPU、12 GiB 可用内存和工作卷 20 GiB 可用空间。显式选择快速模式时资源不足返回 `FAST_CHECK_RESOURCES`，与较低预算冲突返回 `FAST_CHECK_BUDGET_CONFLICT`。Windows 八槽和十槽脚本与打包并行，脚本结束后开始安装。六槽或八槽覆盖率与最多两个消费者共享同一预算，所有消费者关闭后即可回收私有安装树。
 - 本地 Windows 八槽和十槽使用 [pnpm 虚拟存储](https://pnpm.io/10.x/settings#enableglobalvirtualstore)，限定在工作区临时目录。只保存第三方依赖组。每轮新建消费者、重新安装全部 tarball，并把工作区包与本次解包文件逐一比对。CI 和发布不使用此缓存。Windows 非分片覆盖率核对 Git 安装目录和构建标识，在专用测试进程使用同一安装中的可执行文件，保留宿主设置。
 - `windowsFastSerialCoverageTests` 是原生独占清单的子集，仅用于本地八槽和十槽全量。未声明时保留整个独占组。托管 CI 继续使用原有平台分片和完整独占清单。

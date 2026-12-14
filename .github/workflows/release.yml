@@ -12,17 +12,54 @@ on:
         default: false
 
 permissions:
+  actions: read
   contents: write
   id-token: write
   pull-requests: write
 
 jobs:
+  release-coverage:
+    if: github.event_name == 'push' || github.ref == 'refs/heads/main' || inputs.validation-only
+    name: Release coverage ${{ matrix.index }}
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        index: [1, 2]
+    env:
+      FORGE_CHECK_TEST_WORKERS: '4'
+      FORGE_RELEASE_SHARDS: '2'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.33.2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.22.2'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm check:ci --coverage-shard ${{ matrix.index }}/${{ env.FORGE_RELEASE_SHARDS }}
+      - name: Upload Release coverage
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-coverage-${{ matrix.index }}-${{ github.run_attempt }}
+          path: tmp/ci-shards/
+          retention-days: 1
+          if-no-files-found: error
+
   release:
     if: github.event_name == 'push' || github.ref == 'refs/heads/main' || inputs.validation-only
     runs-on: ubuntu-latest
     environment: npm
     env:
       FORGE_CHECK_TEST_WORKERS: '4'
+      FORGE_RELEASE_SHARDS: '2'
     steps:
       - uses: actions/checkout@v6
         with:
@@ -49,6 +86,17 @@ jobs:
       - if: github.event_name == 'push'
         continue-on-error: true
         run: node ./scripts/release/report-first-publish.mjs
+      - name: Run Release common gates
+        run: pnpm run check:full:run --prepare-release
+      - name: Require both current Release shards
+        run: node scripts/ci/ci-coverage-jobs.mjs wait-release 1/${{ env.FORGE_RELEASE_SHARDS }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-coverage-*-${{ github.run_attempt }}
+          path: tmp/release-coverage
+          merge-multiple: true
       - name: Validate release without publishing
         if: github.event_name == 'workflow_dispatch' && inputs.validation-only
         run: |
