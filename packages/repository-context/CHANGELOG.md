@@ -1,5 +1,11 @@
 # @openge/forge-repository-context
 
+## 2.0.5
+
+### Patch Changes
+
+- @openge/forge-source-snapshot@0.3.5
+
 ## 2.0.4
 
 ### Patch Changes

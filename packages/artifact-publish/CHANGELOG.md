@@ -1,5 +1,14 @@
 # @openge/forge-artifact-publish
 
+## 0.4.3
+
+### Patch Changes
+
+- 953effe: 新增 Node 单文件快照，制品发布复用有界读取、身份复核和句柄关闭诊断。
+- Updated dependencies [953effe]
+  - @openge/forge-file-snapshot@0.1.0
+  - @openge/forge-artifact-integrity@0.2.1
+
 ## 0.4.2
 
 ### Patch Changes

@@ -62,13 +62,13 @@ importers:
         specifier: 2.4.0
         version: 2.4.0
       '@openge/forge-deterministic-json':
-        specifier: workspace:0.2.0
+        specifier: workspace:0.3.0
         version: link:../deterministic-json
 
   packages/artifact-publish:
     dependencies:
       '@openge/forge-artifact-integrity':
-        specifier: workspace:0.2.0
+        specifier: workspace:0.2.1
         version: link:../artifact-integrity
       '@openge/forge-command-runner':
         specifier: workspace:0.2.0
@@ -93,7 +93,7 @@ importers:
         specifier: 2.4.0
         version: 2.4.0
       '@openge/forge-artifact-publish':
-        specifier: workspace:0.4.2
+        specifier: workspace:0.4.3
         version: link:../artifact-publish
       '@openge/forge-byte-stream':
         specifier: workspace:0.1.0
@@ -109,7 +109,7 @@ importers:
   packages/artifact-publish-cos:
     dependencies:
       '@openge/forge-artifact-publish':
-        specifier: workspace:0.4.2
+        specifier: workspace:0.4.3
         version: link:../artifact-publish
       '@openge/forge-path-safety':
         specifier: workspace:0.2.0
@@ -124,7 +124,7 @@ importers:
   packages/artifact-transfer:
     dependencies:
       '@openge/forge-artifact-integrity':
-        specifier: workspace:0.2.0
+        specifier: workspace:0.2.1
         version: link:../artifact-integrity
       '@openge/forge-byte-stream':
         specifier: workspace:0.1.0
@@ -153,10 +153,10 @@ importers:
         specifier: workspace:0.2.0
         version: link:../archive-zip
       '@openge/forge-artifact-integrity':
-        specifier: workspace:0.2.0
+        specifier: workspace:0.2.1
         version: link:../artifact-integrity
       '@openge/forge-deterministic-json':
-        specifier: workspace:0.2.0
+        specifier: workspace:0.3.0
         version: link:../deterministic-json
       '@openge/forge-path-safety':
         specifier: workspace:0.2.0
@@ -307,7 +307,7 @@ importers:
         specifier: workspace:0.3.0
         version: link:../generated-artifacts
       '@openge/forge-source-snapshot':
-        specifier: workspace:0.3.4
+        specifier: workspace:0.3.5
         version: link:../source-snapshot
       typescript:
         specifier: 6.0.3
@@ -332,10 +332,10 @@ importers:
   packages/source-snapshot:
     dependencies:
       '@openge/forge-artifact-integrity':
-        specifier: workspace:0.2.0
+        specifier: workspace:0.2.1
         version: link:../artifact-integrity
       '@openge/forge-deterministic-json':
-        specifier: workspace:0.2.0
+        specifier: workspace:0.3.0
         version: link:../deterministic-json
       '@openge/forge-generated-artifacts':
         specifier: workspace:0.3.0
@@ -397,7 +397,7 @@ importers:
   packages/workspace-fs-browser:
     dependencies:
       '@openge/forge-artifact-integrity':
-        specifier: workspace:0.2.0
+        specifier: workspace:0.2.1
         version: link:../artifact-integrity
       '@openge/forge-workspace-fs':
         specifier: workspace:1.0.0

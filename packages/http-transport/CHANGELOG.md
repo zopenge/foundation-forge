@@ -1,5 +1,11 @@
 # @openge/forge-http-transport
 
+## 0.1.1
+
+### Patch Changes
+
+- Preserve cancellation from caller signals and Request inputs throughout response body consumption.
+
 ## 0.1.0
 
 ### Minor Changes

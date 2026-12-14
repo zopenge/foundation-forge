@@ -1,5 +1,12 @@
 # @openge/forge-artifact-publish-cos
 
+## 0.1.7
+
+### Patch Changes
+
+- Updated dependencies [953effe]
+  - @openge/forge-artifact-publish@0.4.3
+
 ## 0.1.6
 
 ### Patch Changes

@@ -1,5 +1,11 @@
 # @openge/forge-workspace-fs-browser
 
+## 1.0.1
+
+### Patch Changes
+
+- @openge/forge-artifact-integrity@0.2.1
+
 ## 1.0.0
 
 ### Major Changes

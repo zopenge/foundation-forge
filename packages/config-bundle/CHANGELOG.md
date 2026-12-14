@@ -1,5 +1,13 @@
 # 变更记录
 
+## 0.1.4
+
+### Patch Changes
+
+- Updated dependencies [953effe]
+  - @openge/forge-deterministic-json@0.3.0
+  - @openge/forge-artifact-integrity@0.2.1
+
 ## 0.1.3
 
 ### Patch Changes
