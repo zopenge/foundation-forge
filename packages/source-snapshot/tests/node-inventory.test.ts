@@ -36,24 +36,15 @@ test('recurses initialized submodules and records parent gitlink', async () => {
   expect(inventory.entries.map(value => value.projectPath)).not.toContain('modules/lib');
 });
 
-test('blocks an initialized submodule whose head differs from the parent gitlink', async () => {
+test('blocks a drifted submodule by default and accepts the same head only with explicit policy', async () => {
   const root = await makeRoot(); const sub = await makeRoot();
   await addCommittedFile(sub, 'nested.ts');
   await addFixtureSubmodule(root, sub);
   await runGit(root, ['commit', '--quiet', '-am', 'submodule']);
   await writeFile(join(root, 'modules/lib/nested.ts'), 'changed\n', 'utf8');
   await runGit(join(root, 'modules/lib'), ['add', 'nested.ts']); await runGit(join(root, 'modules/lib'), ['commit', '--quiet', '-m', 'drift']);
-  const inventory = await collectSourceInventory({ sourceRoot: root });
-  expect(inventory.issues).toEqual([expect.objectContaining({ code: 'SUBMODULE_HEAD_MISMATCH', path: 'modules/lib', blocking: true })]);
-});
-
-test('allows an initialized submodule head mismatch only when explicitly requested', async () => {
-  const root = await makeRoot(); const sub = await makeRoot();
-  await addCommittedFile(sub, 'nested.ts');
-  await addFixtureSubmodule(root, sub);
-  await runGit(root, ['commit', '--quiet', '-am', 'submodule']);
-  await writeFile(join(root, 'modules/lib/nested.ts'), 'changed\n', 'utf8');
-  await runGit(join(root, 'modules/lib'), ['add', 'nested.ts']); await runGit(join(root, 'modules/lib'), ['commit', '--quiet', '-m', 'drift']);
+  const rejected = await collectSourceInventory({ sourceRoot: root });
+  expect(rejected.issues).toEqual([expect.objectContaining({ code: 'SUBMODULE_HEAD_MISMATCH', path: 'modules/lib', blocking: true })]);
   const inventory = await collectSourceInventory({ sourceRoot: root, submoduleHeadPolicy: 'allow-checked-out' });
   expect(inventory.issues).toEqual([]);
   expect(inventory.repositories[1]?.head).not.toBe(inventory.repositories[1]?.parentGitlink);

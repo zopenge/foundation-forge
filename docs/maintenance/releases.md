@@ -5,6 +5,8 @@ release candidate 与稳定版本只使用短期 OIDC 身份并生成 npm proven
 不使用长期 `NPM_TOKEN`。除首次创建 npm package 外，不应在本地直接执行
 `npm publish`。
 
+[自动发布](#自动发布总览) · [额外 RC](#显式发布额外-release-candidate) · [首次创建](#首次-bootstrap-新-package) · [报告与续验](#发布后的等待报告与续验) · [排障](#故障定位) · [最终核验](#验证标准)
+
 ## 自动发布总览
 
 **默认规则：代码合并并 push 到 `main` 后，`release.yml` 会自动触发 Release workflow；不要再从本地手工接管常规发布。**
@@ -30,11 +32,17 @@ Release workflow 在 Changesets 之前会对 canonical npm registry 执行一次
 ## Release 调度与仅验收入口
 
 Release 使用标准 `ubuntu-latest` runner、固定 Node.js `24.22.2` 和 pnpm `10.33.2`。
-根测试预算为四槽，沿用完整检查已有的流水线与共享预算；全部测试、覆盖率、真实
+每个作业的测试预算为四槽。全部测试、覆盖率、真实
 tarball、浏览器边界、独立消费者、取消和资源收尾断言继续执行。运行日志记录实际
 CPU、可用并行度、内存和磁盘，性能比较还须核对 runner 镜像及依赖缓存命中状态。
-四槽与六槽覆盖率同时等待脚本完成和真实消费者安装完成，避免安装写入与短时限
-文件系统回归重叠；脚本仍可与打包重叠，安装就绪后才允许覆盖率预约测试预算。
+主作业运行脚本、静态检查、构建、打包和真实消费。两个独立的只读作业并行构建并运行各自的覆盖率分片。分片不接入 npm 环境和发布凭据，报告保留一天。
+
+主作业先暂存公共检查结果，然后等待两个分片成功上传。只认可同一 Release 运行和尝试的产物。
+`pnpm check:full` 复核工作区、环境、构建和 tarball，检查全部测试文件恰好出现一次，实际合并覆盖率，再复核输入才写完整收据。单个分片、普通 CI 或公共检查均不构成发布凭证。重跑应选择整个工作流。完整验收从公共检查开始计算，包含等待、下载和合并。
+
+发布按依赖顺序逐包复核同次完整收据，复制已安装验收的 tarball 到本轮独立目录，
+检查包名、版本、文件及摘要，在 npm 调用前重新核对收据与副本字节。检查失败即停止，
+不能重新打包替换已验证的内容。首次发布、registry 复查、认证和标签处理继续按原流程执行。
 
 显式手动运行 Release 时，可选择 `validation-only=true`，并指定待验收的开发分支。
 此入口在相同环境执行 `pnpm check:full`、`pnpm check` 及独立 full 收据核验，
@@ -42,9 +50,7 @@ CPU、可用并行度、内存和磁盘，性能比较还须核对 runner 镜像
 原有 main push 稳定发布及 main 手动 next 发布路径保持原门禁。
 
 仅验收运行只证明完整检查和收据，不证明真实发布成功，也不包含 publish、tag、
-provenance 或 GitHub Release 的耗时。整条发行的十分钟目标必须以实际新版本
-发行的 workflow 创建时间至最后必需 job 完成时间核验，同时单列队列、环境准备
-和 full 墙钟；不能用阶段累计时间或仅验收结果替代。
+provenance 或 GitHub Release 的耗时。评估发行耗时时，从 workflow 创建计到最后一个必需作业结束，单列排队、准备和完整验收。
 
 ## 仓库配置
 
@@ -72,33 +78,16 @@ npm publish 继续只使用 `npm` environment 约束的 OIDC Trusted Publishing�
 
 配置完成后的发布事件验收应由一次新的 `main` push 触发，确认 Release workflow
 生成或更新 `Version Packages` PR。独立 CI 只由维护者显式手动启动，使用 Node 24
-运行 Linux 和 Windows 的公共门禁与完整覆盖率汇总。不通过关闭或重开 PR、手工批准或跳过 CI 来制造成功。定向重跑、分片设置和结果复用遵循[验证契约](validation.md#ci-公共门禁与覆盖率分片)。
+运行 Linux 和 Windows 的公共门禁与完整覆盖率汇总。不通过关闭或重开 PR、手工批准或跳过 CI 来制造成功。定向重跑、分片设置和结果复用遵循[验证契约](ci.md#ci-公共门禁与覆盖率分片)。
 本地 YAML 与测试通过只能证明配置结构和凭据映射正确，不能替代这次 GitHub 事件验收。
 
 仓库、package、版本、public exports、内部依赖和发布顺序均从 workspace、
 manifest 与 Git 元数据推导。只有 workflow、environment、发布分支、npm
 trust CLI 版本和轮询时限等不可推导策略保留在 release policy 中。
 
-## 新机器检出与独立使用
+## 环境要求
 
-开发与发布使用版本控制中的脚本，不需要 Codex、编辑器插件或历史会话的临时启动器。
-新机器先安装 Git、满足根 `engines.node` 的正常 Node.js 和 `packageManager`
-指定版本的 pnpm，在克隆的仓库根执行：
-
-```sh
-pnpm install --frozen-lockfile
-pnpm check:full
-pnpm check
-```
-
-首次完整检查会从源码生成 dist、真实 tarball、测试 fixture 和验证缓存，不需要复制
-另一台机器的 `node_modules`、dist 或 `tmp/`。正常安装需要访问依赖源；包管理器的
-持久 store 可复用，缺失依赖仍由锁文件安装。Git 历史及发布 tag 应完整获取，
-不能把只含源码的压缩包当作可发布的 Git checkout。
-
-`pnpm check` 是 quick 入口，缓存缺失或变更范围要求全量时会返回 `FULL_CHECK_REQUIRED`；此时显式执行 `pnpm check:full`，通过后再运行 quick。不要为满足检查手工预置缓存或复制旧收据。
-
-新机器发布还需要维护者自己的 GitHub 访问权限；首次 bootstrap 需要 npm 登录和
+按[验证手册](validation.md)准备冻结依赖和完整验收。发布还需要完整 Git 历史、标签及维护者自己的 GitHub 访问权限；首次 bootstrap 需要 npm 登录和
 真实交互终端，可使用默认掩码 OTP 或显式网页授权。常规稳定版继续由合并 Changesets 版本 PR 后的 workflow
 发布，依赖仓库 App、npm environment 和 Trusted Publisher 配置。上述权限与审批
 不会由本地命令跳过，也不需要 AI 工具代为执行。
@@ -169,8 +158,6 @@ CLI 和 smoke 检查。registry consumer 不使用 prefer-offline，也不会清
 保存脱敏首错和最近一次错误。独立 `release:verify` 保持 registry/consumer 验证
 语义，将 Trusted Publisher 标为 `not-required`；bootstrap 报告则要求回读并补齐
 该阶段。报告不是跳过外部检查的授权，续验仍会回读 registry、dist-tag 和 Git tag。
-
-升级目录约定前，未结束的发布或续验须先使用原 checkout 和原工具完成，并核对原活动锁；旧临时目录中的报告和锁不自动迁移，也不作为新 `state/release/` 的输入。不要通过复制报告或重写绑定来继续未知发布副作用。
 
 失败时直接复制输出中的命令，例如：
 
@@ -285,14 +272,14 @@ pnpm release:resume --report state/release/<报告文件名>.json --auth-mode we
 链接、OTP 和已识别 token 脱敏。此选项不会引入长期 token，也不会改变正常的
 `main` / Version Packages 自动发布入口、首次包资格、源码、tag 或消费者验证门禁。
 
-## 已固化的故障经验
+## 故障定位
 
 ### 启动前快速定位
 
-| 现象 | 已确认原因 | 正确处理与成功判据 |
+| 现象 | 优先核对 | 正确处理与成功判据 |
 | --- | --- | --- |
 | PowerShell 或 Node 在执行脚本前报告 CET 不兼容 | 运行时或工具宿主与系统 CET 支持不匹配 | 使用满足 engine 的正常系统安装；先核对 Node 与 pnpm 内的 Node 版本，不反复启动同一失败宿主 |
-| 原生 cmd 连 `/c ver` 都报告路径语法错误 | 本环境中的 cmd 可执行文件绝对路径使用了正斜杠 | 用 `win32.normalize(ComSpec)` 生成反斜杠路径；先确认 `/d /c ver` 成功 |
+| 原生 cmd 连 `/c ver` 都报告路径语法错误 | cmd 可执行文件路径的分隔符 | 用 `win32.normalize(ComSpec)` 生成反斜杠路径；先确认 `/d /c ver` 成功 |
 | 完整检查结束后仍无法输入 OTP | 标准输入连接到了 pipe，而不是真实控制台 | 打开独立交互窗口并继承 stdin；实际看到掩码提示后才算启动成功 |
 | pnpm 脚本报 `unknown argument: --` | 额外的 `--` 被原样转交给严格参数解析器 | 直接使用 `pnpm release:verify --mode bootstrap` 等命令，再追加所需参数 |
 | 包已发布，但 bootstrap 报旧版本缺 Git tag | 发布阶段按顺序校验既有版本，历史 tag 不完整 | 保留已发布包，查明旧 tag 的来源；按明确包列表完成 Trusted Publisher 和 bootstrap 验证 |
@@ -308,16 +295,12 @@ shim 解析出的 JavaScript CLI，并始终使用 `shell: false`。Windows 下
 `spawn('pnpm.cmd', args, { shell: false })` 会产生 `spawn EINVAL`；改用
 `shell: true` 又会引入参数注入风险，因此两者都不使用。
 
-如果当前 Node 本身报告 Windows 不支持 CET，应在系统级 Node 管理器中切换到
-满足 `engines.node` 的正常安装，并确认 `node --version` 与
-`pnpm exec node --version` 一致。不要把一次性的运行时目录塞到 `PATH` 前部。
+先检查 Node 是否符合根清单，核对直接启动和包管理器内的 Node 版本。使用满足条件的已有运行环境，不修改系统或用户配置。
 
 ### 无交互安装等待重装确认
 
 先核对仓库 `packageManager`、实际 `pnpm --version` 和现有
-`node_modules/.modules.yaml` 的 `packageManager`。同一机器可能同时装有多个 pnpm；
-本次遇到 `%APPDATA%/npm` 中的 pnpm 8.6.11 被选中，而现有依赖目录由 10.33.2
-生成，安装因 `node_modules will be removed and reinstalled` 确认而停住。
+`node_modules/.modules.yaml` 的 `packageManager`。多版本共存时，启动入口与已安装依赖的版本不匹配可能触发重装确认。
 应使用与仓库及依赖目录匹配的正常安装入口，不把“能执行 pnpm”当成版本正确。
 
 先读取日志确认真正的等待点，再决定是否停止本次自有安装进程。非交互安装在确认
@@ -348,7 +331,7 @@ pnpm release:bootstrap
 ```
 
 Node 与 pnpm 版本应满足根 manifest；不需要生成 `.cmd`、`.cjs` 包装文件，
-不需要复制本机运行时路径。仓库的 `scripts/package-manager-command.mjs` 负责
+不需要复制本机运行时路径。仓库的 `scripts/shared/package-manager-command.mjs` 负责
 从正常安装解析包管理器入口。默认模式应实际显示掩码 OTP 提示；网页模式应实际
 显示 npm 官方授权链接。完整检查通过或进程已经启动不能代替交互可用性的确认。
 
@@ -379,21 +362,6 @@ Git tag 和源 commit。已发布版本不能再次 publish，也不能把对应
 核对 registry，区分尚未发布与部分发布。代码或测试需要修复时，提交并推送新 commit
 后重新运行 `pnpm release:request-next`；只有确认同一 commit 可以安全重试时才使用
 `pnpm release:request-next --retry`。不得跳过门禁或重新发布已经存在的版本。
-
-Linux 的进程退出检查不能把 `SIGKILL` 已发送等同于 PID 已回收：进程可能短暂处于
-`Z` 状态，`process.kill(pid, 0)` 此时仍成功。对于文档已允许系统继续完成 teardown
-的失败结果，测试应在独立、有限的清理等待期内确认 PID 最终消失；不能修改返回契约
-或跳过清理断言来消除失败。测试使用的 marker 目录也必须在启动子进程前自行创建，
-并在结束后清理；不得依赖开发机已经存在的 `tmp/logs` 等目录。
-
-### WSL 验证找不到 Node
-
-Windows 上能运行 Node 不代表默认 WSL 发行版内也能运行。`wsl -- node --version`
-返回 command not found 或 exit 127 时，先确认已配置的验证发行版，再在该发行版
-核对已有 Node 入口与版本；不要反复尝试同一个不存在的默认入口。后续命令应显式
-使用同一发行版、同一已验证的 Linux Node 入口，并保留仓库工作目录。已存在可用的
-验证运行时就直接复用，不因 PATH 缺项重复下载或安装。具体本机入口与版本保存在
-忽略的验证报告，公开手册只保留可重复的定位步骤。
 
 ### bootstrap 自动生成 `latest`
 

@@ -2,6 +2,10 @@
 
 `@openge/forge-file-snapshot` 从调用方控制的目录读取一个普通文件，返回原始字节、规范路径和可重复调用的复核方法。仅支持 Node.js 22.14 及以上版本，使用 ESM 根入口，浏览器条件下禁止导入。
 
+```sh
+pnpm add @openge/forge-file-snapshot
+```
+
 ## 捕获与复核
 
 下面的函数读取指定目录中的 `data/input.bin`，并在交付字节前重新检查源文件。

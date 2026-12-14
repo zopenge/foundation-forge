@@ -31,6 +31,7 @@ pnpm add -D @openge/forge-text-integrity
 import { inspectTextIntegrity } from '@openge/forge-text-integrity';
 import { scanChangedTextIntegrityFiles } from '@openge/forge-text-integrity/node';
 
+const source = "export const label = '示例';";
 const issues = inspectTextIntegrity(source, { filePath: 'src/example.ts' });
 const changedIssues = await scanChangedTextIntegrityFiles();
 ```

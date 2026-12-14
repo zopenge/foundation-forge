@@ -1,3 +1,4 @@
+import './helpers/publication-input.js';
 import { fixture, runRelease } from './helpers/completion-publication-fixture.js';
 import { fullReleaseIntegration } from './helpers/full-release-integration.js';
 import { readFile, writeFile } from 'node:fs/promises';

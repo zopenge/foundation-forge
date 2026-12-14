@@ -28,9 +28,11 @@ pnpm add @openge/forge-process-control
 ## 快速使用
 
 ```ts
-import { selectTcpListeners } from '@openge/forge-process-control';
+import { selectTcpListeners, type TcpListener } from '@openge/forge-process-control';
 
-const selected = selectTcpListeners(discoveredListeners, { ports: [3000, 5173] });
+export function selectPorts(discoveredListeners: readonly TcpListener[]) {
+  return selectTcpListeners(discoveredListeners, { ports: [3000, 5173] });
+}
 ```
 
 只需要身份的租约管理层或进程监测层可以依赖窄契约：

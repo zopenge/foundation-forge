@@ -29,19 +29,37 @@ pnpm add @openge/forge-peer-network @openge/forge-peer-network-websocket
 
 ## 快速使用
 
+浏览器的原生 `onclose` 接收 `CloseEvent`，客户端接口按 `Event` 接收。下例转发事件以保留严格类型检查。调用方传入 `advertisement`、`token` 和 `url`，退出发现时调用返回的清理函数。
+
 ```ts
-import { createWebSocketPeerDiscovery } from '@openge/forge-peer-network-websocket/client';
+import {
+  createWebSocketPeerDiscovery, type CreateWebSocketPeerDiscoveryOptions,
+  type WebSocketPeerDiscoverySocket,
+} from '@openge/forge-peer-network-websocket/client';
 
-const discovery = createWebSocketPeerDiscovery({
-  advertisement,
-  token,
-  url: 'wss://example.test/rendezvous',
-  webSocketFactory: (url) => new WebSocket(url),
-});
+function openSocket(url: string): WebSocketPeerDiscoverySocket {
+  const socket = new WebSocket(url);
+  const adapter: WebSocketPeerDiscoverySocket = {
+    get readyState() { return socket.readyState; },
+    send: data => socket.send(data),
+    close: () => socket.close(),
+    onopen: null, onclose: null, onerror: null, onmessage: null,
+  };
+  socket.onopen = event => adapter.onopen?.(event);
+  socket.onclose = event => adapter.onclose?.(event);
+  socket.onerror = event => adapter.onerror?.(event);
+  socket.onmessage = event => adapter.onmessage?.(event);
+  return adapter;
+}
 
-const unsubscribe = discovery.onAdvertisements((peers) => console.log(peers));
-unsubscribe();
-discovery.close();
+export function discover(input: Omit<CreateWebSocketPeerDiscoveryOptions, 'webSocketFactory'>) {
+  const discovery = createWebSocketPeerDiscovery({ ...input, webSocketFactory: openSocket });
+  const unsubscribe = discovery.onAdvertisements(peers => console.log(peers));
+  return () => {
+    unsubscribe();
+    discovery.close();
+  };
+}
 ```
 
 ## 行为与限制

@@ -1,47 +1,46 @@
-# Foundation Forge Agent Collaboration Rules
+# Foundation Forge 工程约定
 
-## Capability boundaries
+## 能力边界
 
-- This repository accepts only domain-neutral capabilities that can be versioned independently and have at least two independent consumers.
-- Dependencies among packages must form a directed acyclic graph and follow the documented dependency direction. Reverse dependencies and dependency cycles, whether direct or transitive, are strictly forbidden.
-- Do not introduce AI agent, game, room, Lobby, matchmaking, business workflow, rendering, or product-specific storage semantics.
-- Core contracts must not depend on Providers. Providers may depend on Core, but Providers must not depend on one another.
-- Do not introduce implicit fallbacks, automatic runtime Provider selection, or third-party implementation types in public signatures.
-- The public repository, published packages, and all supporting code, automation, configuration, tests, fixtures, documentation, and examples must remain consumer-neutral. They must never directly or indirectly depend on a higher-level application or record its name, internal types, repository coordinates or paths, product-specific rules, integration, migration or release history, or deployment topology. The dependency direction applies at build, test, CI, and runtime. Keep concrete consumer evidence in the consumer's repository or external coordination records. Preserve required third-party license text, copyright and attribution. References to general standards and domain-neutral third-party libraries and infrastructure are allowed.
-- `index.ts` files and public entries may only aggregate exports or perform extremely thin assembly. Protocol parsing, I/O, and stateful workflows belong in files with explicit responsibilities.
+- 只接纳至少两个独立消费者共享、可独立安装和版本化的领域中立能力。AI agent、游戏、房间、Lobby、匹配、业务流程、渲染与产品专属存储留在上层。
+- 包依赖必须符合[架构边界](docs/architecture/boundaries.md)并构成有向无环图，禁止直接或传递反向依赖。Core 不依赖 Provider，Provider 可依赖 Core，Provider 之间不得相互依赖。显式选择实现，禁止自动探测、隐式回退和公开第三方实现类型。
+- 从构建、测试、CI 到运行时，仓库、发行包及其工具、配置、fixture、文档和示例均不得直接或间接依赖上层应用，或记录其名称、内部类型、仓库坐标和路径、专属规则、接入迁移或发布历史、部署拓扑。具体证据留在消费仓或外部协调记录。允许引用通用标准、中立第三方库和基础设施，保留所需许可证、版权与归属。
 
-## TypeScript and text
+## 按任务查找
 
-- Source code uses NodeNext/ESM. Relative imports and exports must include their `.js` runtime suffix.
-- Do not use `as unknown as` double assertions or diagnostic suppression comments to hide contract problems.
-- Runtime logic produces only structured errors and diagnostics. User-facing product copy belongs to the consuming application.
-- New or revised code comments, architecture documents, and delivery notes default to Simplified Chinese and must be saved as UTF-8.
-- The repository README and public package READMEs use English.
+先在[能力目录](docs/README.md)定位目标包。只读本次决策需要的资料。没有技能加载器时可直接打开下列文件。
 
-## Git 工作目录
+| 任务 | 入口 |
+| --- | --- |
+| 新增能力、选择 Core、Provider 或组合层 | [设计决策](docs/architecture/boundaries.md#选择实现位置)与[开发技能](.agents/skills/developing-forge-packages/SKILL.md) |
+| 修改现有包、修复缺陷 | [开发技能](.agents/skills/developing-forge-packages/SKILL.md)及目标包的公开入口与回归 |
+| 调整 API、exports、CLI 或消费验证 | [验包技能](.agents/skills/verifying-forge-packages/SKILL.md) |
+| 日常检查、完整验收、CI | [验证手册](docs/maintenance/validation.md) |
+| 检查过慢、夹具成本或调度 | [性能技能](.agents/skills/optimizing-test-performance/SKILL.md) |
+| Changesets、首发、发布与续验 | [维护者发布手册](docs/maintenance/releases.md) |
 
-- 默认在当前 Git 分支和现有工作目录中修改。只有用户明确要求创建或切换分支、创建 worktree 时，才执行对应操作；不得因技能默认流程、隔离习惯或并行执行而自行创建分支或 worktree。
-- 发版源码和 Changeset 先在 `dev` 完成验证与提交，再通过 PR 合入 `main`。合并前核对 PR 的全部改动、Changesets 预演结果及受影响包，确认均在本次发布授权范围内。`main` 的源码和版本改动统一通过 PR 合入。
+## 编码与依赖
 
-## Dependencies and releases
+- TypeScript 使用 NodeNext / ESM，相对导入和重导出带 `.js` 后缀。`index.ts` 和公开入口只汇总导出或极薄装配。解析、I/O 和状态机进入职责明确的模块。禁止 `as unknown as` 和诊断抑制注释。
+- 运行时只产生结构化错误、结果和诊断。产品文案归调用方。明确资源所有者、限制、取消与释放时点，保留失败后的真实状态。
+- 依赖锁定精确版本，公开包只声明直接需要的运行时依赖。使用正式发行版和受支持接口，禁止直接修改、安装或构建时改写、再分发修改过的第三方源码或随包文件。
+- 自动化从清单、工作区配置、Git 和 workflow 推导包名、入口、依赖、发布顺序、版本与仓库坐标。中央脚本不得复制这些事实。包特有验证由包维护，按约定发现。
+- 新增或修改的注释、架构文档、交付说明默认用简体中文和 UTF-8。仓库与公开包 README 用英文。每个公开包在所属能力域有独立中文页。技能只保存可复用的方法，不写机器路径、临时位置、会话记录或历史审批。
 
-- 使用第三方依赖的正式发行版本和受支持的接口。禁止直接修改依赖源码或随包分发的文件，禁止在安装或构建时改写这些文件，也禁止分发修改后的副本。通过受支持的配置、文档明确的扩展接口或上游新版本解决兼容问题。
-- Repository automation must be metadata- and convention-driven. Central scripts must not duplicate package names, public entries, dependency mappings, release order, versions, or repository coordinates when they can be derived from authoritative manifests, workspace configuration, Git metadata, or workflow configuration. Irreducible package-specific verification must live with the package and be discovered by convention.
-- Pin dependencies to exact versions. Public packages declare only the direct dependencies required at runtime.
-- Do not commit npm tokens, authenticated `.npmrc` files, lockfiles from other package managers, or locally packed artifacts.
-- Agent-generated working plans are transient artifacts. Keep them in ignored temporary storage and never force-add `docs/superpowers/` or another tool-owned planning directory to the public documentation tree.
-- Do not commit, push, create tags, or publish npm packages without explicit maintainer authorization.
-- Every version change requires a Changeset. Publish release candidates to `next` and stable releases to `latest`.
-- A push to `main` automatically triggers `.github/workflows/release.yml`. For normal stable releases, let Changesets create or update `Version Packages`; after that PR is merged, the resulting `main` push publishes automatically. Do not replace routine main-push release automation with local `release`, `npm publish`, or `release:request-next` commands.
-- `release:bootstrap` is only for brand-new npm packages that are absent from the canonical registry and therefore cannot yet have Trusted Publishing configured. Confirm registry absence first; after the one-time bootstrap, return to the automatic `main` / `Version Packages` workflow.
-- The main-push release workflow must report `FIRST_PUBLISH_REQUIRED` for packages absent from the canonical registry. This detection is read-only and must never introduce a long-lived npm token. Every non-bootstrap publish path must independently enforce the same state before packing or invoking npm publish.
-- If the advisory registry probe cannot determine state, report `FIRST_PUBLISH_UNKNOWN` and continue the workflow; never weaken or bypass the authoritative non-bootstrap publish gate, which must re-check registry state and fail closed.
+## 验证与交付
 
-## Verification
+- 功能和缺陷先观察针对性测试失败，再做最小实现。交付前运行 `pnpm check`。遇 `FULL_CHECK_REQUIRED` 执行 `pnpm check:full` 后再运行 quick。lint 零错误零警告，测试不得有未处理错误或异步泄漏。
+- 浏览器入口及传递依赖禁止引用 `node:*`、`ws` 服务端或 Node 专用 transport。验包必须使用真实 tarball。按实际运行范围说明覆盖率、消费者与未测平台。
+- 测试须能从干净 checkout 按标准步骤复现。固定 fixture、helper 与生成逻辑随仓维护。测试在自有目录创建并回收动态文件、仓库与进程。构建、打包和缓存可现场重建，不依赖忽略的诊断脚本、手工预置或历史产物。
+- 临时文件和工作计划仅放仓库忽略的 `tmp/`，不得强制提交 `docs/superpowers/` 等工具计划。发布恢复证据放 `state/`，不得随临时资源回收。
+- 中文改动检查 U+FFFD、连续半角问号和常见乱码，再回读确认。不得提交令牌、含认证的 `.npmrc`、其他包管理器的锁文件或本地打包产物。
 
-- Use test-first development for features and defect fixes: observe the targeted test fail before implementing the smallest code that satisfies the contract.
-- Run `pnpm check` before delivery. Lint must report zero errors and zero warnings, and tests must have no unhandled errors or asynchronous leaks.
-- Verify that browser entries do not reference `node:*`, the `ws` server, or Node-only transports.
-- Package verification must use real tarballs, and temporary files may exist only under the repository's ignored `tmp/` directory. Persistent release recovery evidence belongs under `state/`, outside temporary storage.
-- 测试必须自包含，能够从干净 checkout 通过仓库规定的构建、打包和测试命令复现。固定 fixture、helper 和资源生成逻辑随仓库维护；禁止引用 ignored 临时诊断脚本，或依赖手工预置、历史运行遗留的输入。动态仓库、文件和进程资源由测试在自有运行目录创建并清理。标准步骤可现场生成构建产物和 tarball，但现有 `tmp/` 内容不能成为测试成功的前提；缓存缺失时必须能重新生成。
-- After changing Chinese text, scan for U+FFFD, consecutive half-width question marks, and common mojibake patterns, then confirm the text is readable.
+## Git 与发布
+
+默认使用当前分支和工作目录。只有明确要求才创建或切换分支、创建 worktree。未经维护者明确授权，不提交、推送、打 tag 或发布 npm 包。
+
+发版源码及 Changeset 先在 `dev` 验证与提交，经 PR 合入 `main`。合并前核对全部差异、Changesets 预演和受影响包的授权范围。`main` 源码及版本变化均经 PR。每次版本变化须有 Changeset，候选版使用 `next`，稳定版使用 `latest`。
+
+- A push to `main` automatically triggers `.github/workflows/release.yml`. 常规稳定版由 Changesets 创建或更新 `Version Packages`，合并后的推送自动发布。禁止用本地 `release`、`npm publish` 或 `release:request-next` 代替。
+- `release:bootstrap` is only for brand-new npm packages confirmed absent from the canonical registry. 首次创建并配置 Trusted Publishing 后回归自动流程。
+- 主分支只读探测缺包报告 `FIRST_PUBLISH_REQUIRED`，无法确定时报告 `FIRST_PUBLISH_UNKNOWN` 并继续 workflow，不引入长期 npm token。每条非 bootstrap 发布路径在打包或发布前独立复查，缺包或无法确认时阻止发布。

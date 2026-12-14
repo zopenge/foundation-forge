@@ -75,27 +75,29 @@ Provider 明确拒绝、记录已持久化且关闭确认时，异常回执的 o
 ## 命令适配
 
 ```ts
-import { createCommandArtifactOperation } from '@openge/forge-artifact-publish/node';
-import { bindArtifactOperation, performArtifactOperation } from '@openge/forge-artifact-publish';
+import { createCommandArtifactOperation, type CommandArtifactOperationOptions }
+  from '@openge/forge-artifact-publish/node';
+import { bindArtifactOperation, performArtifactOperation,
+  type ArtifactOperationIntent, type ArtifactOperationJournal } from '@openge/forge-artifact-publish';
 
-const adapter = await createCommandArtifactOperation({
-  target, capability: 'deployment-create', runner: explicitOwnedCommandRunner,
-  command: {
-    command: absoluteNodeExecutable,
-    args: [absolutePinnedCliEntry, ...providerArguments],
-    cwd: absolutePrivateWorkDirectory,
-    environment: explicitChildEnvironment,
-  },
-  maxOutputBytesPerStream: 256 * 1024,
-  observationKey: 'static-observer-v1',
-  observation: explicitRemoteObserver,
-});
-const binding = await bindArtifactOperation({ requestId, content, provenance, target,
-  capability: adapter.capability, configurationSha256: adapter.configurationSha256,
-  inputs: verifiedInputDescriptors });
-const receipt = await performArtifactOperation(adapter, binding, durableJournal, {
-  timeoutMilliseconds: 300_000, closeTimeoutMilliseconds: 5_000, signal,
-});
+export async function deploy(
+  options: Pick<CommandArtifactOperationOptions, 'target' | 'runner' | 'command' | 'observation'>,
+  intent: Pick<ArtifactOperationIntent, 'requestId' | 'content' | 'provenance' | 'inputs'>,
+  durableJournal: ArtifactOperationJournal,
+  signal: AbortSignal,
+) {
+  const adapter = await createCommandArtifactOperation({
+    ...options, capability: 'deployment-create',
+    maxOutputBytesPerStream: 256 * 1024, observationKey: 'static-observer-v1',
+  });
+  const binding = await bindArtifactOperation({
+    ...intent, target: adapter.target, capability: adapter.capability,
+    configurationSha256: adapter.configurationSha256,
+  });
+  return performArtifactOperation(adapter, binding, durableJournal, {
+    timeoutMilliseconds: 300_000, closeTimeoutMilliseconds: 5_000, signal,
+  });
+}
 ```
 
 runner 必须由消费者显式配置真实 owned scope Provider；不支持时拒绝，不降级为普通 PID 观察。绝对可执行文件和 cwd、参数、按键排序的替换环境、输出策略与 observationKey 均进入配置指纹。参数/环境实际值不进入回执；低熵秘密的摘要仍应按敏感信息保护，不公开持久 journal。
@@ -106,7 +108,7 @@ runner 必须由消费者显式配置真实 owned scope Provider；不支持时�
 
 两个 timeout 都是 1–2,147,483,647 ms 的整数。总预算覆盖输入校验、journal 和 backend；关闭使用独立预算，只收敛已经启动的资源。不协作的请求可在函数返回后仍未完成，因此 closure 必须保留 unconfirmed，绝不据本地调用结束宣称云端结束。
 
-## 两类消费方迁移
+## 组合与验证边界
 
 不可变目录发布者继续使用 `publishArtifactFiles` 与显式 COS transport，保留文件闭包、字节核验和外部协调。需要防止登记/激活请求被重复派发时，为那个明确副作用建立稳定 requestId、绑定已验证摘要和实际目标，提供真实 journal 与观察适配。恢复只读准确远端运行或 current 字节，不再次调用激活 API。签名目录合并、业务准入和信任策略留在消费者。
 
@@ -120,6 +122,6 @@ runner 必须由消费者显式配置真实 owned scope Provider；不支持时�
 
 [Pages Direct Upload](https://developers.cloudflare.com/pages/get-started/direct-upload/)、[Wrangler Pages 命令](https://developers.cloudflare.com/workers/wrangler/commands/pages/)、[OCI Distribution Specification](https://github.com/opencontainers/distribution-spec/blob/main/spec.md) 和 [crane digest](https://github.com/google/go-containerregistry/blob/main/cmd/crane/doc/crane_digest.md) 分别定义部署、CLI 与 blob/manifest 语义；本包不声称覆盖这些协议的全部实现。
 
-`package-consumer` 的两类 fixture 从真实 tarball 安装公开包。目录场景由 COS Provider 包拥有；多制品场景由 Core 包拥有，调用真正的 Node CLI 和显式 owned scope Provider，并回读 blob、manifest、静态字节和运行状态。类型 fixture 仅从消费目录解析打包后的公开声明；TypeScript 编译器使用仓库现有工具。所有运行资源由测试创建，处于 ignored `tmp/` 下并按生命周期关闭/清理。
+`package-consumer` 的两类 fixture 从真实 tarball 安装公开包。目录场景由 COS Provider 包拥有；多制品场景由 Core 包拥有，调用真正的 Node CLI 和显式 owned scope Provider，并回读 blob、manifest、静态字节和运行状态。类型 fixture 仅从消费目录解析打包后的公开声明；TypeScript 编译器使用仓库现有工具。运行资源由测试创建并按生命周期释放。
 
-Core 另以真实 workerd 引擎和 SQLite Durable Object journal 验证跨进程恢复、pending 单次观察、CAS 竞争及严格非 Node 运行环境；具体兼容开关和证据边界见[内容身份契约](artifact-content.md)。这些资源由正式 fixture 生成，不依赖历史临时输入。
+Core 另以真实 workerd 引擎和 SQLite Durable Object journal 验证跨进程恢复、pending 单次观察、CAS 竞争及严格非 Node 运行环境；具体兼容开关和证据边界见[内容身份契约](artifact-content.md)。

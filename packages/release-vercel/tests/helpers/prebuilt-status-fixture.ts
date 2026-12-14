@@ -1,9 +1,9 @@
-import { fixtureWithComponentQueries } from './prebuilt-publication-fixture.js';
+import type { fixtureWithComponentQueries } from './prebuilt-publication-fixture.js';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { expect, vi } from 'vitest';
-import type { ReleaseTransport } from '../../src/contracts.js';
-import { runRelease, ReleaseError } from '../../src/node.js';
+import type { ReleaseReport, ReleaseTransport } from '../../src/contracts.js';
+import { runRelease } from '../../src/node.js';
 
 const blocked = { readyState: 'BLOCKED', readySubstate: 'STAGED', aliasAssigned: false, alwaysRefuseToBuild: true };
 type Fixture = Awaited<ReturnType<typeof fixtureWithComponentQueries>>;
@@ -24,14 +24,19 @@ function observe(value: Fixture, response: Readonly<Record<string, unknown>>) {
   return { requests, candidatePath, expectNoCall, status: () => runRelease({ command: 'status', cwd: value.cwd, sha: value.sha, transport }) };
 }
 
-export async function expectBlockedCandidateStatus(pending: 'none' | 'alias' | 'promote' | 'acceptance') {
+// 直接观察故障发生后的原始回执。恢复用例在查询后继续使用同一个候选和真实工作区。
+export async function expectBlockedCandidateStatus(value: Fixture, published: ReleaseReport,
+  pending: 'none' | 'alias' | 'promote' | 'acceptance') {
+  const previous = value.hooks.deployment;
+  try { await checkBlockedStatus(value, published, pending); }
+  finally {
+    if (previous === undefined) delete value.hooks.deployment;
+    else value.hooks.deployment = previous;
+  }
+}
+
+async function checkBlockedStatus(value: Fixture, published: ReleaseReport, pending: 'none' | 'alias' | 'promote' | 'acceptance') {
   const withAlias = pending === 'none' || pending === 'alias';
-  const value = await fixtureWithComponentQueries(withAlias, pending === 'acceptance' ? [{ command: 'node', args: ['-e', 'process.exit(23)'] }] : undefined);
-  const lost = () => { throw new ReleaseError('VERCEL_API'); };
-  if (pending === 'none') value.hooks.deployment = { readyState: 'ERROR' };
-  else if (pending === 'alias') value.hooks.alias = lost;
-  else if (pending === 'promote') value.hooks.promote = lost;
-  const published = await runRelease({ command: 'publish', cwd: value.cwd, transport: value.transport });
   const publicationStage = pending === 'none' ? 'deployment' : pending === 'alias' ? 'version-alias' : pending;
   expect(published, JSON.stringify(published.error)).toMatchObject({ ok: false, processes: { status: 'closed' },
     stage: publicationStage,

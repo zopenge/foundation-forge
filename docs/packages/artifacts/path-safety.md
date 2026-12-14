@@ -35,7 +35,9 @@ import { normalizePortableRelativePath } from '@openge/forge-path-safety';
 import { resolveExistingPathWithinRoot } from '@openge/forge-path-safety/node';
 
 const logicalPath = normalizePortableRelativePath('assets\\atlas.json');
-const existingPath = await resolveExistingPathWithinRoot(inputRoot, logicalPath);
+export function resolveAsset(inputRoot: string) {
+  return resolveExistingPathWithinRoot(inputRoot, logicalPath);
+}
 ```
 
 ## 行为与限制

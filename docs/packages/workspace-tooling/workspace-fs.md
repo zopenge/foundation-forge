@@ -25,20 +25,26 @@
 
 `capabilities` 给出持久化类型、同步接口支持情况、可知的单文件上限与工作区配额。上限为 `null` 表示实现无法给出固定值。内存工厂接收可选 `maxFileBytes`、`maxBytes` 和 `label`。前者约束单个文件，`maxBytes` 只统计当前保存的文件内容，覆盖与删除按实际释放的字节计算。内存工作区关闭后释放内容。
 
-## 显式运行时
+## 使用内存工作区
+
+根入口导出 `WorkspaceBase`、`WorkspaceError`、`normalizeWorkspacePath` 和公共类型。内存工厂在显式子入口，Node 和浏览器均可使用。
+
+```sh
+pnpm add @openge/forge-workspace-fs
+```
 
 ```ts
-import { createNodeWorkspace } from '@openge/forge-workspace-fs-node';
-const workspace = createNodeWorkspace({ rootDirectory });
+import { createMemoryWorkspace } from '@openge/forge-workspace-fs/memory';
+
+const workspace = createMemoryWorkspace({ maxFileBytes: 1024, maxBytes: 4096 });
 await workspace.init();
 try {
-  await workspace.promises.mkdir('notes', { recursive: true });
-  await workspace.promises.writeFile('/notes/example.txt', '工作区');
+  await workspace.promises.writeFile('/example.txt', '工作区');
+  const text = await workspace.promises.readFile('/example.txt', 'utf8');
+  console.log(text);
 } finally {
   await workspace.dispose();
 }
 ```
 
-浏览器应用从 `@openge/forge-workspace-fs-browser` 导入 `createBrowserWorkspace({ name })`。持久化格式使用专有命名空间，目录与文件内容共享 IndexedDB 的原子事务。运行环境须支持 IndexedDB 和 Web Locks。调用方可以选用显式内存入口处理临时工作区。产品迁移应告知用户如何重新创建或导入内容，旧存储的清理属于独立操作。
-
-浏览器单次列目录的默认上限为 4096 个直接子项、1 MiB 的 UTF-8 子名称。这两项通过工厂参数 `maxListEntries`、`maxListNameBytes` 配置，并可从 `capabilities` 查询。超出其中一项时，操作以 `METADATA_LIMIT` 拒绝整个结果。文件内容只在 `readFile` 时读取。
+需要持久化时选择 [Node 磁盘目录](workspace-fs-node.md)或[浏览器存储](workspace-fs-browser.md)。不会因其中一种初始化失败而切换到内存。

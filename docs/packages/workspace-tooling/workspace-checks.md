@@ -2,6 +2,8 @@
 
 针对中立 workspace dependency graph 的纯逻辑、确定性检查框架。
 
+根入口可在 Node.js 和浏览器中使用。
+
 ## 什么时候使用
 
 适合已经拥有 `WorkspaceGraph`，希望组合多个规则并获得稳定结构化诊断，而不让规则层读取文件系统或绑定包管理器的场景。
@@ -28,7 +30,9 @@ pnpm add -D @openge/forge-workspace-checks
 ```ts
 import { createPackageCycleCheck, runWorkspaceChecks } from '@openge/forge-workspace-checks';
 
-const report = runWorkspaceChecks(graph, [createPackageCycleCheck()]);
+export function check(graph: Parameters<typeof runWorkspaceChecks>[0]) {
+  return runWorkspaceChecks(graph, [createPackageCycleCheck()]);
+}
 ```
 
 ## 行为与限制

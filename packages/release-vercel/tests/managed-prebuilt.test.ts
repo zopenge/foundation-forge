@@ -1,3 +1,4 @@
+import './helpers/publication-input.js';
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -13,7 +14,8 @@ async function prebuiltFixture() {
   const fixture = await managedFixture();
   if (process.platform !== 'win32' && process.platform !== 'linux') return fixture;
   const restore = installReadQueryComponentExecution(Execution, {
-    fixtureManagementRoot: fixture.cwd, managementOnly: true, reuseSourceIdentity: true,
+    fixtureManagementRoot: fixture.cwd, readOnlyCheckoutStatus: true, reuseSourceIdentity: true,
+    fixtureCheckoutRoot: resolve(fixture.cwd, 'state/release-slot/checkout'),
   });
   return { ...fixture, async dispose() {
     try { restore(); } finally { await fixture.dispose(); }
@@ -46,6 +48,7 @@ describe('managed prebuilt lifecycle', () => {
         url: `https://fixture-${sha}.vercel.app`, config: result.configSha256, context: '' });
       const state = JSON.parse(await readFile(resolve(fixture.cwd, 'state/release-slot/state.json'), 'utf8'));
       expect(state.prebuilt).toEqual(result.prebuilt);
+      expect(state.processes).toContainEqual(expect.objectContaining({ name: 'prepare:0', status: 'closed' }));
       expect(state.processes.every((item: { status: string }) => item.status === 'closed')).toBe(true);
       expect(fixture.ref('dev')).toBe(fixture.initial);
       expect(fixture.ref('main')).toBe(fixture.initial);

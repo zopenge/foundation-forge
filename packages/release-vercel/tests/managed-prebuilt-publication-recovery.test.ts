@@ -1,4 +1,6 @@
+import './helpers/publication-input.js';
 import { fixtureWithComponentQueries } from './helpers/prebuilt-publication-fixture.js';
+import { expectBlockedCandidateStatus } from './helpers/prebuilt-status-fixture.js';
 import { fullReleaseIntegration } from './helpers/full-release-integration.js';
 import { runRelease } from '../src/node.js';
 import { ReleaseError } from '../src/node/errors.js';
@@ -22,6 +24,7 @@ describe('managed prebuilt candidate recovery through public entry', () => {
       steps: failed.steps.map(({ name, ok, durationMs, exitCode }) => ({ name, ok, durationMs, exitCode })), receiptDiagnostic }))
       .toMatchObject({ ok: false, prebuilt: { deploymentId: 'dpl_candidate', promoteEffect: 'unknown' } });
     delete value.hooks.promote;
+    await expectBlockedCandidateStatus(value, failed, 'promote');
     const observed = await runRelease({ command: 'status', cwd: value.cwd, transport: value.transport });
     expect(observed, JSON.stringify(observed.error)).toMatchObject({ ok: true, deployment: { id: 'dpl_candidate' } });
     const resumed = await runRelease({ command: 'publish', cwd: value.cwd, transport: value.transport });

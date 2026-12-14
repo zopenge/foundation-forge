@@ -14,6 +14,10 @@ const stream = new ReadableStream<Uint8Array>({
 const bytes = await collectBytes(fromReadableStream(stream), { maxBytes: 64, expectedBytes: 3 });
 ```
 
+```sh
+pnpm add @openge/forge-byte-stream
+```
+
 ## 读取 HTTP 响应并处理取消
 
 ```ts

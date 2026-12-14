@@ -18,7 +18,11 @@ function digest(content: string) { return createHash('sha256').update(content).d
 const single = { byteLength: 3, segmentBytes: 3, maxConcurrentRequests: 1, maxBufferedBytes: 3 };
 const abc = { byteLength: 3, sha256: digest('abc') };
 async function withServer(handle: RequestListener, run: (request: (input: HttpRangeRequest) => Promise<Response>) => Promise<void>) {
-  const server = createServer(handle);
+  const server = createServer((request, response) => {
+    // 拒绝分片会取消本次请求。相邻的独立传输不能复用正在被取消的连接。
+    response.setHeader('Connection', 'close');
+    handle(request, response);
+  });
   server.listen(0, '127.0.0.1');
   try {
     await once(server, 'listening');
@@ -128,7 +132,9 @@ test('cancels a pending body read and closes the connection on abort', async () 
 });
 
 test('rejects a bad segment before writing and a bad file digest before commit', async () => {
-  await withServer((_, response) => {
+  const ranges: (string | undefined)[] = [];
+  await withServer(({ headers }, response) => {
+    ranges.push(headers.range);
     response.writeHead(206, { 'Content-Range': 'bytes 0-2/3' });
     response.end('abd');
   }, async request => {
@@ -137,10 +143,12 @@ test('rejects a bad segment before writing and a bad file digest before commit',
     await expect(transferArtifactStream({ source: bySegment, sink: first, session: session(), expected: abc }))
       .rejects.toMatchObject({ code: 'SOURCE_FAILED', commit: 'not-started', cleanup: 'complete' });
     expect(first.writes).toEqual([]);
+    expect(ranges).toEqual(['bytes=0-2']);
     const byFile = createHttpRangeArtifactSource({ ...single, request, segmentSha256: [digest('abd')] });
     await expect(transferArtifactStream({ source: byFile, sink: second, session: session(), expected: abc }))
       .rejects.toMatchObject({ code: 'INTEGRITY_MISMATCH', commit: 'not-started', cleanup: 'complete' });
     expect(second.writes).toEqual(['ab', 'd']);
+    expect(ranges).toEqual(['bytes=0-2', 'bytes=0-2']);
     for (const sink of [first, second]) {
       expect(sink.commit).not.toHaveBeenCalled();
       expect(sink.abort).toHaveBeenCalledOnce();

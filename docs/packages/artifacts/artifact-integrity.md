@@ -30,14 +30,13 @@ pnpm add @openge/forge-artifact-integrity
 ## 快速使用
 
 ```ts
-import { verifyBytesIntegrity } from '@openge/forge-artifact-integrity';
+import { verifyBytesIntegrity, type ArtifactIntegrity } from '@openge/forge-artifact-integrity';
 import { verifyFileIntegrity } from '@openge/forge-artifact-integrity/node';
 
-await verifyBytesIntegrity(bytes, { byteLength: 3, sha256: expectedDigest });
-await verifyFileIntegrity('artifact.bin', {
-  byteLength: expectedLength,
-  sha256: expectedDigest,
-});
+export async function verifyCopy(bytes: Uint8Array, file: string, expected: ArtifactIntegrity) {
+  await verifyBytesIntegrity(bytes, expected);
+  await verifyFileIntegrity(file, expected);
+}
 ```
 
 ## 行为与限制

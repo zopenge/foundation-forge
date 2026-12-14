@@ -2,16 +2,18 @@
 
 显式的 Node.js 腾讯 COS Provider。复用官方 `cos-nodejs-sdk-v5` 公共签名接口，通过自有 HTTP(S) 请求和 Agent 管理取消与关闭；业务编排由 [`artifact-publish`](artifact-publish.md) 负责。
 
+```sh
+pnpm add @openge/forge-artifact-publish-cos
+```
+
 ## 配置与入口
 
 ```ts
-import { createCosArtifactTransport } from '@openge/forge-artifact-publish-cos';
+import { createCosArtifactTransport, type CosArtifactCredentials } from '@openge/forge-artifact-publish-cos';
 
-const transport = createCosArtifactTransport({
-  bucket, // 包含数字 APPID 后缀的完整 bucket 名。
-  region,
-  credentials: { secretId, secretKey, sessionToken }, // sessionToken 可省略。
-});
+export function createTransport(bucket: string, region: string, credentials: CosArtifactCredentials) {
+  return createCosArtifactTransport({ bucket, region, credentials });
+}
 ```
 
 本包公开配置使用自有结构，不暴露 SDK 类型。Node 要求至少 22.14，browser 条件拒绝导入。凭据必须显式提供且在操作期间有效；不读取环境、不自动刷新会话、不发现 bucket、不创建云资源、不设置 CDN。target 收据记录 `tencent-cos`、`region/bucket` 和实际 endpoint origin。
@@ -40,6 +42,6 @@ Core 总预算传递为每个请求的剩余 deadline 和 AbortSignal；HTTP(S) 
 
 ## 验证与线上验收边界
 
-仓内受控 HTTP 服务验证官方 SDK 签名、真实请求路径、forbid-overwrite、字节与元数据回读、409、认证错误、畸形响应、取消和连接关闭。真实 tarball 消费脚本从公开入口执行文件发布、指针、旧版本激活和中途取消，自建服务/文件并回收；不引用 ignored helper，不依赖历史 `tmp` 输入。
+仓内受控 HTTP 服务验证官方 SDK 签名、真实请求路径、forbid-overwrite、字节与元数据回读、409、认证错误、畸形响应、取消和连接关闭。真实 tarball 消费脚本从公开入口执行文件发布、指针、旧版本激活和中途取消，自建服务/文件并回收。
 
 这些验证证明已覆盖的协议与本地资源行为，不能代替目标 COS 的权限、地域、bucket 配置、网络、CDN 缓存或生产凭据验收。真实 bucket/域名由消费侧确认并授权后单独验收，不由本包创建或推测。第三方依赖分别为 `cos-nodejs-sdk-v5@3.0.0`（ISC）与严格解析所用 `cos-fast-xml-parser@1.0.0`（MIT）；作为精确运行时依赖随包管理器安装。

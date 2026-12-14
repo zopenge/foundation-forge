@@ -34,20 +34,12 @@ async function fixture() {
   const current = await openManagedSlot(source, f.execution), next = await createManagedSession(current, 'check');
   return { ...f, source, old, current, next, history: dispositionPath(old.paths, old.runId) };
 }
-it.each(['missing', 'same-bytes-replaced'])('does not forget an old remote intent when its history is %s', async mode => {
-  const f = await fixture();
-  await expect(assertManagedRemoteSettled(f.current.paths, f.execution)).resolves.toBeUndefined();
-  const bytes = await readFile(f.history); await rename(f.history, resolve(f.root, 'original-history.json'));
-  if (mode === 'same-bytes-replaced') await writeFile(f.history, bytes);
-  await expect(assertManagedRemoteSettled(f.current.paths, f.execution)).rejects.toMatchObject({ code: 'SLOT_STATE' });
-  await f.current.lock.release();
-});
 it('blocks the next local admission when prior history was removed after a completed check', async () => {
   const f = await fixture(); f.next.state.status = 'closed'; await f.next.persist(); await f.current.lock.release();
   await rename(f.history, resolve(f.root, 'original-history.json'));
   await expect(openManagedSlot(f.source, f.execution)).rejects.toMatchObject({ code: 'SLOT_STATE' });
 });
-it('parses only the archive bytes bound by the supplied history digest', async () => {
+it('binds the remote intent to its archive digest and rejects missing or replaced history', async () => {
   const f = await fixture();
   try {
     const ref = f.next.state.history.find(item => item.path === `history/${f.old.runId}.json`);
@@ -57,6 +49,12 @@ it('parses only the archive bytes bound by the supplied history digest', async (
       .rejects.toMatchObject({ code: 'SLOT_STATE', details: { reason: 'HISTORY_CONTENT_CHANGED' } });
     await expect(readManagedDisposition(f.current.paths, f.old.runId, { ...ref.file, identity: { ...ref.file.identity, ino: '0' } }))
       .rejects.toMatchObject({ code: 'SLOT_STATE', details: { reason: 'HISTORY_CONTENT_CHANGED' } });
+    await expect(assertManagedRemoteSettled(f.current.paths, f.execution)).resolves.toBeUndefined();
+    const bytes = await readFile(f.history);
+    await rename(f.history, resolve(f.root, 'original-history.json'));
+    await expect(assertManagedRemoteSettled(f.current.paths, f.execution)).rejects.toMatchObject({ code: 'SLOT_STATE' });
+    await writeFile(f.history, bytes);
+    await expect(assertManagedRemoteSettled(f.current.paths, f.execution)).rejects.toMatchObject({ code: 'SLOT_STATE' });
   } finally { await f.current.lock.release(); }
 });
 it('never authorizes release by dropping an incomplete command from the historical state', async () => {

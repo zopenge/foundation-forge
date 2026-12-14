@@ -68,7 +68,7 @@ jobs:
       - name: Find prepared Linux build
         if: matrix.os == 'windows-2025'
         id: prepared-build
-        run: node scripts/ci-coverage-jobs.mjs wait-build
+        run: node scripts/ci/ci-coverage-jobs.mjs wait-build
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Download prepared Linux build (attempt ${{ steps.prepared-build.outputs.attempt }})
@@ -144,7 +144,7 @@ jobs:
       # 检出及依赖安装与构建并行，测试只使用已成功上传的对应构建。
       - name: Find prepared Linux build
         id: prepared-build
-        run: node scripts/ci-coverage-jobs.mjs wait-build
+        run: node scripts/ci/ci-coverage-jobs.mjs wait-build
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Download prepared Linux build (attempt ${{ steps.prepared-build.outputs.attempt }})
@@ -166,7 +166,7 @@ jobs:
       - name: Wait for Linux coverage siblings
         id: coverage-siblings
         if: matrix.shard == fromJSON(env.FORGE_CI_LINUX_MERGE_INDEX)
-        run: node scripts/ci-coverage-jobs.mjs wait-linux ${{ env.FORGE_CI_LINUX_MERGE_INDEX }}/${{ env.FORGE_CI_LINUX_SHARDS }}
+        run: node scripts/ci/ci-coverage-jobs.mjs wait-linux ${{ env.FORGE_CI_LINUX_MERGE_INDEX }}/${{ env.FORGE_CI_LINUX_SHARDS }}
         env:
           GH_TOKEN: ${{ github.token }}
       - uses: actions/download-artifact@v8
@@ -213,7 +213,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Find prepared Linux build
         id: prepared-build
-        run: node scripts/ci-coverage-jobs.mjs wait-build
+        run: node scripts/ci/ci-coverage-jobs.mjs wait-build
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Download prepared Linux build (attempt ${{ steps.prepared-build.outputs.attempt }})
@@ -240,7 +240,7 @@ jobs:
       - name: Wait for Windows coverage siblings
         id: coverage-siblings
         if: matrix.shard == fromJSON(env.FORGE_CI_WINDOWS_MERGE_INDEX)
-        run: node scripts/ci-coverage-jobs.mjs wait ${{ env.FORGE_CI_WINDOWS_MERGE_INDEX }}/${{ env.FORGE_CI_WINDOWS_SHARDS }}
+        run: node scripts/ci/ci-coverage-jobs.mjs wait ${{ env.FORGE_CI_WINDOWS_MERGE_INDEX }}/${{ env.FORGE_CI_WINDOWS_SHARDS }}
         env:
           GH_TOKEN: ${{ github.token }}
       - uses: actions/download-artifact@v8
@@ -286,7 +286,7 @@ jobs:
       - run: pnpm build
       - name: Find prepared Linux build
         id: prepared-build
-        run: node scripts/ci-coverage-jobs.mjs wait-build
+        run: node scripts/ci/ci-coverage-jobs.mjs wait-build
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Download prepared Linux build (attempt ${{ steps.prepared-build.outputs.attempt }})
@@ -323,6 +323,6 @@ jobs:
           test '${{ needs.verify-windows-consumers.result }}' = success
       - uses: actions/checkout@v6
       - name: Require the current coverage merges
-        run: node scripts/ci-coverage-jobs.mjs verify ${{ env.FORGE_CI_WINDOWS_MERGE_INDEX }}/${{ env.FORGE_CI_WINDOWS_SHARDS }} ${{ env.FORGE_CI_LINUX_MERGE_INDEX }}/${{ env.FORGE_CI_LINUX_SHARDS }}
+        run: node scripts/ci/ci-coverage-jobs.mjs verify ${{ env.FORGE_CI_WINDOWS_MERGE_INDEX }}/${{ env.FORGE_CI_WINDOWS_SHARDS }} ${{ env.FORGE_CI_LINUX_MERGE_INDEX }}/${{ env.FORGE_CI_LINUX_SHARDS }}
         env:
           GH_TOKEN: ${{ github.token }}

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createConfigBundle, decodeConfigBundle } from '../src/index.js';
 import { applyConfigBundleImport, inspectConfigBundleImport } from '../src/node.js';
 import { files } from '../src/node/files.js';
-import { ensureTestTemporaryDirectory } from '../../../scripts/test-temporary-directory.mjs';
+import { ensureTestTemporaryDirectory } from '../../../scripts/shared/test-temporary-directory.mjs';
 let root = '';
 const options = { conflictPolicy: 'overwrite', pathCaseSensitivity: 'case-insensitive' } as const;
 const bundle = async (entries: Record<string, string>) => decodeConfigBundle(await createConfigBundle(Object.entries(entries).map(([path, content]) => ({ path, content: new TextEncoder().encode(content) })), { createdAt: '2026-09-04T00:00:00Z' }));

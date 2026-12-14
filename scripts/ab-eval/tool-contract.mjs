@@ -87,7 +87,7 @@ const stopOwned=child=>{
   else child.kill('SIGKILL');
 };
 
-export const probeMcpTools=async({server,config,invocation,timeoutMs=30000})=>{
+export const probeMcpTools=async({server,config,invocation,timeoutMs=30000},closeTimer=setTimeout)=>{
   if(config?.type!=='local'||!Array.isArray(config.command)
     ||config.command.length===0||config.command.some(x=>
       typeof x!=='string'||x.length===0)
@@ -166,7 +166,7 @@ export const probeMcpTools=async({server,config,invocation,timeoutMs=30000})=>{
     child.stdin.end();stop();
     // 终止请求不等于子进程和管道已关闭；调用方必须等关闭后才能回收工作目录。
     await Promise.race([closed,new Promise((_,rejectClose)=>{
-      timer=setTimeout(()=>rejectClose(fail('MCP_TOOL_PROBE_CLOSE_TIMEOUT')),5000);
+      timer=closeTimer(()=>rejectClose(fail('MCP_TOOL_PROBE_CLOSE_TIMEOUT')),5000);
     })]);
   }catch(error){closeFailure=error;}
   finally{clearTimeout(timer);}

@@ -10,7 +10,7 @@
 
 `managed-directory-observation` 在真实目录枚举和子文件元数据暂停之间执行祖先目录重命名，覆盖 Windows 搜索句柄阻塞安装器的反例，并核对旧扫描被丢弃、在原预算内完整重启。另一个真实反例将祖先替换成外部 junction，必须拒绝观察成功；容量、取消和祖先待处理名称上限继续核对句柄关闭和原 500000 条目门槛。`managed-install-policy` 经真实 Git clone 和真实 pnpm 验证 Windows copy 参数、冻结锁字节、同槽依赖标记、旧硬链接身份及源码不变；POSIX 保留原安装参数。它们不冒充消费者生产发布，也不改变观察截止、三次整扫重试或恢复证据要求。
 
-`managed-prebuilt-publication` 用真实独立 checkout 恢复制品，并且只晋升原部署。常规 Windows CI 还用同一 checkout 验证晋升响应丢失后的绑定续发、只读状态及原收据字节，独立的无绑定重试由 Linux 和完整验收保留。`prebuilt-phase-input` 从真实锁和持久状态直接核对篡改后的制品被拒绝，省去为该反例重新 clone 和安装。别名、丢失响应和只读状态用例仍执行真实 Git 查询，重复的只读查询无需创建受管命令日记。写入、应用命令、锁和停止凭证继续使用实际执行路径。常规 Windows 真包的 alpha check 验证完整的原生受管查询和关闭，后续发布和 CLI 恢复沿用受限的只读 checkout 查询组件。完整真包验收按原路径执行所有查询。
+`managed-prebuilt-publication` 用真实独立 checkout 恢复制品，并且只晋升原部署。常规 Windows CI 还用同一 checkout 验证晋升响应丢失后的绑定续发、只读状态及原收据字节，独立的无绑定重试由 Linux 和完整验收保留。`prebuilt-phase-input` 从真实锁和持久状态直接核对篡改后的制品被拒绝，省去为该反例重新 clone 和安装。别名、丢失响应和只读状态用例仍执行真实 Git 查询，重复的只读查询无需创建受管命令日记。写入、应用命令、锁和停止凭证继续使用实际执行路径。真实 tarball 的 alpha check 验证完整的原生受管查询和关闭。后续 prepare、publish 和 CLI 重试使用受限的只读 checkout 查询组件。实际变更和进程停止仍由受管执行器完成。
 
 | 原故障场景 | 重组后的验证 | 保留的关键断言 |
 |---|---|---|
@@ -26,7 +26,7 @@ managed-not-started 验证启动意图已写入、runner 尚未调用时的真�
 
 真实 tarball 的未启动消费者只经过公开 SDK 与实装 CLI。测试专用 Node 模块注入仅包装 node:fs/promises.rename：先完成原 state rename，再触发原 AbortController；Git、锁、文件身份、原生进程与关闭保持真实，实验警告继续输出。公开 recover 必须成功，且不执行安装或检查、不改写原 CANCELLED 收据和 state 字节。helper 与 worker 随 package-consumer 维护，普通开发和发布不加载该注入，不依赖历史临时目录或 Codex。
 
-`completion-config`、`completion-state`、`completion-history` 和 `completion-input` 分别验证显式旗标与配置、格式与绑定、追加历史与关闭门禁、真实目录与封存 manifest 的身份。`managed-completion` 从真实 Git 和安装开始，验证受管发布成功、生产目标、受保护元数据和并发拒绝。`managed-completion-retry` 验证真实任务失败后通过公开入口追加重试，并核对原发布收据。`completion-phase` 直接使用真实锁、归档与封存输入验证阶段决策。`managed-completion-crash` 在独立协调器写入发布收据前触发真实进程退出，随后核对安装和完成命令的停止证明、原发布意图、无成功收据续验及原归档字节。
+`completion-config`、`completion-state`、`completion-history` 和 `completion-input` 分别验证显式旗标与配置、格式与绑定、追加历史与关闭门禁、真实目录与封存 manifest 的身份。`managed-completion` 从零依赖 Git 夹具准备独立 checkout，验证受管发布成功、生产目标、受保护元数据和并发拒绝。`managed-completion-retry` 验证真实任务失败后通过公开入口追加重试，并核对原发布收据。`completion-phase` 直接使用真实锁、归档与封存输入验证阶段决策。`managed-completion-crash` 在独立协调器写入发布收据前触发真实进程退出，随后核对安装和完成命令的停止证明、原发布意图、无成功收据续验及原归档字节。
 
 managed-completion的运行中超时用测试私有注入时钟推进原1000ms命令期限，先确认payload已记录真实生产证明，再触发原runner的timeout回调；启动、身份、观察与原生关闭仍用真实期限，停止证明仍来自真实Job。另一个用例保留真实1000ms到期，延迟completion宿主身份交付，核对零payload、原发布副作用和UNKNOWN，不能把清空的Job补造为已验证身份或成功。completion-deadline验证时钟推进、普通定时器透传及清理；不修改宿主时钟或产品计时语义。
 
@@ -47,9 +47,9 @@ Windows崩溃夹具通过[windows-fixture-ancestry.ts](helpers/windows-fixture-a
 | checkout 脏树/分叉、默认分支和 Windows 长路径 | [managed-install.test.ts](managed-install.test.ts) 仍创建真实仓库、执行 Git、核对原 HEAD/用户字节/锁文件及长路径；manifest 关闭失败回归保留原受管 session | `commandComponentSession` 只在 checkout/安装组件准备中使用普通真实命令，避免每个只读查询重复整个受管日志链路 |
 | 推送接受但丢响应时保持 unknown 且不重放 | [managed-push-resume.test.ts](managed-push-resume.test.ts) 仍执行真实 bare Git push、注入已接受后的响应丢失、观察 refs、验证只推一次、归档 pendingPush 和真实终止凭证 | 协调进程在身份绑定后用原生容器启动，独立断言容器关闭且为空。夹具源仓的只读查询按 HEAD、引用、配置及索引状态复用，checkout 和远端引用仍由真实 Git 查询。常规 Windows CI 复核 checkout 并运行真实检查和推送，完整验收也执行安装 |
 | 协调器崩溃后的远端观察与资源收尾 | [managed-recovery-worker.test.ts](managed-recovery-worker.test.ts) 保留真实子进程、pre/post-receive hook、远端拒绝/接受、协调器退出/强制终止、进程身份和后代清理；公开recover期间明确断言零push，未知场景保留原state/lock字节 | [managed-push-phase-worker.mjs](helpers/managed-push-phase-worker.mjs) 只准备真实推送阶段：首次来源准入与独立checkout仍真实执行，随后使用真实路径、原始锁和原子存储的协议守卫。只有push声明完整受管日志/关闭边界，不重复安装、检查和部署成功链，也不声明完整发布成功 |
-| 固定五查询批次的安全门禁、停止证明与崩溃恢复 | [managed-checkout-observation.test.ts](managed-checkout-observation.test.ts) 保留每条真实 Git、独立 scope、身份、准入、预算、取消与关闭；[managed-checkout-observation-crash.test.ts](managed-checkout-observation-crash.test.ts) 通过正式 worker 的真实退出覆盖首查询后、停止证明及 state rename 前后五个窗口，检查 UNKNOWN、停止事实、原 state/lock、无成功回执及远端 refs | 仅 `assertCheckoutFrozen` 的固定完整计划采用批次恢复粒度；停止证明耐久前整批保持 UNKNOWN。子 scope 关闭不替代批次证明，证明后的资源恢复不声明原操作成功；组件查询适配器显式不创建生产批次 |
+| 固定五查询批次的安全门禁、停止证明与崩溃恢复 | [managed-checkout-observation.test.ts](managed-checkout-observation.test.ts) 保留每条真实 Git、独立 scope、身份、准入、预算、取消与关闭；[managed-checkout-observation-crash.test.ts](managed-checkout-observation-crash.test.ts) 通过正式 worker 的真实退出覆盖首查询后、停止证明写入前、state rename 前三个窗口，检查 UNKNOWN、停止事实、原 state/lock、无成功回执及远端 refs | 仅 `assertCheckoutFrozen` 的固定完整计划采用批次恢复粒度；停止证明耐久前整批保持 UNKNOWN。子 scope 关闭不替代批次证明，证明后的资源恢复不声明原操作成功；组件查询适配器显式不创建生产批次 |
 | 已停止 run 可被正常入口归档，失败安装可恢复 | [managed-resume.test.ts](managed-resume.test.ts) 的停止凭证由真实 worker 生成。取消用例收到完整就绪行后触发取消，并核对收据记录的终止原因为 abort | 两种停止状态均核对公开入口在新 checkout 前归档旧 run。安装用例实际运行失败及成功两次 pnpm 安装，核对原失败回执、同一 slot 和 node_modules 标记 |
-| OS 归属、PID/后代、权限/链接、持久化与关闭不能被伪造 | managed-process、managed-terminal、managed-state-transaction 与 process-control-node 的平台测试保留真实受管进程及文件故障；五窗口崩溃测试验证真实停止事实 | [managed-session-fixture.ts](helpers/managed-session-fixture.ts) 直接准备当前协议组件输入，保留真实目录、锁、身份和原子存储，输入 SHA 明确为合成值；不以此代替 Git 来源验证或生成成功回执 |
+| OS 归属、PID/后代、权限/链接、持久化与关闭不能被伪造 | managed-process、managed-terminal、managed-state-transaction 与 process-control-node 的平台测试保留真实受管进程及文件故障；三个批次崩溃窗口验证真实停止事实 | [managed-session-fixture.ts](helpers/managed-session-fixture.ts) 直接准备当前协议组件输入，保留真实目录、锁、身份和原子存储，输入 SHA 明确为合成值；不以此代替 Git 来源验证或生成成功回执 |
 | 退役的停止见证、宿主、锁、预算、取消和中断恢复 | [managed-retirement.test.ts](managed-retirement.test.ts) 操作真实文件、锁、状态、原生 lease/PID reader，并保留一个真实 claim 协调器强制终止 | 受控组件分别提供无已启动进程、原生空 scope 和未决 intent 的记录。精确 Git 脚本只提供组件输入，未知命令拒绝。历史原文和未决结果均保留 |
 | 文件预算、链接解析、超限取消及元数据写入峰值 | [managed-budget.test.ts](managed-budget.test.ts) 保留全部真实文件计量、硬链接/junction、增长子进程及关闭断言；完整受管发布继续执行 Git 准入与同一预算监控 | [managed-budget-fixture.ts](helpers/managed-budget-fixture.ts) 直接准备测试自有目录、真实文件身份与互斥锁；锚点写入调用生产 `atomicJson`，保留元数据预留及可用空间检查。此夹具只准备预算组件输入，不生成发布成功回执或替代来源冻结验证 |
 
@@ -63,7 +63,7 @@ Windows 原生退役恢复用例显式启用只读工作区状态查询。它按
 
 指定的 Linux 和 Windows 发布与完成用例也复用夹具内重复的源码身份查询。每次查询前重新读取 HEAD、分支引用、Git 配置和索引。创建真实提交、修改 origin 或暂存文件后重新执行 Git。工作区脏树检查、真实 checkout、变更命令、锁和进程关闭继续走原边界。独立的发布、状态核验、响应丢失恢复及完成重试场景按测试文件调度，各自创建和回收原有夹具。
 
-固定批次矩阵中，真实查询scope关闭、查询间来源索引变化、批次外写config/应用命令仍由 managed-checkout-observation 的3个集成场景承担，5个真实协调器崩溃窗口全部保留。取消、证明提交失败、state rename失败、旧证明拒绝、完整argv拒绝、首错和跨await迟到查询迁入 [managed-observation-protocol.test.ts](managed-observation-protocol.test.ts)：真实文件、目录身份、锁、状态与原子重命名不替换；命令边界只接收严格脚本的合成身份和关闭输入，不能当作真实OS停止证据。[scripted-command-runner.test.ts](scripted-command-runner.test.ts) 验证未知/乱序/非manual调用拒绝、授权前无输出或结果、取消和显式timeout模拟。真实进程取消及停止由 managed-process、managed-terminal 和真实崩溃测试继续验证。
+固定批次矩阵中，真实查询scope关闭、查询间来源索引变化、批次外写config/应用命令仍由 managed-checkout-observation 的3个集成场景承担，崩溃测试分别观察 after-query、proof-before 和 state-before。取消、证明提交失败、state rename失败、旧证明拒绝、完整argv拒绝、首错和跨await迟到查询迁入 [managed-observation-protocol.test.ts](managed-observation-protocol.test.ts)：真实文件、目录身份、锁、状态与原子重命名不替换；命令边界只接收严格脚本的合成身份和关闭输入，不能当作真实OS停止证据。[scripted-command-runner.test.ts](scripted-command-runner.test.ts) 验证未知/乱序/非manual调用拒绝、授权前无输出或结果、取消和显式timeout模拟。真实进程取消及停止由 managed-process、managed-terminal 和真实崩溃测试继续验证。
 
 managed-process、managed-terminal 使用直接准备的 session 协议夹具，来源准入由专门集成测试与 tarball 承担。managed-recovery 的集成测试仍通过 [committed-fixture-source.ts](helpers/committed-fixture-source.ts) 每次读取真实提交、配置 blob 与 remote；首次执行原 `openManagedSlot` 后，纯回执/状态准备使用协议 slot，并由正式 session 生成带宿主和历史绑定的 schema3。来源、remote、anchor、配置切换、真实 ancestry、worker退出/停止凭证和真实远端后果保留完整准入；公开恢复入口不替换。另11项回执选择、身份判定、缺失checkout、已停止归档与陈旧观察决策迁入 [managed-recovery-protocol.test.ts](managed-recovery-protocol.test.ts)：直接准备独立真实目录与锁，通过生产session生成当前schema3，保留真实状态/回执/归档和PID查询；Git来源及远端是严格组件输入，未知命令拒绝，不把空命令集合当作真实子进程停止证明。[committed-fixture-source.test.ts](committed-fixture-source.test.ts) 对照原冻结结果并检查新提交不会复用旧配置。
 
@@ -83,4 +83,6 @@ tarball smoke 使用两个独立仓库：alpha 的同一次公开 Node managed p
 
 推送后果矩阵的首次失败由上述阶段worker产生，状态中的intent、身份、scope、终止凭证和失败receipt使用真实生产ManagedSession/原子存储。main拒绝、main已接受但协调器被杀、dev已接受但响应丢失分别保留真实Git时点；失败receipt明确只是阶段输入。丢响应后的第二次发布仍走公开publish，核对归档pendingPush、原终止凭证、dev只推一次和main的新推送。[managed-release-publication.test.ts](managed-release-publication.test.ts) 的双ref代表链保留完整发布成功，再在来源配置改变后通过公开verify执行原冻结验收。协调器失败报告接线由 managed-publication-report 的组件用例承担，真实远端后果与原生停止事实由阶段worker承担；不把阶段receipt当作公开协调器成功，也不在每个远端后果场景重跑整条成功准备链。
 
-仓库完整覆盖率入口使用单个 Vitest projects 调用和共享隐藏 worker 池，各包仍保留自己的根目录、超时、设置与 worker 元数据；全局 `VITEST_MAX_WORKERS` 不得覆盖每包限额。真实 V8 数据按源码归属拆分，原 Istanbul 命中计数不改，再按包生成报告并沿原发布事务写入；未知来源、缺失项目结果或未支持的覆盖配置直接失败。脚本测试共用一个外层 owned Job，但每个文件继续运行独立 Node CLI，首败或取消不启动下一文件。
+[发布输入夹具](helpers/publication-input.ts) 用于候选状态、重新封存、别名、晋升、凭据、退役和完成任务。真实 Git 检出只接收无依赖、无生命周期命令的固定 manifest。准备应用命令继续使用原生监督。来源首次准入、锁释放和元数据存储仍走生产路径，内部阶段复用协议锁夹具。安装、完整日志、进程停止和崩溃有单独真实验证。四种 BLOCKED 查询直接读取各自已有的真实故障回执，查询后检查旧字节及副作用次数。
+
+完整覆盖率使用同一次 Vitest 调用和共享隐藏 worker 池，根据包目录合并文件匹配模式，保留每个包的文件归属和超时；全局 `VITEST_MAX_WORKERS` 不得覆盖每包限额。真实 V8 数据按源码归属拆分，原 Istanbul 命中计数不改，再按包生成报告并沿原发布事务写入；未知来源、缺失项目结果或未支持的覆盖配置直接失败。脚本测试按预算分组，每组持有独立的 owned Job，每个文件继续运行独立 Node CLI，首败或取消不启动下一文件。

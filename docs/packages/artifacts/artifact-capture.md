@@ -8,6 +8,8 @@
 import { captureArtifactFiles, verifyArtifactFiles } from '@openge/forge-artifact-publish/node';
 import type { ArtifactFileCaptureOptions } from '@openge/forge-artifact-publish/node';
 
+declare const absoluteRuntimeRoot: string, absoluteUiRoot: string;
+declare const signal: AbortSignal;
 const options: ArtifactFileCaptureOptions = {
   sources: [
     { rootDirectory: absoluteRuntimeRoot, closure: 'exact', files: [

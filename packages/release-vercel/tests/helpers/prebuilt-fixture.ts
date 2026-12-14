@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { ensureTestTemporaryDirectory } from '../../../../scripts/test-temporary-directory.mjs';
+import { ensureTestTemporaryDirectory } from '../../../../scripts/shared/test-temporary-directory.mjs';
 import type { PrebuiltReleaseState, ReleaseReport, ReleaseTransport } from '../../src/contracts.js';
 import type { ExecutionContext } from '../../src/node/publication-context.js';
 import { Execution } from '../../src/node/execution.js';

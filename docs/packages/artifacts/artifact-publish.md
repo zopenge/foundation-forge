@@ -2,6 +2,10 @@
 
 中立的不可变对象发布、回读验证、最后切换指针和已有版本激活编排。适合独立制品生产者、静态资源发布器和目录发布器；对象内容与指针格式由消费者拥有。
 
+```sh
+pnpm add @openge/forge-artifact-publish
+```
+
 ## 入口与契约
 
 | 入口 | 公开能力 |
@@ -23,6 +27,17 @@
 import { publishArtifactRelease, activateArtifactRelease } from '@openge/forge-artifact-publish';
 import { publishArtifactFiles } from '@openge/forge-artifact-publish/node';
 
+import type {
+  ArtifactActivationPlan, ArtifactPublicationTransport, ArtifactReleasePlan,
+} from '@openge/forge-artifact-publish';
+import type { ArtifactFileReleasePlan } from '@openge/forge-artifact-publish/node';
+
+// 调用方提供独立的传输和已验证的计划，下面三种调用按需选择。
+declare const freshTransport: ArtifactPublicationTransport;
+declare const anotherTransport: ArtifactPublicationTransport;
+declare const fileTransport: ArtifactPublicationTransport;
+declare const releasePlan: ArtifactReleasePlan, activationPlan: ArtifactActivationPlan;
+declare const filePlan: ArtifactFileReleasePlan, absoluteRoot: string, signal: AbortSignal;
 const options = {
   concurrency: 4,
   timeoutMilliseconds: 600_000,
@@ -85,4 +100,4 @@ const fromFiles = await publishArtifactFiles(fileTransport, absoluteRoot, filePl
 
 ## 验证与依赖
 
-Core 使用 [`artifact-integrity`](artifact-integrity.md) 与 [`path-safety`](path-safety.md)，Node 命令适配复用中立 [`command-runner`](../process-execution/command-runner.md)；[`artifact-publish-cos`](artifact-publish-cos.md) 单向依赖 Core。运行时 Core 不依赖 Provider。包内测试覆盖编排、预算、并发、真实普通文件及关闭；`package-consumer/verify.mjs` 从真实 tarball 导入公开入口、自建并清理 fixture，既有 `tmp` 内容不是通过前提。完整仓库门禁为 `pnpm check`。
+Core 使用 [`artifact-integrity`](artifact-integrity.md) 与 [`path-safety`](path-safety.md)，Node 命令适配复用中立 [`command-runner`](../process-execution/command-runner.md)；[`artifact-publish-cos`](artifact-publish-cos.md) 单向依赖 Core。运行时 Core 不依赖 Provider。包内测试覆盖编排、预算、并发、真实普通文件及关闭。消费验证从真实 tarball 导入公开入口并创建独立 fixture。完整验收与日常快速检查见[验证手册](../../maintenance/validation.md)。

@@ -1,0 +1,16 @@
+{
+  "defaultWeight": 0.25,
+  "weights": {
+    "ab-eval/ab-eval-tool-contract.test.mjs": 6,
+    "ci/ci-coverage-integration.test.mjs": 6,
+    "ci/ci-finish.test.mjs": 4,
+    "testing/hidden-pool-failure.test.mjs": 4,
+    "testing/hidden-runner-lifecycle.test.mjs": 10,
+    "packages/package-verification.test.mjs": 3,
+    "release/release-registry-integration.test.mjs": 9,
+    "testing/test-process-runner.test.mjs": 14,
+    "coverage/vitest-budget-config.test.mjs": 3,
+    "testing/window-job-sampler.test.mjs": 3,
+    "coverage/workspace-unified-config.test.mjs": 3
+  }
+}
