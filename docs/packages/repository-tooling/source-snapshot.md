@@ -2,6 +2,10 @@
 
 `@openge/forge-source-snapshot` 是领域中立的 Git 源码快照基础包，用于把本地源码仓库转换为可验证、可增量复用、适合 AI 分析的内容寻址快照。
 
+```sh
+pnpm add @openge/forge-source-snapshot
+```
+
 ## 分层职责
 
 根入口保持运行时中立，负责 manifest、变更比较、policy、文本解码、secret 扫描、版本化文本 packing、v2 规范化完整性、同 group 且与逻辑路径无关的精确 content-block 去重、逻辑/唯一正文/对象容器字节指标、READ-INDEX 派生、阅读 profile、已采集 relations 的中立校验、detached evidence 的结构/source 绑定校验、已发布对象重建校验和 pin-aware retention 规划。

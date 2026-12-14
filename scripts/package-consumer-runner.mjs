@@ -10,7 +10,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
-import { basename, dirname, relative, resolve } from 'node:path';
+import { basename, relative, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -25,9 +25,10 @@ import {
   verifyBrowserBoundaries,
 } from './package-verification.mjs';
 import { discoverWorkspacePackageModel } from './workspace-packages.mjs';
+import { verifyDocumentationLinks } from './verify-documentation.mjs';
 import { createTestRunContext } from './test-run-context.mjs';
 
-const ignoredDirectories = new Set(['.git', '.tmp', 'tmp', 'coverage', 'dist', 'node_modules']);
+export { verifyDocumentationLinks };
 const execFileAsync = promisify(execFile);
 const packageConcurrency = Math.min(8, availableParallelism());
 const toolingRoot = fileURLToPath(new URL('../', import.meta.url));
@@ -122,43 +123,6 @@ const verifyRepositoryHygiene = async (repositoryRoot) => {
     const workflow = await readFile(resolve(workflowDirectory, workflowName), 'utf8');
     if (workflow.includes('NPM' + '_TOKEN')) {
       throw new Error(`${workflowName} configures a long-lived npm token`);
-    }
-  }
-};
-
-const listMarkdownFiles = async (root, directory = root) => {
-  const results = [];
-  for (const entry of await readdir(directory, { withFileTypes: true })) {
-    if (entry.isDirectory()) {
-      // 持久运行数据只在仓库根排除；源码内部的同名目录仍受验证。
-      const persistentRoot = directory === root
-        && (process.platform === 'win32' ? entry.name.toLowerCase() : entry.name) === 'state';
-      if (!ignoredDirectories.has(entry.name) && !persistentRoot) {
-        results.push(...await listMarkdownFiles(root, resolve(directory, entry.name)));
-      }
-    } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.md')) {
-      results.push(relative(root, resolve(directory, entry.name)).replaceAll('\\', '/'));
-    }
-  }
-  return results.sort();
-};
-
-export const verifyDocumentationLinks = async (repositoryRoot) => {
-  const markdownLink = /\[[^\]]*\]\(([^)]+)\)/gu;
-  for (const markdownPath of await listMarkdownFiles(repositoryRoot)) {
-    const source = await readFile(resolve(repositoryRoot, markdownPath), 'utf8');
-    for (const match of source.matchAll(markdownLink)) {
-      const target = (match[1]?.split('#')[0] ?? '').trim();
-      if (
-        target === ''
-        || target.startsWith('https://')
-        || target.startsWith('http://')
-        || target.startsWith('mailto:')
-      ) continue;
-      const localTarget = resolve(repositoryRoot, dirname(markdownPath), decodeURIComponent(target));
-      if (!await pathExists(localTarget)) {
-        throw new Error(`${markdownPath} links to missing local target: ${target}`);
-      }
     }
   }
 };
@@ -439,7 +403,7 @@ export const verifyLocalPackages = async ({ repositoryRoot, verificationRoot, ta
     signal?.throwIfAborted();
     const model = await discoverWorkspacePackageModel({ repositoryRoot });
     await verifyRepositoryHygiene(repositoryRoot);
-    await verifyDocumentationLinks(repositoryRoot);
+    await verifyDocumentationLinks(repositoryRoot, model.packages);
     for (const packageValue of model.packages) await verifyManifest(packageValue, model.rootManifest);
     reportPhase('metadata');
     if (consumerSmokePartition !== 'remaining') {

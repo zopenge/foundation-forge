@@ -2,6 +2,10 @@
 
 `@openge/forge-repository-policy` 用于把消费者已经声明的路径、事实和规则路由解析为稳定的 required / candidate 规则集合。它不解释业务语义，也不替代宿主原生指令、源码证据、用户授权或项目验收。
 
+```sh
+pnpm add @openge/forge-repository-policy
+```
+
 ## 边界
 
 根入口是纯 Core，只处理内存对象，不做文件 I/O、命令执行、网络访问或 AI 推断。

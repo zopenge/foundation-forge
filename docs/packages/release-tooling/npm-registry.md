@@ -2,6 +2,23 @@
 
 `@openge/forge-npm-registry` 用于核对指定注册表中的包、版本、标签和归档字节。根入口使用 Web Fetch 和字节流，调用示例见[英文 README](../../../packages/npm-registry/README.md)。调用方提供注册表、Fetch 实现、包身份和可信摘要，负责选择版本、设定期限、判断传播进度以及决定是否发布。
 
+## 最小调用
+
+根入口可在提供 Fetch 和 Web Streams 的 Node.js 或浏览器环境导入。浏览器还受注册表跨域策略约束。
+
+```sh
+pnpm add @openge/forge-npm-registry
+```
+
+```ts
+import { readNpmPackageMetadata, inspectNpmVersion } from '@openge/forge-npm-registry';
+
+export async function inspect(registry: string, name: string, version: string, signal: AbortSignal) {
+  const result = await readNpmPackageMetadata({ registry, name, fetch, signal });
+  return inspectNpmVersion({ result, version });
+}
+```
+
 ## 读取注册表
 
 `readNpmPackageMetadata` 每次只发出一次 GET。默认请求完整文档，传入 `format: 'abbreviated'` 可单独读取安装元数据。两份文档的可见时间可能不同，调用方可分别核对。解码后的元数据默认上限为 8 MiB，使用正安全整数 `maxBytes` 调整。

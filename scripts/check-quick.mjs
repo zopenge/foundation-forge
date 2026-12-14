@@ -89,7 +89,7 @@ export const runQuickCheck = async ({ signal, repositoryRoot = fileURLToPath(new
     for (const { name } of selected) await execute(['--filter', name, 'run', 'typecheck']);
     await scripts(context, { files: plan.scriptFiles });
     if (selected.length) await tests({ packages: selected, context });
-    await verifyDocumentationLinks(repositoryRoot);
+    await verifyDocumentationLinks(repositoryRoot, model.packages);
     if (JSON.stringify(before) !== JSON.stringify(await collectDistDigests(unaffected))) throw fullCheckRequired('DEPENDENCY_OUTPUTS_CHANGED');
     if (JSON.stringify(fingerprint) !== JSON.stringify(await collect(repositoryRoot))) throw fullCheckRequired('INPUTS_CHANGED');
     signal?.throwIfAborted();

@@ -2,23 +2,29 @@
 
 `@openge/forge-http-transport` 面向独立发行器、制品客户端等角色，提供领域中立的显式 HTTP(S) 传输。业务认证、重试、自动选路、幂等与恢复归消费方。它不依赖 P2P contract。
 
+```sh
+pnpm add @openge/forge-http-transport
+```
+
 ```ts
 import { classifyHttpTransportError } from '@openge/forge-http-transport';
 import { createNodeHttpTransport } from '@openge/forge-http-transport/node';
 
-const transport = createNodeHttpTransport({
-  route: 'proxy', environment: proxyEnvironmentSnapshot,
-  noProxy: 'localhost,127.0.0.1,[::1]',
-});
-try {
-  const route = transport.describeRoute(targetUrl);
-  const response = await transport.fetch(targetUrl, { signal: abortController.signal });
-  await response.body?.cancel();
-  void route;
-} catch (error) {
-  const decision = classifyHttpTransportError(error);
-  void decision;
-} finally { await transport.close(); }
+export async function inspect(targetUrl: URL, environment: Record<string, string>, signal: AbortSignal) {
+  const transport = createNodeHttpTransport({
+    route: 'proxy', environment, noProxy: 'localhost,127.0.0.1,[::1]',
+  });
+  try {
+    const route = transport.describeRoute(targetUrl);
+    const response = await transport.fetch(targetUrl, { signal });
+    await response.body?.cancel();
+    return { route, status: response.status };
+  } catch (error) {
+    return classifyHttpTransportError(error);
+  } finally {
+    await transport.close();
+  }
+}
 ```
 
 根入口仅有中立类型、`HttpTransportError`、`classifyHttpTransportError`；Node 22.14+ 使用 `/node`。公共签名不泄漏 Undici 类型。成熟 Agent/ProxyAgent 负责连接池、TLS 和 CONNECT。

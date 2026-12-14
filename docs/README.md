@@ -16,8 +16,19 @@
 | 进程发现、终止与受控命令执行 | [进程与命令执行](packages/process-execution/README.md) |
 | npm 版本状态与归档核验、固定 Git 提交发布、Vercel 生产部署与域名复核 | [发布工具与生产复核](packages/release-tooling/README.md) |
 
-## 怎么阅读
+## 参与开发与维护
 
-先进入对应能力域的 README 做选型；确定 package 后，再阅读该 package 的中文页面。能力域 README 只解释“选哪个、怎么组合”，不会重复单包 API 和示例。
+使用现有能力时，从上表进入能力域，按需求选包，再打开该包的中文页。包名、公开子路径和类型目标以包清单为准。只有子入口的包必须显式导入相应路径。
 
-仓库级架构规则见 [架构与能力边界](architecture/boundaries.md)；发布流程见 [维护者发布手册](maintenance/releases.md)。
+示例中的 `declare const` 表示调用方需要提供的真实输入，执行前用相同类型的值或已初始化的资源替换。涉及写入、发布或连接外部服务的调用需先确认目标和授权。
+
+| 任务 | 先读 |
+| --- | --- |
+| 判断能否入库、扩展现有包还是新增 Provider | [架构边界与设计决策](architecture/boundaries.md) |
+| 修改代码、补回归或准备交付 | [仓库约定](../AGENTS.md)与[验证手册](maintenance/validation.md) |
+| 排查 Windows 窗口、取消和进程收尾 | [Windows 验收](maintenance/windows-checks.md) |
+| 手动 CI 验收、覆盖率分片或汇总 | [CI 手册](maintenance/ci.md) |
+| 准备可复现的 A/B 任务和核对评测收据 | [评测手册](maintenance/ab-evaluation.md) |
+| 发布本仓库的 npm 包、核验或续验 | [维护者发布手册](maintenance/releases.md) |
+
+新增公开包时，在 `docs/packages/<能力域>/<包目录名>.md` 写明安装、适用环境、公开入口、最小调用、失败语义和限制。能力域 README 直接链接单包页，公共约定留在 Core 页面，Provider 页面说明差异。专题页由相关包链接。

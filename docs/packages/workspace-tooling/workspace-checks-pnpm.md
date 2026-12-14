@@ -2,6 +2,8 @@
 
 把 pnpm workspace Provider 与 Workspace Checks Core 组合成可直接调用的集成 facade 和 CLI。
 
+根入口和 CLI 均在 Node.js 中运行。
+
 ## 什么时候使用
 
 适合 CI 或仓库脚本希望“一条命令检查 pnpm workspace”，而不想自行组装 workspace 读取和 Core 检查的场景。

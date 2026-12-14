@@ -16,18 +16,21 @@ pnpm add @openge/forge-repository-context
 
 - 根入口：runtime-neutral 的 corpus、搜索、关系、预算与 investigation。
 - `/node`：构建、current/frozen 校验、受验证读取与 generation store。
-- `/adapters/typescript`、`/adapters/cpp`：语言提取器；浏览器条件下 Node 子入口不可用。
+- `@openge/forge-repository-context/adapters/typescript`、`@openge/forge-repository-context/adapters/cpp`：语言提取器；浏览器条件下 Node 子入口不可用。
 - CLI：`build`、`check`、`investigate`、`read`。
 
 根入口不引用 `node:*`；Node 专用能力不得从根入口泄漏。
+
 ## CLI 调查与预算
 
+以下命令按仓库根执行。用调用方选定的索引目录替换 `<index>`，首次使用先[构建索引](#构建与-current-校验)。冻结模式的 `<snapshot-root>` 指向经授权的快照存储。
+
 ```sh
-forge-repository-context investigate --root . --index tmp/repository-context \
+forge-repository-context investigate --root . --index "<index>" \
   --query "semantic input package exports" --scope packages/repository-context/src/ \
   --view evidence --max-bytes 4096
 
-forge-repository-context read --root . --index tmp/repository-context \
+forge-repository-context read --root . --index "<index>" \
   --path packages/repository-context/src/node/reader.ts --line-start 1 --line-end 80 \
   --max-bytes 16384
 ```
@@ -38,17 +41,17 @@ forge-repository-context read --root . --index tmp/repository-context \
 
 显式 `--scope` 是硬搜索边界，不会在该 scope 无命中时自动扩大到全 corpus。如果所有显式请求的 scope 在当前 corpus 中都不存在，返回 `status: "insufficient"`、`reason: "REQUESTED_SCOPE_MISSING"`，同时在 `primaryScopeCoverage.missing` 和 diagnostic 中保留缺失 scope；调用方应把它视为这些 scope 的终止性负证据，而不是为了重新确认其存在性继续做全局 fallback。普通 `NO_USEFUL_CANDIDATE` 仍只表示当前查询在有效 scope 内证据不足。
 
-`nextCursor` 表示后续条目；`hasMoreEvidence=true` 是同义提示。调查按当前结果与预算固定使用完整证据规划，或在规划无法覆盖全部证据时使用有界正文裁剪；续页只接受当前策略的游标。游标绑定策略、generation、查询、scope 和预算；策略变化或旧版 v4 游标返回 `CURSOR_MISMATCH`，调用方须重新从第一页获取。
+`nextCursor` 表示后续条目；`hasMoreEvidence=true` 是同义提示。调查按当前结果与预算固定使用完整证据规划，或在规划无法覆盖全部证据时使用有界正文裁剪；续页只接受当前策略的游标。游标绑定策略、generation、查询、scope 和预算；策略变化或不匹配的游标返回 `CURSOR_MISMATCH`，调用方须重新从第一页获取。
 
 `complete=false` 与 `expand` 表示当前条目正文被裁短，`internallyTruncated=true` 在预算容许时给出汇总提示，二者可独立于分页存在。`requestedRange` 在规划响应中表示所选来源范围；`deliveredRange` 是完整交付的行范围，按字节裁短且不能证明整行交付时为 `null`。极紧预算可能省略附加字段，此时 `lineStart/lineEnd` 仍是请求范围，不能将 `complete=false` 的文本当作完整行交付。`expansion` 指向同一来源文件中更大的可读范围；`complete=false` 时按 `expand` 范围使用 `read`。`read` 支持单范围，也支持 `--ranges-json` 的有界批读。预算是输出上限，不要求填满。
 
 ## 构建与 current 校验
 
 ```sh
-forge-repository-context build --root . --index tmp/repository-context \
+forge-repository-context build --root . --index "<index>" \
   --corpus local --scope packages --language typescript --tsconfig tsconfig.json
 
-forge-repository-context check --root . --index tmp/repository-context
+forge-repository-context check --root . --index "<index>"
 ```
 构建只扫描明确 scope，拒绝绝对路径、`..`、符号链接逃逸、秘密文件和常规派生输出。generation 同时绑定源码摘要与 TypeScript 配置闭包，包括 tsconfig/extends、project references、相关 package manifest、workspace/lockfile 以及已解析或缺失模块目标。
 
@@ -65,9 +68,9 @@ SDK 构建接受可选 `signal: AbortSignal`。指针切换前取消或发布失
 frozen 快路径只接受已经由 `@openge/forge-source-snapshot` 发布并授权的不可变 snapshot store；必须同时提供固定的 root、owner 和 snapshot id：
 
 ```sh
-forge-repository-context check --root . --index tmp/repository-context \
-  --snapshot-root tmp/source-snapshots --snapshot-owner local-owner \
-  --snapshot-id snapshot-<sha256>
+forge-repository-context check --root . --index "<index>" \
+  --snapshot-root "<snapshot-root>" --snapshot-owner local-owner \
+  --snapshot-id "snapshot-<sha256>"
 ```
 
 `investigate` 与 `read` 使用同样三项参数。Repository Context 会逐项核对 generation 所依赖的源码和语义输入与 snapshot manifest/正文 hash；普通 mutable 目录、仅声明 frozen 的标志、错误 owner/snapshot、无法证明的缺失语义输入都会失败为 `FROZEN_SOURCE_UNVERIFIED`，不会降级成可信 frozen。
@@ -82,9 +85,12 @@ exact/path/symbol 先于词法；统一 tokenizer 处理 NFKC、camel/Pascal/HTT
 ## SDK 调查
 
 ```ts
-import { createRepositoryInvestigator } from '@openge/forge-repository-context';
+import { createRepositoryInvestigator, type Corpus } from '@openge/forge-repository-context';
 import { createFileReader, readRanges } from '@openge/forge-repository-context/node';
 
+// 使用同一份已构建、已核验的语料和源码根。
+declare const corpus: Corpus;
+declare const rootDir: string;
 const reader = createFileReader({ rootDir, corpusId: corpus.corpusId, generationId: corpus.generationId });
 const investigator = createRepositoryInvestigator({
   corpus,

@@ -1,32 +1,22 @@
-# @openge/forge-release-vercel
-
-发布恢复锚点、workspace 收据和需要保留的 prebuilt 输入使用 `state/forge-vercel-release/`，示例受管槽使用 `state/release-slot/`；过程性临时文件使用 `tmp/`。开始前提交对应 ignore 规则。此次位置切换不自动迁移旧状态，也不查询旧临时根；升级前须用原工具版本在原宿主完成或退役活动运行。原路径和文件身份属于恢复证明，移动活动槽或复制 journal 不能保持该证明。
-
-托管 CI 可以在 `preparePrebuiltRelease` 成功且原进程已关闭后，分别保存候选报告的 `prebuilt` 字段和原始 `.vercel/output`。后续 runner 可在新受管槽调用 `publishPreparedPrebuiltRelease`，通过 `restoreOutput` 恢复该产物，保留文件模式和符号链接。调用方负责从可信的同一工作流运行中选取记录和产物。工具重新校验提交、配置、产物和受保护的远端部署，确认生产仍指向预期前任，再运行验收与切流。原机器上的运行日志不参与迁移，未决的发布效果继续走原有恢复协议。
-
-部署 CLI 的私有配置与缓存独立生成在执行 checkout 的 `tmp/forge-vercel-release/`，命令结束后按目录身份回收；临时根缺失时由标准流程创建。清理该 scratch 不删除 `state/` 中的待验上传输入、发布报告或恢复证据。
-
-原生预构建交付将就绪轮询、生产前任校验和切流校验各自放在一次有界只读观察中。观察期间仍持续采集磁盘预算，且每个请求沿用各自的时限和共用的部署截止时间。创建部署、分配别名和切流前仍重新核对源码、制品、预算和所有权。复核已封存制品时，每次只读取源与上传副本各一次。
-
-受管检查和发布的成功、失败报告均包含 `timing`。各阶段耗时之和等于单调时钟记录的 `elapsedMs`，`finalize` 包括进程确认、收据写入和释放锁。磁盘扫描、制品清单、原生只读观察和状态日志分别记录次数与耗时，各组可能重叠。磁盘扫描次数包含重试和元数据写入前的扫描，`budget.sampleCount` 记录预算监控完成的观察次数。收据记录持久化时已取得的计时，调用返回值还包含余下的收尾耗时。
-
-Linux 受管发布使用一个只读子进程执行同一套磁盘遍历，并在子进程内同步读取文件系统元数据。发布主进程保持原绝对截止时间和重试规则，取消时关闭子进程、拒绝迟到结果并保留需要恢复的槽锁。未完成尝试的诊断使用已收到的最新进度。Windows 继续走异步遍历。CI 的可选 `linux-scan-benchmark` 在同一 Linux runner 和目录树交替比较两种读法并输出全部样本。
-
-Linux 受管命令的启动意图、身份确认和已核验停止各自共用一次新的预算遍历完成同一边界的日志写入和预算准入。日志仍检查文件及锁归属、元数据预留和原子替换暂存文件的峰值占用。只读 Git 批次的初始意图与预算准入也共用一次遍历。周期观察、独立停止回执和真实远端写入前的守卫仍在各自边界执行。
+# `@openge/forge-release-vercel`
 
 这个包提供固定提交的 Git integration 发布，以及显式的预构建制品交付。它依赖 Node.js >=22.14.0 和 Git；默认交付需要已配置的 Vercel Git integration，prebuilt 交付使用既有、未连接 Git 的项目。根入口只导出契约和错误码，浏览器可安全加载；所有 I/O 都从 `./node` 进入，该入口声明 `browser: null`。
 
-内部 Git 命令用单次调用配置让自动维护和垃圾回收保持在前台，仍受命令时限和受管进程归属检查约束，不改写仓库或宿主 Git 设置。命令退出后若仍有其他后代，继续保留未知关闭状态，不能因随后强制清理为空就升级为正常完成。
+```sh
+pnpm add -D @openge/forge-release-vercel
+```
 
-冻结源码复核和已提交配置读取保留 Git 执行失败、命令超时、取消和进程关闭未知的原始结构化错误，继续阻断发布，不把这些观察失败改报为源码变化或配置未提交。仅在 Git 正常退出并确认配置路径不存在时报告配置未提交；实际源码、索引、分支、远端或配置变化仍返回 `SOURCE_CHANGED`。
+| 要完成的任务 | 对应章节 |
+| --- | --- |
+| 确认项目、凭据、配置与命令 | [配置与调用](#配置与调用) · [命令副作用](#各命令的边界) |
+| 从源码提交或已有制品交付 | [受管提交](#受管提交模式) · [预构建](#预构建交付) · [版本入口](#可选的构建前版本入口) |
+| 在程序中调用或接续任务 | [Node API](#node-api) · [完成阶段](#发布后的显式完成阶段) |
+| 判断结果未知时如何处理 | [恢复与归属](#恢复与资源所有权) · [中断封存](#显式中断封存) |
+| 定位失败及耗时 | [命令与观察预算](#命令与观察预算) · [错误码](#错误码) |
 
-受管命令与只读管理检查统一使用最多十秒、且不超过 `commandMs` 的身份观测预算。原有单命令时限同时覆盖观测与执行，不因身份读取而重新计时；身份截止、取消及真实观测失败仍终止命令，不自动重试 Git 或发布。
+发布恢复锚点、workspace 收据和需要保留的 prebuilt 输入使用 `state/forge-vercel-release/`，示例受管槽使用 `state/release-slot/`。开始前提交对应忽略规则。原路径和文件身份属于恢复证明，移动活动槽或复制 journal 不能保持该证明。
 
-受管 runner 启动后，同一单命令期限覆盖 scope 启动、身份绑定及之后的放行前排队、守卫、预算观察、日志持久化和执行。runner 启动前的槽准入、意图持久化和首次预算采样保持原有独立门禁，不计入该命令期限；本次不新增全流程计时边界。期限到达后，即使排队步骤随后完成，也不再尝试放行 argv；有精确停止证明时仍报告原始 `COMMAND_TIMEOUT`，不把迟到授权包装为 `JOURNAL_FAILED`。真实日志错误和未证明的关闭仍失败，已有超时配置与所有门禁不变。
-
-受管超时报告的 `error.details.preparation` 提供固定大小的阶段诊断：`authorization` 区分尚未请求、已请求和已收到放行确认；已请求不证明目标脚本已执行。`phaseAtTermination`、`terminationAfterMs` 记录终止请求发生的阶段与墙钟，`elapsedMs` 截止授权确认，或未确认时截止 runner 关闭结果与排队准备工作均已结算，因此可能包含 OS 关闭等待。`scopeReadyQueueMs`、`guardMs`、`journalMs`、`budgetMs`、`authorizationMs` 分别记录相应区间；`budgetQueueMs` 与 `budgetScanMs` 只细分显式放行前预算观察的排队和扫描。队列与日志区间可能重叠，日志还包含自身安全检查和扫描，不能把这些数值直接相加为总耗时。诊断不采集 argv、环境、路径或逐事件日志，也不复用任何安全观察。
-
-Windows 执行要求 Windows x64 和已安装的 Koffi 预编译能力。启动身份观测与终止前复核显式共用 Win32 原生 reader，不回退到 PowerShell 身份查询。workspace 首条命令在原预算内完成有界原生能力预检，预检耗时扣除后才将剩余额度交给命令；能力缺失或失败时不启动该命令。后续命令仍各自新鲜读取目标身份。POSIX 路径和受管 Job/subreaper 的关闭证明门禁不变；未知关闭仍失败，不因强制清空而转为正常完成。
+部署 CLI 的私有配置与缓存独立生成在执行 checkout 的 `tmp/forge-vercel-release/`，命令结束后按目录身份回收；临时根缺失时由标准流程创建。清理该 scratch 不删除 `state/` 中的待验上传输入、发布报告或恢复证据。
 
 ## 配置与调用
 
@@ -75,6 +65,8 @@ status/verify 选择最近 publish 收据，后来源 HEAD、配置或 check 不
 原工作区模式使用 `"source": {"mode":"workspace"}`，保留包含 untracked 的严格 clean 规则。已有 managed 锚点不能静默改槽、改配置绑定，或切回 workspace 执行检查/发布；先按实际收据、锁及引用完成显式维护，无自动迁移或清场。
 
 ## 预构建交付
+
+托管 CI 可以在 `preparePrebuiltRelease` 成功且原进程已关闭后，分别保存候选报告的 `prebuilt` 字段和原始 `.vercel/output`。后续 runner 可在新受管槽调用 `publishPreparedPrebuiltRelease`，通过 `restoreOutput` 恢复该产物，保留文件模式和符号链接。调用方负责从可信的同一工作流运行中选取记录和产物。工具重新校验提交、配置、产物和受保护的远端部署，确认生产仍指向预期前任，再运行验收与切流。原机器上的运行日志不参与迁移，未决的发布效果继续走原有恢复协议。
 
 在 schema 2 配置中显式增加 `delivery: { mode: "prebuilt", maxFiles: 10000, maxBytes: 268435456, concurrencyControl: { mode: "external-serialization", scope: "production-project" }, admission: [...] }`，来源必须为 `managed-commit`。admission 使用普通 ReleaseCheck 结构且至少一项，由消费者校验账号套餐、剩余额度及制品内容。未声明 delivery 时，旧配置规范化结果、摘要和 Git 发布语义保持不变。每仓可继续使用 `pnpm release` 映射到原公开 CLI 的 publish。
 
@@ -137,13 +129,9 @@ check 校验冻结输入并运行检查，不推远程、不查询 Vercel；受�
 ```ts
 import { runRelease, validateReleaseConfig } from '@openge/forge-release-vercel/node';
 
-const report = await runRelease({
-  command: 'verify',
-  cwd: repositoryRoot,
-  config: validateReleaseConfig(configurationValue),
-  sha: candidateSha,
-  signal: abortController.signal,
-});
+export function verify(cwd: string, configuration: unknown, sha: string, signal: AbortSignal) {
+  return runRelease({ command: 'verify', cwd, config: validateReleaseConfig(configuration), sha, signal });
+}
 ```
 
 runRelease 支持 command、cwd、configPath、workspace 专用 config 对象、sha、signal、transport、onLoginOutput。`retire` 和带 `discardCheckout: true` 的 `recover` 接收 `runId`。managed 必须用已提交文件。transport 替换 API/buildInfo 及可选的 prebuilt promote 外部边界，必须响应取消、关闭自有资源，且不得重试提升写入。onLoginOutput 显示脱敏认证指引。公开签名不携带第三方实现类型。
@@ -233,6 +221,28 @@ managed prebuilt 可声明 `completion: { idempotent: true, jobs: [...] }`，沿
 续验只消费同 run、slot、source 和 anchor 绑定且具备明确停止证据的 final 封存记录。原 UNKNOWN 和业务结果继续按原记录解释。未 final、错误绑定或缺失停止证据均拒绝。发布收据缺失时，沿原始封存意图选择失败描述。
 
 若协调器在发布收据提交前退出，只允许从anchor绑定、已封存且证明停止的原意图续验；报告保留 `recovery.reportExists: false`，不补造成功收据。输入、配置、metadata或历史变化继续阻断。新checkout的正常开发/发布不依赖历史临时文件；旧中断事务的恢复仍需要其原始本地证据，不能靠删槽、换目录或当前manifest猜成功。
+
+## 命令与观察预算
+
+内部 Git 命令用单次调用配置让自动维护和垃圾回收保持在前台，仍受命令时限和受管进程归属检查约束，不改写仓库或宿主 Git 设置。命令退出后若仍有其他后代，继续保留未知关闭状态，不能因随后强制清理为空就升级为正常完成。
+
+冻结源码复核和已提交配置读取保留 Git 执行失败、命令超时、取消和进程关闭未知的原始结构化错误，继续阻断发布，不把这些观察失败改报为源码变化或配置未提交。仅在 Git 正常退出并确认配置路径不存在时报告配置未提交；实际源码、索引、分支、远端或配置变化仍返回 `SOURCE_CHANGED`。
+
+受管命令与只读管理检查统一使用最多十秒、且不超过 `commandMs` 的身份观测预算。原有单命令时限同时覆盖观测与执行，不因身份读取而重新计时；身份截止、取消及真实观测失败仍终止命令，不自动重试 Git 或发布。
+
+受管 runner 启动后，同一单命令期限覆盖 scope 启动、身份绑定及之后的放行前排队、守卫、预算观察、日志持久化和执行。runner 启动前的槽准入、意图持久化和首次预算采样保持原有独立门禁，不计入该命令期限。期限到达后，即使排队步骤随后完成，也不再尝试放行 argv；有精确停止证明时仍报告原始 `COMMAND_TIMEOUT`，不把迟到授权包装为 `JOURNAL_FAILED`。真实日志错误和未证明的关闭仍失败，已有超时配置与所有门禁不变。
+
+受管超时报告的 `error.details.preparation` 提供固定大小的阶段诊断：`authorization` 区分尚未请求、已请求和已收到放行确认；已请求不证明目标脚本已执行。`phaseAtTermination`、`terminationAfterMs` 记录终止请求发生的阶段与墙钟，`elapsedMs` 截止授权确认，或未确认时截止 runner 关闭结果与排队准备工作均已结算，因此可能包含 OS 关闭等待。`scopeReadyQueueMs`、`guardMs`、`journalMs`、`budgetMs`、`authorizationMs` 分别记录相应区间；`budgetQueueMs` 与 `budgetScanMs` 只细分显式放行前预算观察的排队和扫描。队列与日志区间可能重叠，日志还包含自身安全检查和扫描，不能把这些数值直接相加为总耗时。诊断不采集 argv、环境、路径或逐事件日志，也不复用任何安全观察。
+
+Windows 执行要求 Windows x64 和已安装的 Koffi 预编译能力。启动身份观测与终止前复核显式共用 Win32 原生 reader，不回退到 PowerShell 身份查询。workspace 首条命令在原预算内完成有界原生能力预检，预检耗时扣除后才将剩余额度交给命令；能力缺失或失败时不启动该命令。后续命令仍各自新鲜读取目标身份。POSIX 路径和受管 Job/subreaper 的关闭证明门禁不变；未知关闭仍失败，不因强制清空而转为正常完成。
+
+原生预构建交付将就绪轮询、生产前任校验和切流校验各自放在一次有界只读观察中。观察期间仍持续采集磁盘预算，且每个请求沿用各自的时限和共用的部署截止时间。创建部署、分配别名和切流前仍重新核对源码、制品、预算和所有权。复核已封存制品时，每次只读取源与上传副本各一次。
+
+受管检查和发布的成功、失败报告均包含 `timing`。各阶段耗时之和等于单调时钟记录的 `elapsedMs`，`finalize` 包括进程确认、收据写入和释放锁。磁盘扫描、制品清单、原生只读观察和状态日志分别记录次数与耗时，各组可能重叠。磁盘扫描次数包含重试和元数据写入前的扫描，`budget.sampleCount` 记录预算监控完成的观察次数。收据记录持久化时已取得的计时，调用返回值还包含余下的收尾耗时。
+
+Linux 受管发布使用一个只读子进程执行同一套磁盘遍历，并在子进程内同步读取文件系统元数据。发布主进程保持原绝对截止时间和重试规则，取消时关闭子进程、拒绝迟到结果并保留需要恢复的槽锁。未完成尝试的诊断使用已收到的最新进度。Windows 继续走异步遍历。CI 的可选 `linux-scan-benchmark` 在同一 Linux runner 和目录树交替比较两种读法并输出全部样本。
+
+Linux 受管命令的启动意图、身份确认和已核验停止各自共用一次新的预算遍历完成同一边界的日志写入和预算准入。日志仍检查文件及锁归属、元数据预留和原子替换暂存文件的峰值占用。只读 Git 批次的初始意图与预算准入也共用一次遍历。周期观察、独立停止回执和真实远端写入前的守卫仍在各自边界执行。
 
 ## 错误码
 

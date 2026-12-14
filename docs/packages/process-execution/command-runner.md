@@ -33,8 +33,10 @@ pnpm add @openge/forge-command-runner @openge/forge-process-control
 
 ```ts
 import process from 'node:process';
-import { createNodeCommandRunner } from '@openge/forge-command-runner/node';
+import { createNodeCommandRunner, type NodeCommandRunnerOptions } from '@openge/forge-command-runner/node';
 
+// 调用方显式传入 Windows Provider。
+declare const processControl: NodeCommandRunnerOptions['processControl'];
 const runner = createNodeCommandRunner({
   platform: 'win32',
   processControl,

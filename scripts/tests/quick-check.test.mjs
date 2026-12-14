@@ -31,8 +31,13 @@ test('quick 真实文件编排只构建影响包、显式报告 NOT RUN，收据
   const root = await mkdtemp(resolve(base, 'quick-flow-')); t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(resolve(root, 'scripts/tests'), { recursive: true });
   await writeFile(resolve(root, 'scripts/tests/quick-fixture.test.mjs'), '');
+  const domain = resolve(root, 'docs/packages/example');
+  await mkdir(domain, { recursive: true });
+  await writeFile(resolve(root, 'docs/README.md'), '[Example](packages/example/README.md)');
+  await writeFile(resolve(domain, 'README.md'), '[Leaf](leaf.md) [Other](other.md)');
   const values = [];
   for (const name of ['leaf', 'other']) {
+    await writeFile(resolve(domain, name + '.md'), '# ' + name);
     const packageRoot = resolve(root, 'packages', name);
     await mkdir(resolve(packageRoot, 'tests'), { recursive: true }); await mkdir(resolve(packageRoot, 'dist'));
     await writeFile(resolve(packageRoot, 'tests/unit.test.mjs'), ''); await writeFile(resolve(packageRoot, 'dist/index.js'), name);
@@ -51,7 +56,10 @@ test('quick 真实文件编排只构建影响包、显式报告 NOT RUN，收据
       calls.push(args.join(' '));
       if (args.at(-1) === 'build') { await mkdir(resolve(values[0].packageRoot, 'dist')); await writeFile(resolve(values[0].packageRoot, 'dist/index.js'), 'rebuilt'); }
     },
-    createContext: async options => { assert.equal(options.workers, 1); return { finalize: async () => { finalized++; } }; },
+    createContext: async options => {
+      assert.equal(options.workers, 1);
+      return { cancel: async error => { calls.push(error); }, finalize: async () => { finalized++; } };
+    },
     scripts: async (_context, options) => { assert.deepEqual(options.files, ['scripts/tests/quick-fixture.test.mjs']); calls.push('scripts'); },
     tests: async options => { assert.deepEqual(options.packages.map(value => value.name), ['leaf']); calls.push('tests'); },
   };
@@ -71,6 +79,11 @@ test('quick 真实文件编排只构建影响包、显式报告 NOT RUN，收据
     createContext: async () => ({ finalize: async () => { controller.abort(reason); } }),
   }), error => error === reason);
   assert.equal(await readFile(path, 'utf8'), receipt);
+  // 即使只选中 leaf，未选中包的文档也必须可达。
+  await writeFile(resolve(domain, 'README.md'), '[Leaf](leaf.md)');
+  await assert.rejects(runQuickCheck(options), error => error === calls.at(-1) && /README\.md.*other\.md/u.test(error.message));
+  assert.equal(await readFile(path, 'utf8'), receipt);
+  await writeFile(resolve(domain, 'README.md'), '[Leaf](leaf.md) [Other](other.md)');
   await writeFile(resolve(values[0].packageRoot, 'test-process-scope.mjs'), 'export {};\n');
   const beforeSupervisor = calls.length;
   await assert.rejects(runQuickCheck(options), error => error.code === 'FULL_CHECK_REQUIRED'

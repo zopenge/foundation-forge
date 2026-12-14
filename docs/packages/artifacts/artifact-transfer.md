@@ -2,13 +2,21 @@
 
 按实际收到的字节执行流式 SHA-256 校验、共享容量限制和目标提交。根入口和 HTTP Range 来源 `/http` 可以在浏览器、Worker 与 Node 中使用。显式的 `/node` 入口可从本地普通文件分块读取，或把已验证字节封存为一个命名暂存文件。
 
+```sh
+pnpm add @openge/forge-artifact-transfer
+```
+
 ## 传输与读回
 
 ```ts
 import {
+  type ArtifactStreamSource, type ArtifactStreamSink, type ArtifactVerificationOptions,
   createArtifactTransferSession, transferArtifactStream, verifyArtifactStream,
 } from '@openge/forge-artifact-transfer';
 
+declare const source: ArtifactStreamSource, readBackSource: ArtifactStreamSource;
+declare const sink: ArtifactStreamSink, signal: AbortSignal;
+declare const expected: ArtifactVerificationOptions['expected'];
 const session = createArtifactTransferSession({
   maxFiles: 16, maxConcurrentFiles: 2, maxChunkBytes: 64 * 1024,
   maxFileBytes: 64 * 1024 ** 2, maxTotalBytes: 128 * 1024 ** 2,
@@ -50,8 +58,14 @@ node --max-old-space-size=80 --max-semi-space-size=4 packages/artifact-transfer/
 调用方提供已知长度、分片大小、请求并发上限和分片缓冲上限。下例中 `expected` 是可信的整文件 `{ byteLength, sha256 }`，`segmentSha256` 按同样的分片大小提前计算。
 
 ```ts
+import { transferArtifactStream, type ArtifactStreamSink, type ArtifactVerificationOptions }
+  from '@openge/forge-artifact-transfer';
 import { createHttpRangeArtifactSource } from '@openge/forge-artifact-transfer/http';
 
+declare const session: ArtifactVerificationOptions['session'];
+declare const expected: ArtifactVerificationOptions['expected'];
+declare const segmentSha256: readonly string[], url: URL, signal: AbortSignal;
+declare const sink: ArtifactStreamSink;
 const source = createHttpRangeArtifactSource({
   byteLength: expected.byteLength,
   segmentBytes: 1024 * 1024,
@@ -74,10 +88,16 @@ await transferArtifactStream({ session, source, sink, expected, signal });
 
 ## 显式 Node 文件适配
 
+下例还需安装 `@openge/forge-generated-artifacts`，文件系统实现的运行条件见[生成物发布](generated-artifacts.md)。
+
 ```ts
+import { transferArtifactStream, type ArtifactVerificationOptions } from '@openge/forge-artifact-transfer';
 import { createNodeArtifactSource, createNodeArtifactStagingSink } from '@openge/forge-artifact-transfer/node';
 import { createLinuxDurableArtifactFilesystem } from '@openge/forge-generated-artifacts/node';
 
+declare const session: ArtifactVerificationOptions['session'];
+declare const expected: ArtifactVerificationOptions['expected'];
+declare const rootDirectory: string;
 const filesystem = await createLinuxDurableArtifactFilesystem();
 const source = createNodeArtifactSource({ rootDirectory, path: 'incoming/source', chunkBytes: 65536 });
 const sink = createNodeArtifactStagingSink({ filesystem, rootDirectory, path: 'staged/item', mode: 'exclusive' });

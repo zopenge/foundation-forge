@@ -2,6 +2,8 @@
 
 不依赖文件系统或包管理器的确定性 workspace package dependency graph Core。
 
+根入口可在 Node.js 和浏览器中使用。
+
 ## 什么时候使用
 
 适合已经拿到 package 元数据，希望统一做依赖图构建、环检测、可达性分析或 dependency-first 排序的工具链。
