@@ -15,10 +15,10 @@ test('tokenizes camelCase acronyms separators unicode and short identifiers dete
   expect(queryTokens('id 超时重试')).toEqual(expect.arrayContaining(['id', '超时', '重试']));
 });
 
-test('extracts the exact child scope used by the run014 smoke-07 query', () => {
-  expect(queryPathScopes('packages/ai-forge-core/src/infra/worker-pool export class interface type',
+test('extracts the full nested package path from a query with trailing terms', () => {
+  expect(queryPathScopes('packages/task-queue/src/infra/worker-pool export class interface type',
     new Set(['packages']))).toEqual([
-    'packages/ai-forge-core/src/infra/worker-pool',
+    'packages/task-queue/src/infra/worker-pool',
   ]);
 });
 

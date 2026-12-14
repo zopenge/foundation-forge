@@ -1,0 +1,7 @@
+name: Set up pnpm for Windows CI
+description: Install the repository's pinned pnpm directly in the hosted job's temporary directory
+runs:
+  using: composite
+  steps:
+    - shell: cmd
+      run: node scripts/setup-windows-ci-pnpm.mjs

@@ -11,6 +11,14 @@ const unsupported = () => new Error('WORKSPACE_UNIFIED_CONFIG_UNSUPPORTED');
 const inside = (root, path) => { const child = relative(root, path); return child && !child.startsWith('..') && !isAbsolute(child); };
 const allowedTest = new Set(['pool', 'maxWorkers', 'fileParallelism', 'bail', 'setupFiles', 'reporters', 'outputFile', 'coverage', 'testTimeout', 'hookTimeout', 'environment']);
 
+function reportWindowsCoverageError(error) {
+  const { type, code, VITEST_TEST_PATH: file, VITEST_TEST_NAME: test, stack } = error;
+  const frames = typeof stack === 'string'
+    ? stack.split('\n').filter(line => /^\s+at /u.test(line)).slice(0, 8).map(line => line.trim().slice(0, 400)) : [];
+  // Vitest 仍按原规则判失败；只记录用例与有界栈，不回显异常附带的输入。
+  process.stderr.write(`WINDOWS_COVERAGE_UNHANDLED ${JSON.stringify({ type, code: typeof code === 'string' ? code : undefined, file, test, frames })}\n`);
+}
+
 /** 单项目复用转换图；只接受能逐项保持语义的包配置，不作隐式回退。 */
 export async function createUnifiedVitestBudgetConfig({ packages, repositoryRoot, jobRoot, workers,
   configEnv, env = process.env, platform = process.platform, load = createVitestBudgetConfig }) {
@@ -43,23 +51,34 @@ export async function createUnifiedVitestBudgetConfig({ packages, repositoryRoot
   const shardMode = env.FORGE_CHECK_COVERAGE_SHARD === '1';
   const fullOrder = env.FORGE_CHECK_COVERAGE_FULL_ORDER === '1';
   const sequencer = shardMode || fullOrder ? (await import('./vitest-shard-sequencer.mjs')).default : undefined;
-  const weights = Object.fromEntries(packages.flatMap(value => Object.entries(value.verification?.coverageShardWeights ?? {})
-    .map(([path, weight]) => [resolve(value.packageRoot, path), weight])));
+  const windowsShard = shardMode && platform === 'win32';
+  const extraWork = windowsShard && env.FORGE_CHECK_COVERAGE_EXTRA_WORK !== undefined
+    ? JSON.parse(env.FORGE_CHECK_COVERAGE_EXTRA_WORK) : undefined;
+  const weights = Object.fromEntries(packages.flatMap(({ packageRoot, verification }) => Object.entries({
+    ...verification?.coverageShardWeights,
+    ...(windowsShard ? verification?.windowsCoverageShardWeights : undefined),
+  }).map(([path, weight]) => [resolve(packageRoot, path), weight])));
+  // 合并按 blob 的项目名归集，因此单 worker 的 CI 汇总也加载相同的项目布局。
+  const serialProject = platform === 'win32' && (workers > 1 || shardMode) && serialFiles.length ? 'windows-serial' : undefined;
   const provide = { forgePackageSettings: settings, ...(shardMode || fullOrder ? { forgeCoverageShardWeights: weights } : {}),
+    ...(windowsShard && workers > 1 ? { forgeCoverageShardOrder: true,
+      forgeCoverageExclusiveProject: serialProject, forgeCoverageSerialWeightFactor: Math.min(workers, 3) } : {}),
+    ...(extraWork ? { forgeCoverageShardExtraWork: extraWork } : {}),
     ...(fullOrder ? { forgeCoverageFullOrder: true } : {}) };
-  const shared = { pool: createHiddenVitestPool({ workers }), isolate: true, bail: 1, provide,
+  const shared = { pool: createHiddenVitestPool({ workers, exclusiveProject: serialProject }), isolate: true, bail: 1, provide,
     setupFiles: [fileURLToPath(new URL('./vitest-package-setup.mjs', import.meta.url))] };
   const parallel = { ...shared, include, maxWorkers: workers, fileParallelism: workers > 1 };
   // 同一个覆盖率进程先排空普通文件，再用一个 worker 运行依赖原生 Windows 进程的场景。
-  const projects = platform === 'win32' && workers > 1 && !shardMode && serialFiles.length
+  const projects = serialProject
     ? [{ root: repositoryRoot, cacheDir: resolve(jobRoot, 'cache', 'parallel'), test: { ...parallel, name: 'workspace',
         exclude: [...defaultExclude, ...serialFiles], sequence: { groupOrder: 0 } } },
-      { root: repositoryRoot, cacheDir: resolve(jobRoot, 'cache', 'windows-serial'), test: { ...shared, name: 'windows-serial',
+      { root: repositoryRoot, cacheDir: resolve(jobRoot, 'cache', serialProject), test: { ...shared, name: serialProject,
         include: serialFiles, maxWorkers: 1, fileParallelism: false, sequence: { groupOrder: 1 } } }]
     : undefined;
   return { root: repositoryRoot, cacheDir: resolve(jobRoot, 'cache'), test: {
     ...parallel, ...(projects ? { projects } : {}),
     ...(sequencer ? { sequence: { sequencer } } : {}),
+    ...(windowsShard ? { onUnhandledError: reportWindowsCoverageError } : {}),
     reporters: ['default', 'json'], outputFile: { json: resolve(jobRoot, 'results.json') },
     coverage: { provider: 'v8', reporter: ['json'], reportsDirectory: resolve(jobRoot, 'coverage'), include: coverageInclude },
   } };

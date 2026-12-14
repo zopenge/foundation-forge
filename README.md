@@ -16,14 +16,14 @@ Provider-neutral TypeScript foundation libraries for reusable cross-platform cap
 | Area | What it provides | Documentation |
 | --- | --- | --- |
 | Networking | Explicit Node HTTP(S) transport, Peer Network contracts, libp2p and WebSocket providers | [网络能力](docs/packages/networking/README.md) |
-| Wallet authentication | Portable wallet challenges, EVM signature verification, and explicit browser connectors | [钱包认证](docs/packages/wallet-authentication.md) |
-| Payment verification | Portable payment evidence and explicit EVM native-asset transfer verification | [支付凭证核验](docs/packages/payment-verification.md) |
-| Data formats | Deterministic JSON, bounded byte streams, and incremental text protocols | [数据格式与流式协议](docs/packages/data-formats/README.md) |
-| Artifacts | Path safety, integrity, archives, generated files, and configuration bundles | [制品与文件安全](docs/packages/artifacts/README.md) |
+| Wallet authentication | Portable wallet challenges, EVM signature verification, and explicit browser connectors | [钱包认证](docs/packages/wallet-authentication/README.md) |
+| Payment verification | Portable payment evidence and explicit EVM native-asset transfer verification | [支付凭证核验](docs/packages/payment-verification/README.md) |
+| Data formats | Unique-key JSON parsing, deterministic serialization, bounded byte streams, and incremental text protocols | [数据格式与流式协议](docs/packages/data-formats/README.md) |
+| Artifacts | Path safety, file snapshots, integrity, HTTP range transfers, archives, generated files, and configuration bundles | [制品与文件安全](docs/packages/artifacts/README.md) |
 | Repository tooling | Git file discovery, repository context planning, text integrity, and deterministic source snapshots | [仓库工具](docs/packages/repository-tooling/README.md) |
 | Workspace tooling | Neutral dependency graphs, pnpm discovery, checks, and CLI integration | [Workspace 工具](docs/packages/workspace-tooling/README.md) |
 | Process execution | Process-control contracts/providers and bounded asynchronous command execution | [进程与命令执行](docs/packages/process-execution/README.md) |
-| Release tooling | Explicit Git integration releases and Vercel production verification | [Git 发布与生产复核](docs/packages/release-tooling/README.md) |
+| Release tooling | Read-only npm registry and tarball checks, Git integration releases, and Vercel production verification | [发布工具与生产复核](docs/packages/release-tooling/README.md) |
 
 Install only the packages required by your application. Exact package names, public entrypoints, examples, and limitations are documented once in the linked package pages rather than duplicated here.
 

@@ -28,18 +28,24 @@ const runPnpmScript = (name, { signal } = {}) => new Promise((resolvePromise, re
 
 export const runFullCheck = async ({ run = runPnpmScript, verify = verifyLocalPackages,
   createContext = createTestRunContext, scriptTests = runScriptTestSuite, coverage = runWorkspaceCoverage,
-  signal, label = 'check:full', platform = process.platform } = {}) => {
+  signal, label = 'check:full', platform = process.platform, overlapConsumerStaticChecks = false, consumerSmokePartition,
+  checkTypes = true } = {}) => {
+  if (consumerSmokePartition !== undefined && (consumerSmokePartition !== 'prioritized' || coverage !== false || scriptTests !== false)) {
+    throw new Error('FULL_CHECK_CONSUMER_PARTITION');
+  }
+  if (!checkTypes && consumerSmokePartition !== 'prioritized') throw new Error('FULL_CHECK_TYPECHECK_REQUIRED');
   const started = performance.now();
   let testRun, workspace;
   const failures = [], background = [], cancellation = new globalThis.AbortController();
   const lateLint = testWorkerLimit() >= 4;
+  const lintWithConsumers = overlapConsumerStaticChecks && !lateLint;
   const overlapConsumers = testWorkerLimit() === 8 && coverage !== false;
   const waitForConsumerInstall = coverage !== false && (platform === 'win32' || overlapConsumers);
   const activeSignal = signal ? globalThis.AbortSignal.any([signal, cancellation.signal]) : cancellation.signal;
   const consumerReadiness = Promise.withResolvers();
   // 安装失败或取消也会拒绝门闩；未启用coverage时仍接收该拒绝。
   void consumerReadiness.promise.catch(() => {});
-  let stopping, pipelined = false, consumerReady = false, scriptCompletion = Promise.resolve();
+  let stopping, pipelined = false, consumerReady = false, consumerStaticChecks, scriptCompletion = Promise.resolve();
   const fail = error => {
     // 内部取消的派生拒绝已由首错记录；undefined首错也不能被默认AbortError替换。
     if (cancellation.signal.aborted && error === cancellation.signal.reason) return;
@@ -53,7 +59,11 @@ export const runFullCheck = async ({ run = runPnpmScript, verify = verifyLocalPa
       });
     }
   };
-  const start = task => { background.push(Promise.resolve().then(task).catch(fail)); };
+  const start = task => {
+    const completion = Promise.resolve().then(task).catch(fail);
+    background.push(completion);
+    return completion;
+  };
   const onBeforeCleanup = async (error, hasFailure = error !== undefined) => {
     // 主体首败先触发取消，避免清理门闩等到整套覆盖率自然结束。
     if (hasFailure) fail(error);
@@ -72,18 +82,24 @@ export const runFullCheck = async ({ run = runPnpmScript, verify = verifyLocalPa
       process.stdout.write(`${label} ${name}: ${((performance.now() - start) / 1_000).toFixed(2)}s\n`);
     });
   };
+  const runLint = () => timed('lint', () => run('lint', { signal: activeSignal }));
+  const runBuiltStaticChecks = async () => {
+    if (checkTypes) await timed('typecheck:built', () => run('typecheck:built', { signal: activeSignal }));
+    await timed('packages:check-cycles:built', () => run('packages:check-cycles:built', { signal: activeSignal }));
+  };
+  const runConsumerStaticChecks = async () => {
+    if (lintWithConsumers) await runLint();
+    await runBuiltStaticChecks();
+  };
+  const runScripts = () => scriptTests === false ? Promise.resolve() : timed('test:scripts', () => scriptTests(testRun));
   let built = false;
   const startBuiltChecks = () => {
-    const scripts = pipelined ? timed('test:scripts', () => scriptTests(testRun)) : Promise.resolve();
+    const scripts = pipelined ? runScripts() : Promise.resolve();
     scriptCompletion = scripts;
-    if (lateLint) start(async () => { await scripts; await timed('lint', () => run('lint', { signal: activeSignal })); });
+    if (lateLint) start(async () => { await scripts; await runLint(); });
     if (pipelined) {
       // build之后产物只读；先避开脚本与tsc的争用，再并行静态检查和coverage。
-      start(async () => {
-        await scripts;
-        await timed('typecheck:built', () => run('typecheck:built', { signal: activeSignal }));
-        await timed('packages:check-cycles:built', () => run('packages:check-cycles:built', { signal: activeSignal }));
-      });
+      start(async () => { await scripts; await runBuiltStaticChecks(); });
       if (coverage !== false && !overlapConsumers) start(async () => {
         await scripts;
         // pnpm安装会大量写文件；避免与仍受原短时限约束的真实文件系统回归重叠。
@@ -110,6 +126,8 @@ export const runFullCheck = async ({ run = runPnpmScript, verify = verifyLocalPa
     if (consumerReady) throw new Error('CONSUMER_READY_DUPLICATE');
     consumerReady = true;
     consumerReadiness.resolve();
+    // CI 的消费者安装和工作区构建均已完成。静态检查只读产物，原生脚本测试继续等消费者和静态检查结束。
+    if (overlapConsumerStaticChecks && !pipelined) consumerStaticChecks = start(runConsumerStaticChecks);
     // Windows 安装会占用本地文件系统。安装结束后才开始受短时限约束的原生脚本测试。
     if (pipelined && waitForConsumerInstall) startBuiltChecks();
     if (!overlapConsumers) return;
@@ -120,19 +138,18 @@ export const runFullCheck = async ({ run = runPnpmScript, verify = verifyLocalPa
     });
   };
   try {
-    if (!lateLint) await timed('lint', () => run('lint', { signal: activeSignal }));
+    if (!lateLint && !lintWithConsumers) await runLint();
     await timed('pack:check', () => verify({
       repositoryRoot,
       verificationRoot: resolve(repositoryRoot, 'tmp', 'package-verification'),
       tarballCacheRoot: resolve(repositoryRoot, 'tmp', 'check-cache', 'packs'),
-      onBuilt, onConsumerReady, onBeforeCleanup, serialConsumerChecks: overlapConsumers, signal: activeSignal,
+      onBuilt, onConsumerReady, onBeforeCleanup, serialConsumerChecks: overlapConsumers, consumerSmokePartition, signal: activeSignal,
     }));
     if (!built) throw new Error('package build did not complete');
     if (pipelined && coverage !== false && !consumerReady) throw new Error('CONSUMER_READY_REQUIRED');
     if (!pipelined) {
-      await timed('typecheck:built', () => run('typecheck:built', { signal: activeSignal }));
-      await timed('packages:check-cycles:built', () => run('packages:check-cycles:built', { signal: activeSignal }));
-      await timed('test:scripts', () => scriptTests(testRun));
+      await (consumerStaticChecks ?? runConsumerStaticChecks());
+      await runScripts();
       if (coverage !== false) await timed('test:coverage', () => coverage({ packages: workspace.packages, context: testRun }));
     }
   } catch (error) {

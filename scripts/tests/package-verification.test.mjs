@@ -77,16 +77,35 @@ test('packages without a lower explicit cap can use the approved shared worker t
   assert.equal((await loadPackageVerification(value)).coverageWorkers, 8);
 });
 
+test('consumer smoke priority is optional and requires an existing smoke', async context => {
+  const value = await createPackage(context, { files: { 'package-consumer/verify.mjs': 'export {};\n' } });
+  const path = join(value.packageRoot, 'package.verify.json');
+  await writeFile(path, JSON.stringify({ browserExports: ['.'], consumerSmokePriority: 1 }));
+  assert.equal((await loadPackageVerification(value)).consumerSmokePriority, 1);
+  for (const priority of [0, -1, 0.5, '1', null]) {
+    await writeFile(path, JSON.stringify({ browserExports: ['.'], consumerSmokePriority: priority }));
+    await assert.rejects(loadPackageVerification(value), /consumerSmokePriority/u);
+  }
+  await rm(join(value.packageRoot, 'package-consumer', 'verify.mjs'));
+  await writeFile(path, JSON.stringify({ browserExports: ['.'], consumerSmokePriority: 1 }));
+  await assert.rejects(loadPackageVerification(value), /consumerSmokePriority/u);
+});
+
 test('coverage shard weights are package-owned hints with existing bounded test-file paths', async context => {
   const value = await createPackage(context, { files: { 'tests/slow.test.ts': 'export {};\n' } });
   const path = join(value.packageRoot, 'package.verify.json');
   const coverageShardWeights = { 'tests/slow.test.ts': 900 };
-  await writeFile(path, JSON.stringify({ browserExports: ['.'], coverageShardWeights }));
-  assert.deepEqual((await loadPackageVerification(value)).coverageShardWeights, coverageShardWeights);
-  for (const hints of [[], { '../outside.test.ts': 1 }, { 'tests/missing.test.ts': 1 },
-    { 'tests/slow.test.ts': 0 }, { 'tests/slow.test.ts': -1 }, { 'tests/slow.test.ts': '1' }]) {
-    await writeFile(path, JSON.stringify({ browserExports: ['.'], coverageShardWeights: hints }));
-    await assert.rejects(loadPackageVerification(value), /coverageShardWeights/u);
+  const windowsCoverageShardWeights = { 'tests/slow.test.ts': 700 };
+  await writeFile(path, JSON.stringify({ browserExports: ['.'], coverageShardWeights, windowsCoverageShardWeights }));
+  const verification = await loadPackageVerification(value);
+  assert.deepEqual(verification.coverageShardWeights, coverageShardWeights);
+  assert.deepEqual(verification.windowsCoverageShardWeights, windowsCoverageShardWeights);
+  for (const weightField of ['coverageShardWeights', 'windowsCoverageShardWeights']) {
+    for (const hints of [[], { '../outside.test.ts': 1 }, { 'tests/missing.test.ts': 1 },
+      { 'tests/slow.test.ts': 0 }, { 'tests/slow.test.ts': -1 }, { 'tests/slow.test.ts': '1' }]) {
+      await writeFile(path, JSON.stringify({ browserExports: ['.'], [weightField]: hints }));
+      await assert.rejects(loadPackageVerification(value), new RegExp(weightField, 'u'));
+    }
   }
 });
 
@@ -421,6 +440,93 @@ test('serial consumer import failures preserve their exact cause and never start
     }), error => error === failure);
     assert.equal(smokeStarted, false);
   }
+});
+
+test('four-slot consumers queue the prioritized smoke before ordinary smokes', async (context) => {
+  await mkdir(resolve('tmp', 'tests'), { recursive: true });
+  const root = await mkdtemp(resolve('tmp', 'tests', 'smoke-priority-'));
+  context.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(join(root, '.npmrc'), '');
+  await writeFile(join(root, 'pnpm-workspace.yaml'), 'packages: []\n');
+  const packages = [];
+  for (const name of ['one', 'two', 'three', 'four', 'priority']) {
+    const packageRoot = join(root, name), directory = join(packageRoot, 'package-consumer');
+    const consumerScript = join(directory, 'verify.mjs');
+    await mkdir(directory, { recursive: true });
+    await writeFile(consumerScript, name);
+    packages.push({ name: `@example/${name}`, version: '1.0.0', packageRoot, bins: [], exports: [],
+      workspaceDependencies: [], verification: { consumerScript, ...(name === 'priority' ? { consumerSmokePriority: 1 } : {}) } });
+  }
+  const queued = [];
+  const testRun = {
+    budget: { limit: 4 },
+    run: async ({ name, cwd, workers }) => {
+      assert.equal(workers, 1);
+      if (name !== 'consumer imports') {
+        queued.push(name);
+        const label = name.split('/').at(-1);
+        assert.equal(await readFile(join(cwd, 'verify.mjs'), 'utf8'), label);
+      }
+      return { stdout: '' };
+    },
+  };
+  await packageRunner.runCleanPackageConsumer({ consumerRoot: join(root, 'consumer'),
+    model: { repositoryRoot: root, packages }, testRun,
+    references: new Map(packages.map(({ name }) => [name, '1.0.0'])),
+    install: async () => {},
+  });
+  assert.equal(queued[0], 'consumer smoke @example/priority');
+  assert.deepEqual(queued.toSorted(), packages.map(({ name }) => `consumer smoke ${name}`).sort());
+});
+
+test('Windows CI consumer partitions keep all public imports and install the remaining smoke closure', async (context) => {
+  await mkdir(resolve('tmp', 'tests'), { recursive: true });
+  const root = await mkdtemp(resolve('tmp', 'tests', 'smoke-partition-'));
+  context.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(join(root, '.npmrc'), '');
+  await writeFile(join(root, 'pnpm-workspace.yaml'), 'packages: []\n');
+  const packages = [];
+  for (const name of ['ordinary', 'priority']) {
+    const packageRoot = join(root, name), folder = join(packageRoot, 'package-consumer');
+    await mkdir(folder, { recursive: true });
+    const consumerScript = join(folder, 'verify.mjs');
+    await writeFile(consumerScript, name);
+    packages.push({ name: `@example/${name}`, version: '1.0.0', packageRoot, bins: [], exports: [{ specifier: `@example/${name}` }],
+      workspaceDependencies: [], verification: { consumerScript, ...(name === 'priority'
+        ? { consumerSmokePriority: 1 }
+        : { consumerDependencies: ['@example/support'] }) } });
+  }
+  packages.push({ name: '@example/runtime', bins: [], exports: [{ specifier: '@example/runtime' }], workspaceDependencies: [], verification: {} },
+    { name: '@example/support', bins: [], exports: [{ specifier: '@example/support/node' }], workspaceDependencies: ['@example/runtime'], verification: {} });
+  const names = packages.map(({ name }) => name);
+  const runPartition = async consumerSmokePartition => {
+    const executed = [], installs = [], imports = [];
+    await packageRunner.runCleanPackageConsumer({
+      consumerRoot: join(root, consumerSmokePartition), consumerSmokePartition, model: { repositoryRoot: root, packages },
+      references: new Map(names.map(name => [name, '1.0.0'])),
+      install: async ({ cwd }) => installs.push(Object.keys(JSON.parse(await readFile(join(cwd, 'package.json'), 'utf8')).dependencies)),
+      testRun: { budget: { limit: 1 }, run: async ({ cwd, name, workers }) => {
+        assert.equal(workers, 1);
+        executed.push(name);
+        if (name === 'consumer imports') {
+          const script = await readFile(join(cwd, 'verify.mjs'), 'utf8');
+          imports.push(...Array.from(script.matchAll(/await import\("([^"]+)"\);/gu), match => match[1]));
+        }
+        return { stdout: '' };
+      } },
+    });
+    return { executed, installs, imports };
+  };
+  assert.deepEqual(await runPartition('prioritized'), {
+    executed: ['consumer imports', 'consumer smoke @example/priority'],
+    installs: [['@example/ordinary', '@example/priority', '@example/runtime', '@example/support']],
+    imports: ['@example/ordinary', '@example/priority', '@example/runtime', '@example/support/node'],
+  });
+  assert.deepEqual(await runPartition('remaining'), {
+    executed: ['consumer smoke @example/ordinary'],
+    installs: [['@example/ordinary', '@example/runtime', '@example/support']],
+    imports: [],
+  });
 });
 
 test('consumer smoke directories leave bounded path space and remain distinct for long package names', async (context) => {

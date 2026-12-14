@@ -1,9 +1,17 @@
 {
   "browserExports": [],
-  "windowsSerialCoverageTests": ["tests/owned-scope-windows.test.ts", "tests/owned-close-drain.test.mjs"],
+  "windowsSerialCoverageTests": [
+    "tests/owned-scope-windows.test.ts",
+    "tests/owned-close-drain.test.mjs",
+    "tests/owned-nested-git.test.mjs",
+    "tests/process-identity-reader.test.ts",
+    "tests/windows-native-identity-live.test.ts",
+    "tests/windows-termination-live.test.ts"
+  ],
   "coverageShardWeights": {
-    "tests/owned-job-exit-accounting.test.mjs": 10,
-    "tests/owned-nested-git.test.mjs": 16,
-    "tests/owned-scope-windows.test.ts": 16
+    "tests/owned-job-exit-accounting.test.mjs": 8,
+    "tests/owned-nested-git.test.mjs": 12,
+    "tests/owned-scope-windows.test.ts": 9,
+    "tests/windows-termination-live.test.ts": 6
   }
 }

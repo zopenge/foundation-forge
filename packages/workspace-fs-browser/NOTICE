@@ -1,5 +1,5 @@
 Foundation Forge: @openge/forge-workspace-fs-browser
 Copyright 2026 OpenGE contributors
 
-Workspace filesystem contracts and behavior originate in AIForge.
+Portions of the workspace filesystem contracts and behavior are MIT-licensed.
 Copyright (c) 2026 zopenge. The original MIT license is included in LICENSE-MIT.

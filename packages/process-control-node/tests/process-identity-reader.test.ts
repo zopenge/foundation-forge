@@ -222,11 +222,10 @@ test('Posix reader rejects nonempty output with a failed exit status', async () 
 
 test.runIf(process.platform === 'win32')('Windows reader works without cmdlet module loading', async context => {
   const { startIdentityCommand } = await import('./helpers/identity-command.js');
-  const { readIdentityPair } = await import('./helpers/identity-read-pair.js');
   const traceBase = fileURLToPath(new URL('../../../tmp/', import.meta.url));
   await mkdir(traceBase, { recursive: true });
   const traceRoot = await mkdtemp(resolve(traceBase, 'windows-reader-')), traceFiles: string[] = [];
-  let calls = 0;
+  let calls = 0, activeCommands = 0, peakCommands = 0;
   const observations: { durationMs: number; outcome: string; phases: string[];
     events: ReturnType<typeof startIdentityCommand>['events'] }[] = [];
   const reader = createWindowsProcessIdentityReader({
@@ -239,11 +238,14 @@ test.runIf(process.platform === 'win32')('Windows reader works without cmdlet mo
         + `[System.IO.File]::WriteAllText('${literalPath}','ready'+[Environment]::NewLine); `;
       const suffix = `; [System.IO.File]::AppendAllText('${literalPath}','queried:'+$forgeIdentityClock.ElapsedMilliseconds.ToString([System.Globalization.CultureInfo]::InvariantCulture)+[Environment]::NewLine);`;
       const command = startIdentityCommand({ ...request, args: [...request.args.slice(0, 3), prefix + request.args[3] + suffix] });
+      activeCommands++;
+      peakCommands = Math.max(peakCommands, activeCommands);
       try {
         const result = await command.completion;
         outcome = `exit:${result.exitCode}`; return result;
       } catch (error) { outcome = error instanceof ProcessControlError ? error.code : 'ERROR'; throw error; }
       finally {
+        activeCommands--;
         let phases: string[];
         try { phases = (await readFile(tracePath, 'utf8')).trim().split(/\r?\n/u); }
         catch (error) { phases = [error instanceof Error && 'code' in error ? `trace:${String(error.code)}` : 'trace:UNKNOWN']; }
@@ -252,7 +254,13 @@ test.runIf(process.platform === 'win32')('Windows reader works without cmdlet mo
     },
   });
   const signal = AbortSignal.any([context.signal, AbortSignal.timeout(7_000)]);
-  const pair = readIdentityPair(reader, process.pid, signal);
+  const readTwice = async () => {
+    // 两次真实读取共享原操作期限，前一次 PowerShell 关闭后才启动下一次。
+    const first = await reader.readIdentity({ pid: process.pid, signal });
+    const second = await reader.readIdentity({ pid: process.pid, signal });
+    return [first, second] as const;
+  };
+  const pair = readTwice();
   const drain = async () => { await pair.then(() => {}, () => {}); };
   context.onTestFinished(async () => {
     await drain(); for (const path of traceFiles) await rm(path, { force: true }); await rmdir(traceRoot);
@@ -266,6 +274,7 @@ test.runIf(process.platform === 'win32')('Windows reader works without cmdlet mo
   expect(first.identity.pid).toBe(process.pid);
   expect(first.identity.startToken).toMatch(/^\/Date\(\d+\)\/$/u);
   expect(second).toEqual(first); expect(calls).toBe(2);
+  expect(peakCommands).toBe(1);
   for (const observation of observations) {
     expect(observation.phases[0]).toBe('ready');
     expect(observation.phases[1]).toMatch(/^queried:\d+$/u);

@@ -7,7 +7,7 @@
 - Do not introduce AI agent, game, room, Lobby, matchmaking, business workflow, rendering, or product-specific storage semantics.
 - Core contracts must not depend on Providers. Providers may depend on Core, but Providers must not depend on one another.
 - Do not introduce implicit fallbacks, automatic runtime Provider selection, or third-party implementation types in public signatures.
-- Public architecture and boundary documents must describe consumers through abstract layers and roles. Do not encode specific external repository names, local paths, or current consumer topology as Foundation ownership or dependency rules. Concrete consumers may appear only in explicitly scoped migration or release evidence when that identity is required.
+- The public repository, published packages, and all supporting code, automation, configuration, tests, fixtures, documentation, and examples must remain consumer-neutral. They must never directly or indirectly depend on a higher-level application or record its name, internal types, repository coordinates or paths, product-specific rules, integration, migration or release history, or deployment topology. The dependency direction applies at build, test, CI, and runtime. Keep concrete consumer evidence in the consumer's repository or external coordination records. Preserve required third-party license text, copyright and attribution. References to general standards and domain-neutral third-party libraries and infrastructure are allowed.
 - `index.ts` files and public entries may only aggregate exports or perform extremely thin assembly. Protocol parsing, I/O, and stateful workflows belong in files with explicit responsibilities.
 
 ## TypeScript and text

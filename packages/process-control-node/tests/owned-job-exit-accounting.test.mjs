@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import process from 'node:process';
 import { loadOwnedNative } from '../dist/owned-scope/native-loader.js';
-import { createWindowsOwnedProcessScopeProvider, createWindowsProcessIdentityReader } from '../dist/index.js';
+import { createWindowsNativeProcessIdentityReader, createWindowsOwnedProcessScopeProvider } from '../dist/index.js';
 
 test.runIf(process.platform === 'win32').each(['terminated', 'removed', 'removed-with-peer', 'exit-status-before-signal', 'exit-259', 'active', 'exit-query-failed', 'wait-failed', 'wrong-job', 'close-failed', 'inaccessible', 'incomplete', 'unresolved'])('verifies a %s member before synchronizing delayed Job accounting', async mode => {
   const native = await loadOwnedNative('win32'), original = native.load;
@@ -50,7 +50,7 @@ test.runIf(process.platform === 'win32').each(['terminated', 'removed', 'removed
   const scope = createWindowsOwnedProcessScopeProvider().start({ command: process.execPath, args: ['-e', 'process.exit(0)'], environment: process.env,
     binding: `exit-accounting-${mode}`, startupTimeoutMs: 3000, terminationTimeoutMs: 3000 });
   try {
-    const observed = await createWindowsProcessIdentityReader().readIdentity({ pid: await scope.rootPid });
+    const observed = await createWindowsNativeProcessIdentityReader().readIdentity({ pid: await scope.rootPid });
     if (observed.status !== 'FOUND') throw Error('fixture root absent');
     await scope.bind(observed.identity); await scope.authorize();
     const normal = ['terminated', 'removed', 'removed-with-peer', 'exit-status-before-signal', 'exit-259'].includes(mode);
@@ -58,5 +58,8 @@ test.runIf(process.platform === 'win32').each(['terminated', 'removed', 'removed
       ? { status: 'closed', reason: 'normal', empty: true } : { status: 'unknown' } });
     expect({ lagged, inserted, inspected }).toEqual({ lagged: true, inserted: true, inspected: mode !== 'incomplete' });
     if (withPeer) expect({ peerChecks, peerWaits }).toEqual({ peerChecks: 1, peerWaits: 2 });
-  } finally { await scope.dispose(); native.load = original; }
+  } finally {
+    try { await scope.dispose(); }
+    finally { native.load = original; }
+  }
 });

@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { copyFile, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { performance } from 'node:perf_hooks';
 import { URL } from 'node:url';
 import process from 'node:process';
 import { validateReleaseConfig } from '@openge/forge-release-vercel/node';
@@ -13,6 +14,8 @@ export async function verifyCompletionConsumer({ cwd, config, git, binary }) {
   await copyFile(resolve(import.meta.dirname, 'completion-job.mjs'), resolve(cwd, 'completion-job.mjs'));
   const delivery = Object.fromEntries(Object.entries(config.delivery).filter(([key]) => key !== 'versionAlias'));
   const selected = validateReleaseConfig({ ...config, delivery,
+    source: { ...config.source, prepare: [{ command: 'node', args: ['-e',
+      'const fs=require("node:fs");fs.mkdirSync(".vercel/output/static",{recursive:true});fs.writeFileSync(".vercel/output/config.json",JSON.stringify({version:3}));fs.writeFileSync(".vercel/output/static/index.html","completion");'] }] },
     completion: { idempotent: true, jobs: [{ command: 'node', args: ['completion-job.mjs', control, proof, observations] }] },
     // 声明本夹具原有的完整部署预算，覆盖真实受管查询及 native HTTP 观察。
     limits: { ...config.limits, requestMs: 15_000, deploymentMs: config.limits.commandMs } });
@@ -58,7 +61,7 @@ export async function verifyCompletionConsumer({ cwd, config, git, binary }) {
   };
   const server = await serveCompletionTransport(transport);
   const run = (mode, binding) => new Promise((accept, reject) => {
-    const started = Date.now();
+    const started = performance.now();
     const child = spawn(process.execPath, ['--experimental-test-module-mocks', resolve(import.meta.dirname, 'completion-worker.mjs'),
       import.meta.resolve('@openge/forge-release-vercel/node'), cwd, server.endpoint, counter, mode, binary, ...(binding ? [binding] : [])],
     { cwd, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], signal: globalThis.AbortSignal.timeout(240_000),
@@ -70,34 +73,49 @@ export async function verifyCompletionConsumer({ cwd, config, git, binary }) {
     child.once('error', error => { failure = error; });
     child.once('close', code => {
       if (failure) { reject(failure); return; }
-      try { accept({ code, report: JSON.parse(stdout), elapsedMs: Date.now() - started, stderr }); }
+      try { accept({ code, report: JSON.parse(stdout), elapsedMs: Math.round(performance.now() - started), stderr }); }
       catch (error) { reject(new Error(`completion worker: ${stderr}`, { cause: error })); }
     });
   });
-  try {
-    const staged = await run('stage', sha);
+  const timings = [];
+  const measure = async (phase, mode, binding) => {
+    const result = await run(mode, binding);
+    timings.push({ phase, elapsedMs: result.elapsedMs });
+    return result;
+  };
+  const prepareCandidate = async () => {
+    const staged = await measure('prepare', 'stage', sha);
     const prepared = staged.report, prebuilt = prepared.prebuilt;
     if (staged.code !== 0 || !prepared.ok || prepared.candidateSha !== sha || prepared.processes?.status !== 'closed'
       || prebuilt?.stagedPredecessorId !== 'dpl_previous' || prebuilt.deploymentId !== 'dpl_candidate'
       || prebuilt.acceptanceVerified || prebuilt.promotionVerified || prepared.completion || promotions !== 0)
       throw new Error(`tarball candidate preparation contract: ${JSON.stringify({ error: prepared.error, stage: prepared.stage,
         elapsedMs: staged.elapsedMs, requests, progress: await progress() })}`);
-    const stagedStatus = await run('cli-status');
+    const stagedStatus = await measure('prepared-status', 'cli-status');
     if (stagedStatus.code !== 0 || stagedStatus.report.preparedPrebuilt !== true || stagedStatus.report.runId !== prepared.runId
       || stagedStatus.report.deployment?.id !== prebuilt.deploymentId)
       throw new Error(`tarball candidate status contract: ${JSON.stringify({ error: stagedStatus.report.error, elapsedMs: stagedStatus.elapsedMs })}`);
-    const published = await run('publish', JSON.stringify({ runId: prepared.runId, sha, configSha256: prepared.configSha256,
-      artifactSha256: prebuilt.artifactSha256, deploymentId: prebuilt.deploymentId }));
-    if (published.code !== 1 || published.report.error?.code !== 'COMPLETION_FAILED' || published.report.completion?.status !== 'failed'
+    return JSON.stringify({ runId: prepared.runId, sha, configSha256: prepared.configSha256,
+      artifactSha256: prebuilt.artifactSha256, deploymentId: prebuilt.deploymentId });
+  };
+  try {
+    const windowsCore = process.platform === 'win32' && process.env.FORGE_CI_WINDOWS_CORE_CONSUMERS === '1';
+    const binding = windowsCore ? undefined : await prepareCandidate();
+    const published = await measure('publish', 'publish', binding);
+    const preparation = published.report.steps.filter(step => /^(?:install$|prepare:|check:)/u.test(step.name));
+    const requiredPreparation = windowsCore ? ['install', 'prepare:0', 'check:0'] : [];
+    if (published.code !== 1 || published.report.candidateSha !== sha || published.report.error?.code !== 'COMPLETION_FAILED'
+      || published.report.completion?.status !== 'failed'
       || !published.report.prebuilt?.promotionVerified || published.report.processes?.status !== 'closed'
-      || published.report.steps.some(step => /^(?:install$|prepare:|check:)/u.test(step.name)))
+      || preparation.length !== requiredPreparation.length
+      || !requiredPreparation.every(name => preparation.some(step => step.name === name && step.ok)))
       throw new Error(`tarball completion failure contract: ${JSON.stringify({ error: published.report.error,
-        elapsedMs: published.elapsedMs, stderr: published.stderr, requests, progress: await progress() })}`);
+        elapsedMs: published.elapsedMs, stderr: published.stderr, preparation, requests, progress: await progress() })}`);
     const receiptPath = resolve(cwd, 'state/release-slot/latest-publish.json'), receipt = await readFile(receiptPath);
     const historyPath = resolve(cwd, 'state/release-slot/history', `${published.report.runId}.json`), history = await readFile(historyPath);
     const readsBefore = server.nativeReads, writesBefore = promotions;
     requests.length = 0; blocked = true;
-    const status = await run('cli-status'), failed = status.report;
+    const status = await measure('blocked-status', 'cli-status'), failed = status.report;
     blocked = false;
     const details = failed.error?.details, deployment = failed.deployment;
     if (status.code !== 1 || failed.ok || failed.stage !== 'deployment' || failed.error?.code !== 'DEPLOYMENT_FAILED'
@@ -114,8 +132,9 @@ export async function verifyCompletionConsumer({ cwd, config, git, binary }) {
       throw new Error(`tarball CLI blocked candidate contract: ${JSON.stringify({ error: failed.error, deployment, requests, stderr: status.stderr })}`);
     await writeFile(control, 'ok');
     const readsBeforeRetry = server.nativeReads;
-    const resumed = await run('cli-verify-retry'), completed = resumed.report;
+    const resumed = await measure('retry-completion', 'cli-verify-retry'), completed = resumed.report;
     if (resumed.code !== 0 || !completed.ok || completed.candidateSha !== sha || completed.completion?.status !== 'completed'
+      || completed.processes?.status !== 'closed'
       || completed.steps.some(step => step.name.startsWith('acceptance:'))
       || completed.completion?.attempts.length !== 2 || JSON.stringify(completed.completion.attempts[0]) !== JSON.stringify(published.report.completion.attempts[0])
       || !(await readFile(receiptPath)).equals(receipt) || promotions !== 1 || Number(await readFile(counter, 'utf8')) !== 1 || server.nativeReads <= readsBeforeRetry)
@@ -126,5 +145,8 @@ export async function verifyCompletionConsumer({ cwd, config, git, binary }) {
     if (jobs.length !== 2 || jobs.some(job => job.context.sourceSha !== sha || job.context.productionUrl !== selected.vercel.productionUrl
       || job.context.deploymentId !== 'dpl_candidate' || job.context.artifactSha256 !== completed.prebuilt.artifactSha256))
       throw new Error('tarball completion exact public context');
-  } finally { await server.close(); }
+  } finally {
+    try { await server.close(); }
+    finally { process.stdout.write(`${JSON.stringify({ event: 'release-consumer-completion-timing', timings })}\n`); }
+  }
 }

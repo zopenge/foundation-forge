@@ -1,4 +1,4 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createNodeCommandRunner } from '@openge/forge-command-runner/node';
@@ -10,9 +10,11 @@ import type { ReleaseReport, ReleaseTransport } from '../src/contracts.js';
 import { identityReader, processControl } from '../src/node/process-identities.js';
 import { managedOwnedScopeProvider } from '../src/node/owned-command-runner.js';
 import { commandComponentSession, protocolComponentSlot, publicationComponentSession } from './helpers/component-session.js';
+import { installReadQueryComponentExecution } from './helpers/component-command-runtime.mjs';
+import { windowsCoreReleaseCoverage } from './helpers/full-release-integration.js';
 
 // 聚焦真实推送丢响应与恢复决策；只读元数据查询不重复完整受管日志链路。
-// push/fetch/检查命令仍真实受管，完整安装/发布接入在 managed-release 保留。
+// push 和应用检查仍真实受管，常规 Windows CI 复核 checkout，完整验收也执行安装。
 // session 使用真实路径/原始锁/存储的协议守卫；首次 slot 准入与最终锁释放仍走原实现。
 vi.mock('../src/node/managed-process.js', async importOriginal => {
   const actual = await importOriginal<typeof import('../src/node/managed-process.js')>();
@@ -23,7 +25,10 @@ vi.mock('../src/node/managed-checkout.js', async importOriginal => {
   const actual = await importOriginal<typeof import('../src/node/managed-checkout.js')>();
   return { ...actual,
     prepareCheckout: (session: Parameters<typeof actual.prepareCheckout>[0]) => actual.prepareCheckout(commandComponentSession(session)),
-    prepareEnvironment: (session: Parameters<typeof actual.prepareEnvironment>[0]) => actual.prepareEnvironment(commandComponentSession(session)) };
+    prepareEnvironment: (session: Parameters<typeof actual.prepareEnvironment>[0]) => {
+      const fixture = commandComponentSession(session);
+      return windowsCoreReleaseCoverage ? actual.assertCheckoutFrozen(fixture) : actual.prepareEnvironment(fixture);
+    } };
 });
 
 const fixtures: Awaited<ReturnType<typeof managedFixture>>[] = [];
@@ -38,16 +43,21 @@ const runner = createNodeCommandRunner({ platform: process.platform === 'win32' 
   } },
   terminationPolicy: { mode: 'force' }, terminationTimeoutMs: 10_000, identityAcquisition: { timeoutMs: 10_000, pollIntervalMs: 20 } });
 const workers: ReturnType<typeof runner.start>[] = [];
+let restoreQueries: (() => void) | undefined;
 afterEach(async () => {
   await runs.close(); for (const worker of workers.splice(0)) { await worker.terminate(); await worker.result; }
-  vi.restoreAllMocks(); vi.unstubAllEnvs(); for (const f of fixtures.splice(0)) await f.dispose();
+  vi.restoreAllMocks(); restoreQueries?.(); restoreQueries = undefined;
+  vi.unstubAllEnvs(); for (const f of fixtures.splice(0)) await f.dispose();
 });
 it('observes an accepted push with a lost response and never pushes that old intent again', { timeout: 720_000 }, async () => {
-  const f = await managedFixture(); fixtures.push(f);
+  const f = await managedFixture(({ config }) => ({ config: { ...config,
+    git: { ...config.git, repository: 'github.com/fixture/repository' } } })); fixtures.push(f);
   const declared = 'https://github.com/fixture/repository.git';
   vi.stubEnv('GIT_CONFIG_PARAMETERS', gitRoutingParameters(f.root, f.remote, declared)); git(f.cwd, 'remote', 'set-url', 'origin', declared);
-  Object.assign(f.config.git, { repository: 'github.com/fixture/repository' });
-  await writeFile(resolve(f.cwd, 'release.config.json'), JSON.stringify(f.config)); const sha = f.commit();
+  restoreQueries = installReadQueryComponentExecution(Execution, {
+    fixtureManagementRoot: f.cwd, readOnlyCheckoutStatus: true, reuseSourceIdentity: true,
+  });
+  const { sha } = f;
   const deployment = { id: 'dpl_fixture', projectId: 'prj_fixture', target: 'production', readyState: 'READY', source: 'git',
     gitSource: { type: 'github', repoId: 101, org: 'fixture', repo: 'repository', sha, ref: 'main' }, url: 'fixture.vercel.app' };
   const transport: ReleaseTransport = { api: async path => {

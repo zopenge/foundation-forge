@@ -1,6 +1,6 @@
 # `@openge/forge-artifact-transfer`
 
-按实际收到的字节执行流式 SHA-256 校验、共享容量限制和目标提交。根入口可以在浏览器、Worker 与 Node 中使用。显式的 `/node` 入口可从本地普通文件分块读取，或把已验证字节封存为一个命名暂存文件。
+按实际收到的字节执行流式 SHA-256 校验、共享容量限制和目标提交。根入口和 HTTP Range 来源 `/http` 可以在浏览器、Worker 与 Node 中使用。显式的 `/node` 入口可从本地普通文件分块读取，或把已验证字节封存为一个命名暂存文件。
 
 ## 传输与读回
 
@@ -44,6 +44,33 @@ node --max-old-space-size=80 --max-semi-space-size=4 packages/artifact-transfer/
 | `INVALID_OPTIONS` | 配置、期望值、会话或 sink 所有权无效 |
 
 `ArtifactTransferError.commit` 表示提交尚未开始、已经确认或结果未知。`cleanup` 为 `complete`、`failed` 或 `unknown`。关闭超时后，原 I/O 继续占用并发名额，直至确认所有相关操作已结束且关闭成功。明确的关闭失败保留该名额，以便调用方调查和恢复。错误只包含稳定状态，凭据、地址和 Provider 原始异常由调用方按自己的诊断规则管理。
+
+## 显式 HTTP Range 来源
+
+调用方提供已知长度、分片大小、请求并发上限和分片缓冲上限。下例中 `expected` 是可信的整文件 `{ byteLength, sha256 }`，`segmentSha256` 按同样的分片大小提前计算。
+
+```ts
+import { createHttpRangeArtifactSource } from '@openge/forge-artifact-transfer/http';
+
+const source = createHttpRangeArtifactSource({
+  byteLength: expected.byteLength,
+  segmentBytes: 1024 * 1024,
+  maxConcurrentRequests: 4,
+  maxBufferedBytes: 4 * 1024 * 1024,
+  segmentSha256,
+  request: ({ range, signal }) => fetch(url, {
+    headers: { Range: range }, signal, credentials: 'omit', redirect: 'error',
+  }),
+});
+await transferArtifactStream({ session, source, sink, expected, signal });
+```
+
+- `byteLength` 是非负安全整数，空文件不发请求。其余三个数值须为正安全整数。分片从偏移零开始，末片只取剩余字节。`maxBufferedBytes` 至少能容纳一个实际分片。
+- 每次 `open` 按需规划连续分片。正在请求、等待前序分片和正在交付的分片都占用并发名额，按各自计划长度预留缓冲。逐片按序交付，依据最新的 `readBudget.maxChunkBytes` 切块，整片交付且下游继续拉取后才释放窗口。传输层自身的网络缓冲、目标写入副本及调用方保留的视图另计。
+- `request({ index, range, signal })` 接收从零开始的分片编号、两端都包含的单区间头值（例如 `bytes=0-1023`）和取消信号。调用方发送对应的 GET 请求，移交尚未读取的 `Response`，在中止时终止 I/O。地址、凭据、镜像、缓存位置、重试及另行整文件下载均由调用方决定。来源不会把 200 当作分片，也不会自动补发请求。
+- 只接受 206 和与起点、终点及已知总长完全相符的 `Content-Range`。跨域响应须向浏览器暴露该头。响应应为未压缩的字节表示，可见的 `Content-Encoding` 仅允许 `identity`，可见的 `Content-Length` 必须与分片长度一致。无论是否声明长度，都按实际响应体逐块限额并检查 EOF。超长、短读和中断均不会交付该分片。
+- 可选的 `segmentSha256` 按文件顺序提供每片一个 64 位十六进制 SHA-256，在交付首字节前检查整片。省略时仍检查区间和实际长度。将整文件的可信摘要和长度传给 `transferArtifactStream` 的 `expected` 或使用 `verifyArtifactStream`，以检测不同请求间内容变化及最终摘要不符。
+- 协议、读取或分片摘要错误在传输中报告 `SOURCE_FAILED`，整文件校验不符报告 `INTEGRITY_MISMATCH`。任一分片失败、外部取消或迭代提前关闭时，来源停止派发，通知其余请求取消，等待已发请求及迟到响应的清理。无法确认清理时沿用会话关闭语义。
 
 ## 显式 Node 文件适配
 

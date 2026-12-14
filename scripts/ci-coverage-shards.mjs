@@ -20,7 +20,7 @@ export function coverageShardDirectoryName(index, attempt) {
   return `part-${index}-attempt-${attemptNumber(attempt) === 0 ? 'local' : attempt}`;
 }
 
-function assertBinding(observed, expected) {
+export function assertCoverageBinding(observed, expected) {
   if (!observed || !expected) fail('INVALID');
   const { attempt: observedAttempt, ...observedIdentity } = observed;
   const { attempt: expectedAttempt, ...expectedIdentity } = expected;
@@ -39,7 +39,7 @@ function assertPart(part, binding) {
     || !Array.isArray(part.files) || !part.files.length || !part.files.every(filename)
     || new Set(part.files).size !== part.files.length || !count(part.passed) || !count(part.skipped)
     || !/^[a-f0-9]{64}$/u.test(part.blobSha256 ?? '')) fail('INVALID');
-  const attempt = assertBinding(part.binding, binding);
+  const attempt = assertCoverageBinding(part.binding, binding);
   assertCoverageShardAudit(part.audit, binding.workers);
   return attempt;
 }
@@ -82,26 +82,30 @@ const readBounded = async (path, limit) => {
   return bytes;
 };
 
+const readCoverageShardManifest = async target =>
+  JSON.parse((await readBounded(resolve(target, 'manifest.json'), 2 * 1024 * 1024)).toString('utf8'));
+
 export async function persistCoverageShard({ repositoryRoot, directory, part, blob }) {
   const shard = parseCoverageShard(`${part.shard?.index}/${part.shard?.count}`);
   if (part.schemaVersion !== 1 || part.kind !== 'ci-coverage-shard') fail('INVALID');
-  assertBinding(part.binding, part.binding);
+  assertCoverageBinding(part.binding, part.binding);
   assertCoverageShardAudit(part.audit, part.binding.workers);
   const root = await ensureTestTemporaryDirectory(repositoryRoot, directory);
   const target = resolve(root, coverageShardDirectoryName(shard.index, part.binding?.attempt));
   await mkdir(target); // 不覆盖上一次或其他作业的结果。
   await writeFile(resolve(target, 'blob.json'), blob, { flag: 'wx' });
   await writeFile(resolve(target, 'manifest.json'), `${JSON.stringify({ ...part, blobSha256: digest(blob) }, null, 2)}\n`, { flag: 'wx' });
+  return target;
 }
 
-export async function readCoverageShardArtifacts({ repositoryRoot, directory, binding, expectedFiles }) {
+export async function readCoverageShardArtifacts({ repositoryRoot, directory, binding, expectedFiles, expectedAttempts }) {
   await lstat(directory);
   const root = await ensureTestTemporaryDirectory(repositoryRoot, directory), selected = new Map(), expected = new Set(expectedFiles);
   let shardCount;
   for (const entry of await readdir(root, { withFileTypes: true })) {
     if (!/^part-[1-8]-attempt-(?:local|[1-9]\d*)$/u.test(entry.name) || !entry.isDirectory() || entry.isSymbolicLink()) fail('ARTIFACT');
     const target = await ensureTestTemporaryDirectory(repositoryRoot, resolve(root, entry.name));
-    const part = JSON.parse((await readBounded(resolve(target, 'manifest.json'), 2 * 1024 * 1024)).toString('utf8'));
+    const part = await readCoverageShardManifest(target);
     const attempt = assertPart(part, binding);
     if (shardCount !== undefined && shardCount !== part.shard.count) fail('INVALID');
     shardCount = part.shard.count;
@@ -113,6 +117,7 @@ export async function readCoverageShardArtifacts({ repositoryRoot, directory, bi
     if (!previous || attempt > previous.attempt) selected.set(part.shard.index, { part, attempt, name: `${entry.name}.json`, bytes });
   }
   const entries = [...selected.values()].sort((left, right) => left.part.shard.index - right.part.shard.index);
+  if (expectedAttempts !== undefined && !isDeepStrictEqual(entries.map(value => value.attempt), expectedAttempts)) fail('ATTEMPT');
   return { expected: validateCoverageShards(entries.map(value => value.part), binding, expectedFiles),
     blobs: entries.map(({ name, bytes }) => ({ name, bytes })) };
 }

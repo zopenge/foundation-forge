@@ -1,19 +1,21 @@
-import { mkdir, mkdtemp, rm, stat, utimes, writeFile, type FileHandle } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, rm, stat, utimes, writeFile, type FileHandle } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { captureArtifactFiles } from '../src/node.js';
+import { captureArtifactFiles, publishArtifactFiles } from '../src/node.js';
 import type { ArtifactFileCaptureOptions } from '../src/node.js';
+import { MemoryTransport, options as publicationOptions, plan } from './memory-transport.js';
 
 const tracked = vi.hoisted((): {
-  handles: FileHandle[]; afterRead: (() => Promise<void>) | undefined; failClose: boolean;
-} => ({ handles: [], afterRead: undefined, failClose: false }));
+  handles: FileHandle[]; afterRead: (() => Promise<void>) | undefined; failClose: boolean; reads: number;
+} => ({ handles: [], afterRead: undefined, failClose: false, reads: 0 }));
 vi.mock('node:fs/promises', async importOriginal => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   return { ...actual, open: async (...args: Parameters<typeof actual.open>) => {
     const handle = await actual.open(...args); tracked.handles.push(handle);
     return new Proxy(handle, { get(target, key) {
       if (key === 'read') return async (...readArgs: unknown[]) => {
+        tracked.reads++;
         const result = await Reflect.apply(target.read, target, readArgs);
         const hook = tracked.afterRead; tracked.afterRead = undefined; await hook?.();
         return result;
@@ -41,10 +43,41 @@ beforeEach(async () => {
   await writeFile(resolve(root, 'a'), 'abc');
 });
 afterEach(async () => {
-  tracked.afterRead = undefined; tracked.failClose = false;
+  vi.restoreAllMocks();
+  tracked.afterRead = undefined; tracked.failClose = false; tracked.reads = 0;
   for (const handle of tracked.handles) if (handle.fd >= 0) await handle.close();
   tracked.handles.length = 0;
   await rm(root, { recursive: true, force: true });
+});
+
+it('applies the native filename rules without accepting Windows aliases', async () => {
+  const sourcePath = 'a.';
+  const source = { rootDirectory: root, closure: 'declared' as const, files: [{ path: 'payload', sourcePath, role: 'control' as const }] };
+  if (process.platform !== 'win32') await writeFile(resolve(root, sourcePath), 'posix');
+  const operation = captureArtifactFiles({ ...options(), sources: [source] });
+  if (process.platform === 'win32') {
+    await expect(operation).rejects.toMatchObject({ code: 'INVALID_SOURCE' });
+    expect(tracked.handles).toHaveLength(0);
+  } else {
+    expect(new TextDecoder().decode((await operation).readFile('payload'))).toBe('posix');
+  }
+});
+
+it('continues accepting regular files with multiple hard links', async () => {
+  await link(resolve(root, 'a'), resolve(root, 'alias'));
+  const input = options();
+  const result = await captureArtifactFiles({ ...input, sources: input.sources.map(source => ({ ...source, closure: 'declared' })) });
+  expect(new TextDecoder().decode(result.readFile('payload'))).toBe('abc');
+});
+
+it('uses the original deadline during reads and confirms file closure', async () => {
+  let now = 0;
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
+  tracked.afterRead = async () => { now = 10_000; };
+  await expect(captureArtifactFiles(options())).rejects.toMatchObject({ code: 'BUDGET_EXCEEDED' });
+  expect(tracked.handles).toHaveLength(1);
+  expect(tracked.reads).toBe(1);
+  expect(tracked.handles[0]?.fd).toBe(-1);
 });
 
 it.each(['rewrite', 'grow', 'replace'])('rejects a real file %s during capture and closes handles', async kind => {
@@ -84,6 +117,20 @@ it('fails closed with structured diagnostics when file closure is not confirmed'
   const operation = captureArtifactFiles(options());
   await expect(operation).rejects.toMatchObject({ code: 'CLOSURE_UNCONFIRMED' });
   await expect(operation).rejects.not.toHaveProperty('cause');
+});
+
+it('counts an unconfirmed file separately from the closed transport and preserves the failed key', async () => {
+  const transport = new MemoryTransport();
+  const input = plan();
+  const descriptor = input.objects[0];
+  await writeFile(resolve(root, 'a'), descriptor.bytes);
+  tracked.failClose = true;
+  await expect(publishArtifactFiles(transport, root, {
+    ...input, objects: [{ ...descriptor, path: 'a' }],
+  }, { ...publicationOptions, pathCaseSensitivity: 'case-sensitive' })).rejects.toMatchObject({
+    code: 'CLOSURE_UNCONFIRMED', key: descriptor.key, closure: { status: 'unconfirmed', activeRequests: 1 },
+  });
+  expect(transport.events).toEqual(['close']);
 });
 
 it('snapshots caller source mappings and response policy before asynchronous work', async () => {

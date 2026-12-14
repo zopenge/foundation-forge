@@ -1,7 +1,7 @@
 {
   "name": "@openge/forge-artifact-transfer",
   "version": "0.1.0",
-  "description": "Bounded streaming artifact transfer and explicit Node.js staging",
+  "description": "Bounded streaming artifact transfer with explicit HTTP Range sources and Node.js staging",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -9,6 +9,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./http": {
+      "types": "./dist/http.d.ts",
+      "import": "./dist/http.js"
     },
     "./node": {
       "types": "./dist/node.d.ts",
@@ -48,6 +52,7 @@
   },
   "dependencies": {
     "@openge/forge-artifact-integrity": "workspace:0.2.0",
+    "@openge/forge-byte-stream": "workspace:0.1.0",
     "@openge/forge-generated-artifacts": "workspace:0.3.0",
     "@openge/forge-path-safety": "workspace:0.2.0"
   }

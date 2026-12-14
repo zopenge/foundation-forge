@@ -11,7 +11,8 @@ const rename = async (from, to) => {
   await filesystem.rename(from, to);
   if (!cancelled && String(to) === statePath) {
     const state = JSON.parse(await filesystem.readFile(statePath, 'utf8'));
-    if (state.processes.at(-1)?.name === 'package-manager-version' && state.processes.at(-1)?.status === 'intent') {
+    const command = state.processes.at(-1);
+    if (state.stage === 'checkout' && command?.name === 'git' && command.status === 'intent') {
       cancelled = true; controller.abort();
     }
   }
@@ -25,7 +26,7 @@ assert.equal(cancelled, true);
 assert.equal(report.ok, false); assert.equal(report.error?.code, 'CANCELLED');
 assert.equal(report.processes?.status, 'closed'); assert.equal(report.budget?.observationsComplete, true);
 const state = JSON.parse(await filesystem.readFile(statePath, 'utf8')), command = state.processes.at(-1);
-assert.equal(command.name, 'package-manager-version'); assert.equal(command.status, 'stopped');
+assert.equal(state.stage, 'checkout'); assert.equal(command.name, 'git'); assert.equal(command.status, 'stopped');
 assert.equal(command.observationComplete, true); assert.match(command.terminalSha256, /^[a-f0-9]{64}$/u);
 assert.equal(command.notStarted?.schemaVersion, 1); assert.equal(command.notStarted?.reason, 'cancelled-before-runner');
 assert.ok(command.notStarted.binding.startsWith(`${state.runId}:${command.id}:`));

@@ -60,6 +60,40 @@ describe('bounded bytes', () => {
       .rejects.toMatchObject({ code: 'LENGTH_LONG', cleanup: { cancelRequested: true, close: { status: 'iterator_terminated' } } });
   });
 
+  it('detaches each reused Web response chunk and unlocks the stream at EOF', async () => {
+    const scratch = new Uint8Array(1);
+    const response = new Response(new ReadableStream<Uint8Array>({
+      pull(controller) {
+        scratch[0] = (scratch[0] ?? 0) + 1;
+        controller.enqueue(scratch);
+        if (scratch[0] === 2) controller.close();
+      },
+    }, { highWaterMark: 0 }));
+    const stream = response.body;
+    if (!stream) throw new Error('MISSING_TEST_BODY');
+    const result = await collectBytes(fromReadableStream(stream), { maxBytes: 5 });
+    scratch.fill(0);
+    expect(result).toEqual(bytes(1, 2));
+    expect(stream.locked).toBe(false);
+  });
+
+  it('keeps the byte limit error and releases the Web lock even if cancellation fails', async () => {
+    const fault = new Error('CLOSE_FAILED');
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(bytes(1, 2)); },
+      cancel() { throw fault; },
+    });
+    await expect(collectBytes(fromReadableStream(stream), { maxBytes: 1 })).rejects.toMatchObject({
+      code: 'LIMIT_EXCEEDED',
+      cleanup: {
+        cancelRequested: true,
+        close: { status: 'unverified', reason: 'failed', cause: fault },
+        release: { status: 'released' },
+      },
+    });
+    expect(stream.locked).toBe(false);
+  });
+
   it('copies reused input into a single exact buffer for a known length', async () => {
     const chunk = bytes(1, 2);
     const input = fromAsyncIterable((async function* () {

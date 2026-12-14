@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import { TextEncoder } from 'node:util';
 
-import { canonicalJsonBytes, cloneJsonValue, stringifyCanonicalJson, stringifyDeterministicJson } from '@openge/forge-deterministic-json';
+import { canonicalJsonBytes, cloneJsonValue, parseJsonWithUniqueKeys, stringifyCanonicalJson, stringifyDeterministicJson } from '@openge/forge-deterministic-json';
+
+assert.deepEqual(parseJsonWithUniqueKeys('{"href":"https://example.invalid"}'), { href: 'https://example.invalid' });
+assert.throws(() => parseJsonWithUniqueKeys('{"a":1,"\\u0061":0}'), { code: 'DUPLICATE_JSON_KEY' });
+assert.throws(() => parseJsonWithUniqueKeys('[{}]', { maxDepth: 1 }), { code: 'DEPTH_LIMIT' });
 
 if (stringifyDeterministicJson({ b: 2, a: 1 }) !== '{"a":1,"b":2}') {
   throw new Error('deterministic JSON consumer smoke failed');

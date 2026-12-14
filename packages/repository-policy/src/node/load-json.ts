@@ -1,8 +1,4 @@
-import {
-  parse,
-  visit,
-  type ParseError,
-} from 'jsonc-parser';
+import { DeterministicJsonError, parseJsonWithUniqueKeys } from '@openge/forge-deterministic-json';
 
 import { readRepositoryBytes } from './read-sources.js';
 
@@ -34,33 +30,7 @@ const decodeJsonText = (
     return null;
   }
 };
-const hasDuplicateJsonKey = (text: string): boolean => {
-  const objectKeys: Set<string>[] = [];
-  let duplicate = false;
-  visit(
-    text,
-    {
-      onObjectBegin: () => {
-        objectKeys.push(new Set());
-      },
-      onObjectProperty: (property) => {
-        const current = objectKeys.at(-1);
-        if (current === undefined) return;
-        if (current.has(property)) duplicate = true;
-        current.add(property);
-      },
-      onObjectEnd: () => {
-        objectKeys.pop();
-      },
-    },
-    {
-      disallowComments: true,
-      allowTrailingComma: false,
-      allowEmptyContent: false,
-    },
-  );
-  return duplicate;
-};
+
 export const parseStrictJsonBytes = (
   bytes: Uint8Array,
   maxBytes: number,
@@ -80,30 +50,15 @@ export const parseStrictJsonBytes = (
     };
   }
 
-  const errors: ParseError[] = [];
-  const value = parse(text, errors, {
-    disallowComments: true,
-    allowTrailingComma: false,
-    allowEmptyContent: false,
-  });
-  if (hasDuplicateJsonKey(text)) {
+  try {
+    return { ok: true, value: parseJsonWithUniqueKeys(text), utf8Bytes: bytes.byteLength };
+  } catch (error) {
+    if (!(error instanceof DeterministicJsonError)) throw error;
     return {
       ok: false,
-      code: 'DUPLICATE_JSON_KEY',
+      code: error.code === 'DUPLICATE_JSON_KEY' ? error.code : 'INVALID_SCHEMA',
     };
   }
-  if (errors.length > 0 || value === undefined) {
-    return {
-      ok: false,
-      code: 'INVALID_SCHEMA',
-    };
-  }
-
-  return {
-    ok: true,
-    value,
-    utf8Bytes: bytes.byteLength,
-  };
 };
 
 export const loadStrictJsonFile = async (

@@ -26,6 +26,7 @@ export class OperationBudget {
   }
 
   get pendingRequests(): number { return this.#pending.size + this.#unconfirmedResources; }
+  get deadlineMilliseconds(): number { return this.#deadline; }
   get reason(): ArtifactPublicationError | undefined { return this.#reason; }
 
   markUnconfirmedResource(): void { this.#unconfirmedResources += 1; }

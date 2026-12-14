@@ -1,10 +1,13 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { publishCandidate } from '../src/node/publication.js';
 import { configDigest } from '../src/node/source.js';
 import { prebuiltFixture } from './helpers/prebuilt-fixture.js';
 import { prebuiltConfiguration } from './helpers/prebuilt-configuration.js';
+import { managedPhaseSession } from './helpers/managed-phase-session.js';
+import { freezePrebuiltArtifact } from '../src/node/prebuilt-artifact.js';
+import { restorePreparedArtifact } from '../src/node/prepared-prebuilt.js';
 import { ensureTestTemporaryDirectory } from '../../../scripts/test-temporary-directory.mjs';
 
 const owned: Awaited<ReturnType<typeof prebuiltFixture>>[] = [];
@@ -25,6 +28,26 @@ it('rejects undeclared application commands before they can escape the phase bou
   const value = await prebuiltFixture(); owned.push(value);
   await expect(value.context.execution.run('unexpected', { command: 'node', args: ['unexpected.mjs'] }, 'CHECK_FAILED'))
     .rejects.toThrow('unexpected phase command');
+});
+
+it('rejects a tampered restored artifact before recording the staged deployment in a new slot', async () => {
+  const { delivery } = prebuiltConfiguration();
+  const value = await managedPhaseSession({ extraConfig: { delivery } });
+  try {
+    const config = { ...value.config, delivery };
+    const staged = await prebuiltFixture({ sha: value.sha, config }); owned.push(staged);
+    const { sourceSha, configSha256, artifactSha256, byteLength, files, links } =
+      await freezePrebuiltArtifact(staged.root, config, value.sha, undefined, async () => {});
+    await expect(restorePreparedArtifact(value.session, {
+      sourceSha, configSha256, artifactSha256, byteLength, fileCount: files.length + links.length,
+      deploymentId: 'dpl_candidate', deploymentUrl: 'https://candidate.vercel.app', stagedPredecessorId: 'dpl_previous',
+      createEffect: 'accepted', promoteEffect: 'not-attempted', acceptanceVerified: false, promotionVerified: false,
+    }, async target => {
+      await cp(staged.output, target, { recursive: true, force: false, errorOnExist: true });
+      await writeFile(resolve(target, 'static/index.html'), 'different artifact');
+    })).rejects.toMatchObject({ code: 'ARTIFACT_CHANGED', details: { reason: 'PREPARED_ARTIFACT_DIGEST' } });
+    expect((await value.slot.store.read())?.prebuilt).toBeUndefined();
+  } finally { await value.dispose(); }
 });
 
 it('rejects every Git stream before starting a real subprocess', async () => {

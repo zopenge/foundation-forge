@@ -72,7 +72,7 @@ npm publish 继续只使用 `npm` environment 约束的 OIDC Trusted Publishing�
 
 配置完成后的发布事件验收应由一次新的 `main` push 触发，确认 Release workflow
 生成或更新 `Version Packages` PR。独立 CI 只由维护者显式手动启动，使用 Node 24
-验证 Linux 四片、Windows 八片的单 worker 覆盖率及两个必需汇总；不通过关闭/重开 PR、手工批准或跳过 CI 来制造成功。定向重跑后仍须通过完整汇总，复用边界见[验证契约](validation.md#ci-公共门禁与覆盖率分片)。
+运行 Linux 和 Windows 的公共门禁与完整覆盖率汇总。不通过关闭或重开 PR、手工批准或跳过 CI 来制造成功。定向重跑、分片设置和结果复用遵循[验证契约](validation.md#ci-公共门禁与覆盖率分片)。
 本地 YAML 与测试通过只能证明配置结构和凭据映射正确，不能替代这次 GitHub 事件验收。
 
 仓库、package、版本、public exports、内部依赖和发布顺序均从 workspace、
@@ -139,6 +139,10 @@ pnpm 脚本参数直接写在命令后，不添加额外的 `--`。例如
 直接运行内部命令。
 
 ## 发布后的等待、报告与续验
+
+需要单独诊断 registry 可见性时，可使用 [npm 只读核验](../packages/release-tooling/npm-registry.md)。标签已经指向目标版本、元数据中的摘要匹配、实际下载的归档通过核验是三种不同的证据。仅标签可见时继续观察，不能据此重新上传。核验失败或结果未知时，不得推断包不存在。
+
+仓库自动化仍独立执行首发检查。提示性探测不确定时报告 `FIRST_PUBLISH_UNKNOWN` 并继续，确认缺包时报告 `FIRST_PUBLISH_REQUIRED`。所有常规发布入口都必须在打包与发布前重新检查 canonical registry，无法确认时停止。单包只读检查不能替代来源证明、Git 标签和隔离消费者验收。
 
 Bootstrap 将 npm publish、Trusted Publisher、registry 和 consumer 分阶段记录。
 只有全部必需阶段通过才输出“发布验证完成”；消费者失败时仍返回非零，但会明确

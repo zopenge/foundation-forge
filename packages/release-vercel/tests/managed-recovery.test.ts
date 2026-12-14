@@ -14,23 +14,30 @@ import { assertManagedRemoteSettled } from '../src/node/managed-remote-state.js'
 import { protocolComponentSlot } from './helpers/component-session.js';
 import { createTestTaskScope } from '../../../scripts/test-task-scope.mjs';
 import { createManagedSession } from '../src/node/managed-process.js';
+import { Execution } from '../src/node/execution.js';
+import { installReadQueryComponentExecution } from './helpers/component-command-runtime.mjs';
 
 const fixtures: Awaited<ReturnType<typeof managedFixture>>[] = [];
 const testTasks = createTestTaskScope();
+let restoreQueries: (() => void) | undefined;
 afterEach(async () => {
   const errors = await testTasks.drain();
+  restoreQueries?.(); restoreQueries = undefined;
   for (const f of fixtures.splice(0)) try { await f.dispose(); } catch (error) { errors.push(error); }
   if (errors.length) throw new AggregateError(errors, 'recovery test task or fixture cleanup failed');
 });
 // 协议组件仅减少前置回执/状态写入的来源跟踪查询；被测公开恢复入口仍执行真实准入。
 // 来源、remote、anchor 专项显式使用 admission，保留其完整准备边界。
 const fixture = async (boundary: 'protocol' | 'admission' = 'protocol') => {
-  const f = await managedFixture(); fixtures.push(f);
+  const f = await managedFixture(({ config }) => ({ config: { ...config,
+    git: { ...config.git, repository: 'github.com/fixture/repository' } } })); fixtures.push(f);
   const declared = 'https://github.com/fixture/repository.git';
   git(f.cwd, 'config', `url.${f.remote.replaceAll('\\', '/')}.insteadOf`, declared);
-  git(f.cwd, 'remote', 'set-url', 'origin', declared); Object.assign(f.config.git, { repository: 'github.com/fixture/repository' });
-  await writeFile(resolve(f.cwd, 'release.config.json'), JSON.stringify(f.config)); const sha = f.commit();
-  const source = await committedFixtureSource(f, sha), admitted = await openManagedSlot(source, f.execution);
+  git(f.cwd, 'remote', 'set-url', 'origin', declared);
+  if (boundary === 'protocol') restoreQueries = installReadQueryComponentExecution(Execution, {
+    fixtureManagementRoot: f.cwd, managementOnly: true, reuseSourceIdentity: true,
+  });
+  const source = await committedFixtureSource(f, f.sha), admitted = await openManagedSlot(source, f.execution);
   const slot = boundary === 'protocol' ? protocolComponentSlot(admitted) : admitted;
   const receipt: ManagedReceipt = { schemaVersion: 2, slotId: slot.slotId, source,
     report: { schemaVersion: 2, command: 'publish', runId: slot.runId, sourceRoot: source.root, configPath: source.configPath,
@@ -46,11 +53,6 @@ const fixture = async (boundary: 'protocol' | 'admission' = 'protocol') => {
   await slot.lock.release();
   return { ...f, source, slot, receipt };
 };
-it('selects the frozen publish receipt after later source/config changes', async () => {
-  const f = await fixture('admission'); await writeFile(resolve(f.cwd, 'release.config.json'), '{"later":"configuration"}'); f.commit();
-  const selected = await selectManagedPublication(f.cwd, 'release.config.json');
-  expect(selected.source.sha).toBe(f.source.sha); expect(selected.source.config).toEqual(f.config);
-});
 it('rejects a source remote change instead of silently retargeting a historical receipt', async () => {
   const f = await fixture('admission'); git(f.cwd, 'remote', 'set-url', 'origin', resolve(f.root, 'different.git'));
   await expect(selectManagedPublication(f.cwd, 'release.config.json')).rejects.toMatchObject({ code: 'SOURCE_CHANGED' });
@@ -61,7 +63,7 @@ it('rejects a replaced slot anchor', async () => {
   await writeFile(f.slot.paths.anchorPath, JSON.stringify({ ...anchor, slotId: '00000000-0000-0000-0000-000000000000' }));
   await expect(selectManagedPublication(f.cwd, 'release.config.json')).rejects.toMatchObject({ code: 'SLOT_STATE' });
 });
-it('status uses the historical target without changing metadata or creating a checkout', async () => {
+it('status uses the same historical receipt after valid and invalid config changes without creating a checkout', async () => {
   const f = await fixture('admission'); Object.assign(f.config.vercel, { projectId: 'prj_changed' });
   await writeFile(resolve(f.cwd, 'release.config.json'), JSON.stringify(f.config)); f.commit();
   const requests: string[] = [], before = await readFile(f.slot.paths.anchorPath);
@@ -74,16 +76,23 @@ it('status uses the historical target without changing metadata or creating a ch
   expect(requests.length).toBeGreaterThan(0); expect(requests.join(' ')).not.toContain('prj_changed');
   expect(await readFile(f.slot.paths.anchorPath)).toEqual(before);
   await expect(readFile(resolve(f.slot.paths.checkoutRoot, 'package.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+
+  await writeFile(resolve(f.cwd, 'release.config.json'), '{"later":true}'); f.commit();
+  const selected = await selectManagedPublication(f.cwd, 'release.config.json');
+  expect(selected.source.sha).toBe(f.source.sha); expect(selected.source.config).toEqual(f.source.config);
+  expect(await runRelease({ cwd: f.cwd, command: 'status', transport }))
+    .toMatchObject({ candidateSha: f.source.sha, error: { code: 'DEPLOYMENT_MISSING' } });
+  expect(await readFile(f.slot.paths.anchorPath)).toEqual(before);
 });
 it('classifies real Git ancestry without fetching or changing refs', async () => {
-  const f = await fixture();
+  const f = await managedFixture(); fixtures.push(f);
   await writeFile(resolve(f.cwd, 'source.txt'), 'later'); const later = f.commit();
   const fork = git(f.cwd, 'commit-tree', `${f.initial}^{tree}`, '-p', f.initial, '-m', 'fork');
-  expect(await classifyRemoteRef(f.execution, f.source.sha, f.source.sha)).toBe('candidate');
-  expect(await classifyRemoteRef(f.execution, f.source.sha, f.initial)).toBe('before');
-  expect(await classifyRemoteRef(f.execution, f.source.sha, later)).toBe('superseded');
-  expect(await classifyRemoteRef(f.execution, f.source.sha, fork)).toBe('diverged');
-  expect(await classifyRemoteRef(f.execution, f.source.sha, 'f'.repeat(40))).toBe('unknown');
+  expect(await classifyRemoteRef(f.execution, f.sha, f.sha)).toBe('candidate');
+  expect(await classifyRemoteRef(f.execution, f.sha, f.initial)).toBe('before');
+  expect(await classifyRemoteRef(f.execution, f.sha, later)).toBe('superseded');
+  expect(await classifyRemoteRef(f.execution, f.sha, fork)).toBe('diverged');
+  expect(await classifyRemoteRef(f.execution, f.sha, 'f'.repeat(40))).toBe('unknown');
   expect(f.ref('main')).toBe(f.initial);
 });
 it('recovers a retained old lock with real closed-process evidence and a pending install junction', async () => testTasks.run(async () => {
@@ -111,11 +120,6 @@ it('recovers a retained old lock with real closed-process evidence and a pending
   const reused = await openManagedSlot(f.source, f.execution);
   expect(reused.slotId).toBe(f.slot.slotId); await reused.lock.release();
 }));
-it('routes public status through the frozen receipt even when current config no longer validates', async () => {
-  const f = await fixture('admission'); await writeFile(resolve(f.cwd, 'release.config.json'), '{"later":true}'); f.commit();
-  const transport: ReleaseTransport = { api: async path => path.startsWith('/v9/projects') ? { id: 'prj_fixture', accountId: 'team_fixture', link: { type: 'github', org: 'fixture', repo: 'repository', repoId: 101, productionBranch: 'main', gitCredentialId: 'fixture', deployHooks: [] } } : { deployments: [] }, buildInfo: async () => ({}) };
-  expect(await runRelease({ cwd: f.cwd, command: 'status', transport })).toMatchObject({ candidateSha: f.source.sha, error: { code: 'DEPLOYMENT_MISSING' } });
-});
 it('reports current candidate observations without rewriting an archived unknown push outcome', async () => {
   const f = await fixture(), state = JSON.parse(await readFile(f.slot.paths.statePath, 'utf8')) as ManagedState;
   const effects = { ...state.effects, releasePush: 'unknown' as const };

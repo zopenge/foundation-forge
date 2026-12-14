@@ -6,6 +6,8 @@ export function fixtureExec(command: string, args: readonly string[], options: E
     let outcome: { error: Error | null; stdout: string; stderr: string } | undefined;
     const child = execFile(command, [...args], { ...options, encoding: 'utf8', windowsHide: true },
       (error, stdout, stderr) => { outcome = { error, stdout, stderr }; });
+    // 测试子进程无需交互，先关闭输入管道，再等待子进程退出。
+    child.stdin?.end();
     child.once('close', () => {
       if (!outcome) reject(new Error('FIXTURE_CHILD_RESULT_MISSING'));
       else if (outcome.error) reject(outcome.error);

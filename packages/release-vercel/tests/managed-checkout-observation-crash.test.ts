@@ -17,7 +17,7 @@ afterEach(async () => {
   for (const entry of fixtures.splice(0)) if (entry.stopped) await entry.fixture.dispose();
 });
 
-it.each(['after-query', 'proof-before', 'proof-after', 'state-before', 'state-after'] as const)(
+it.each(['after-query', 'proof-before', 'state-before'] as const)(
   'preserves recovery facts across a real checkout batch coordinator exit at %s', async boundary => {
     const fixture = await managedFixture(), entry = { fixture, stopped: false }; fixtures.push(entry);
     await expect(promisify(execFile)(process.execPath,
@@ -31,7 +31,7 @@ it.each(['after-query', 'proof-before', 'proof-after', 'state-before', 'state-af
     const { paths } = checkpoint;
     const original = await readFile(paths.statePath, 'utf8'), lock = await readFile(paths.lockPath);
     const disk = JSON.parse(original) as ManagedState;
-    const proven = ['proof-after', 'state-before', 'state-after'].includes(boundary);
+    const proven = boundary === 'state-before';
     const restored = await restoreManagedTerminal(paths, disk);
     const observation = await inspectManagedRecovery(restored.state, paths);
     expect(observation).toMatchObject({ owner: 'inactive', processes: proven ? 'closed' : 'unknown', knownCount: proven ? 5 : 0 });

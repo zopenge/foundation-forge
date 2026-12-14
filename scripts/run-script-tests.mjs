@@ -3,10 +3,13 @@ import { basename, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { discoverWorkspacePackageModel } from './workspace-packages.mjs';
 import { createTestRunContext } from './test-run-context.mjs';
+import { parseCoverageShard } from './ci-coverage-shards.mjs';
 
 const repositoryRoot = fileURLToPath(new URL('../', import.meta.url));
+const directory = resolve(repositoryRoot, 'scripts/tests');
 const invalidScheduling = () => new Error('SCRIPT_TEST_SCHEDULING_INVALID');
 const validWeight = value => typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= 86_400;
+const readScheduling = async () => JSON.parse(await readFile(new URL('./script-tests.verify.json', import.meta.url), 'utf8'));
 
 /** 权重只影响分组；每个文件仍在原监督Job中逐文件隔离执行。 */
 export const groupScriptTestFiles = (files, scheduling, count, available = files) => {
@@ -30,17 +33,27 @@ export const groupScriptTestFiles = (files, scheduling, count, available = files
   return groups.map(group => group.files.sort((left, right) => left.index - right.index).map(value => value.file));
 };
 
-export const runScriptTestSuite = async (context, { files: selected, scheduling: suppliedScheduling } = {}) => {
-  const directory = resolve(repositoryRoot, 'scripts/tests');
-  const available = (await readdir(directory)).filter(name => name.endsWith('.test.mjs')).sort().map(name => resolve(directory, name));
+export const discoverScriptTestFiles = async () => (await readdir(directory)).filter(name => name.endsWith('.test.mjs'))
+  .sort().map(name => resolve(directory, name));
+
+export async function selectScriptSuiteFiles(args) {
+  if (!args.length) return undefined;
+  if (args.length !== 2 || args[0] !== '--ci-shard') throw invalidScheduling();
+  const { index, count } = parseCoverageShard(args[1]);
+  const [files, scheduling] = await Promise.all([discoverScriptTestFiles(), readScheduling()]);
+  const groups = groupScriptTestFiles(files.map(file => basename(file)), scheduling, count);
+  return groups[index - 1].map(file => resolve(directory, file));
+}
+
+export const runScriptTestSuite = async (context, { files: selected, scheduling: suppliedScheduling, serial = false } = {}) => {
+  const available = await discoverScriptTestFiles();
   const files = selected ? selected.map(path => resolve(repositoryRoot, path)) : available;
   if (!files.length || files.some(path => !available.includes(path)) || new Set(files).size !== files.length) throw new Error('QUICK_SCRIPT_SELECTION_INVALID');
   // 每组预约父测试CLI和一个既有嵌套worker；单槽模式沿用原有嵌套例外。
   const workers = Math.min(2, context.budget.limit);
-  const scheduling = suppliedScheduling === undefined
-    ? JSON.parse(await readFile(new URL('./script-tests.verify.json', import.meta.url), 'utf8')) : suppliedScheduling;
-  const groups = groupScriptTestFiles(files.map(file => basename(file)), scheduling,
-    Math.min(files.length, Math.max(1, Math.floor(context.budget.limit / workers))), available.map(file => basename(file)))
+  const scheduling = suppliedScheduling === undefined ? await readScheduling() : suppliedScheduling;
+  const count = serial ? 1 : Math.min(files.length, Math.max(1, Math.floor(context.budget.limit / workers)));
+  const groups = groupScriptTestFiles(files.map(file => basename(file)), scheduling, count, available.map(file => basename(file)))
     .map(group => group.map(file => resolve(directory, file)));
   const failures = []; let cancelling;
   const results = await Promise.allSettled(groups.map((group, index) => context.budget.run({ name: 'test:scripts', workers }, async lease => {
@@ -64,9 +77,10 @@ export const runScriptTestSuite = async (context, { files: selected, scheduling:
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   let context;
   try {
+    const files = await selectScriptSuiteFiles(process.argv.slice(2));
     const model = await discoverWorkspacePackageModel({ repositoryRoot });
     context = await createTestRunContext({ packages: model.packages });
-    await runScriptTestSuite(context);
+    await runScriptTestSuite(context, { files });
   } catch (error) { process.stderr.write(`${error.stack ?? error}\n`); process.exitCode = 1; }
   finally { try { await context?.finalize(); } catch (error) { process.stderr.write(`${error.stack ?? error}\n`); process.exitCode = 1; } }
 }

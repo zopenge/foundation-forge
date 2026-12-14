@@ -1,10 +1,13 @@
+import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFile, mkdir, readFile, readdir, rename, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, readFile, readdir, rename, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { performance } from 'node:perf_hooks';
 import process from 'node:process';
 import { releaseErrorCodes } from '@openge/forge-release-vercel';
 import { runRelease, validateReleaseConfig } from '@openge/forge-release-vercel/node';
 import { verifyCompletionConsumer } from './completion-consumer.mjs';
+import { prepareFixtureGitHistory } from './fixture-git-history.mjs';
 import { verifyNotStartedConsumer } from './not-started-consumer.mjs';
 import { verifyUnstartedConsumer } from './unstarted-consumer.mjs';
 
@@ -18,9 +21,17 @@ if (result.status !== 2 || JSON.parse(result.stdout).error.code !== 'ARGUMENT_IN
 const report = await runRelease({ command: 'check', cwd: process.cwd(), configPath: 'absent-config.json' });
 if (report.ok || report.error?.code !== 'CONFIG_READ') throw new Error('release Node consumer contract failed');
 
+let measuredAt = performance.now();
+const mark = phase => {
+  const now = performance.now();
+  process.stdout.write(`${JSON.stringify({ event: 'release-consumer-timing', phase, elapsedMs: Math.round(now - measuredAt) })}\n`);
+  measuredAt = now;
+};
+
 // 两个独立 Git 输入根消费已安装 tarball，只经过公开 Node/CLI 入口。
+const commandTimeout = 600_000;
 const execute = (cwd, command, args) => {
-  const result = spawnSync(command, args, { cwd, encoding: 'utf8', shell: false, windowsHide: true, timeout: 600_000 });
+  const result = spawnSync(command, args, { cwd, encoding: 'utf8', shell: false, windowsHide: true, timeout: commandTimeout });
   if (result.status !== 0) throw new Error(`${command} failed: ${result.error?.message ?? ''}\n${result.stdout}\n${result.stderr}`);
   return result.stdout.trim();
 };
@@ -31,10 +42,8 @@ if (!/^\d+\.\d+\.\d+$/u.test(pnpmVersion)) throw new Error('consumer pnpm versio
 const base = resolve(process.cwd(), 'tmp/managed-consumers'); await mkdir(base, { recursive: true });
 for (const name of ['alpha', 'beta']) {
   const root = resolve(base, name), cwd = resolve(root, 'source with spaces'), remote = resolve(root, 'remote.git');
-  await mkdir(root, { recursive: true });
-  execute(root, 'git', ['init', '--bare', remote]); execute(root, 'git', ['init', '-b', 'dev', cwd]);
+  await mkdir(cwd, { recursive: true });
   const git = (...args) => execute(cwd, 'git', args);
-  git('config', 'user.name', 'Consumer'); git('config', 'user.email', 'consumer@example.invalid'); git('remote', 'add', 'origin', remote);
   const managedSource = { mode: 'managed-commit', slotPath: 'state/release-slot', maxBytes: 2147483648, minFreeBytes: 5368709120,
       sampleIntervalMs: 1000, install: { packageManager: 'pnpm' }, prepare: [{ command: 'node', args: ['-e',
         'const f=require("node:fs"),p=require("node:path");const link=p.resolve("node_modules/pending"),target=p.resolve("node_modules/.pnpm/pending/node_modules/dependency");f.mkdirSync(p.dirname(link),{recursive:true});try{f.lstatSync(link)}catch(e){if(e.code!=="ENOENT")throw e;f.symlinkSync(target,link,"junction")}'
@@ -58,9 +67,13 @@ for (const name of ['alpha', 'beta']) {
   if (name === 'alpha') await copyFile(resolve(import.meta.dirname, 'install-journal.mjs'), resolve(cwd, 'install-journal.mjs'));
   await writeFile(resolve(cwd, 'pnpm-workspace.yaml'), 'packages: []\n');
   await writeFile(resolve(cwd, 'pnpm-lock.yaml'), "lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\nimporters:\n\n  .: {}\n");
-  await writeFile(resolve(cwd, 'source.txt'), 'initial\n'); git('add', '.'); git('commit', '-m', 'initial'); git('push', 'origin', 'HEAD:dev', 'HEAD:main');
-  const initial = git('rev-parse', 'HEAD'); await writeFile(resolve(cwd, 'source.txt'), 'candidate\n'); git('add', '-u'); git('commit', '-m', 'candidate');
-  const sha = git('rev-parse', 'HEAD'); await writeFile(resolve(cwd, 'user-note'), 'preserve');
+  await writeFile(resolve(cwd, 'source.txt'), 'initial\n');
+  const gitStarted = performance.now();
+  const { initial, sha } = await prepareFixtureGitHistory(root, cwd, remote, { 'source.txt': 'candidate\n' },
+    { name: 'Consumer', email: 'consumer@example.invalid', timeout: commandTimeout });
+  process.stdout.write(`${JSON.stringify({ event: 'release-consumer-git-prepare', fixture: name,
+    elapsedMs: Math.round(performance.now() - gitStarted) })}\n`);
+  await writeFile(resolve(cwd, 'user-note'), 'preserve');
   if (name === 'alpha') {
     git('config', 'core.autocrlf', 'true');
     await writeFile(resolve(cwd, '.git/info/attributes'), '.gitignore !text !eol\n');
@@ -69,6 +82,16 @@ for (const name of ['alpha', 'beta']) {
     git('add', '--', '.gitignore');
     if (git('diff', '--cached', '--', '.gitignore') !== '' || git('status', '--porcelain=v1', '--untracked-files=no') !== '') throw new Error('CRLF fixture baseline is not clean');
     if (!(await readFile(resolve(cwd, '.gitignore'), 'utf8')).includes('\r\n') || git('diff', 'HEAD', '--', '.gitignore') !== '') throw new Error('CRLF checkout fixture was not materialized');
+  }
+  mark(name === 'alpha' ? 'managed-fixture' : 'workspace-fixture');
+  let assertAbandonedHistory;
+  if (name === 'alpha') {
+    // 两种停止都发生在首次 Git 命令真正启动之前。共用同一来源，保留首次完整安装之前的空 checkout。
+    assertAbandonedHistory = await verifyUnstartedConsumer({ cwd, binary: binaries['forge-vercel-release'], sha, execute });
+    mark('unstarted-retirement');
+    await verifyNotStartedConsumer({ cwd, binary: binaries['forge-vercel-release'], sha, execute });
+    await assert.rejects(lstat(resolve(cwd, 'state/release-slot/checkout')), { code: 'ENOENT' });
+    mark('not-started-recovery');
   }
   // alpha的同一次公开managed prebuilt检查覆盖CRLF、junction、构建与可移植制品；beta验证CLI workspace。
   // completion的公开publish/CLI retry保留另一条真实准备链，安装失败/同槽重试另由managed-resume承担。
@@ -81,7 +104,9 @@ for (const name of ['alpha', 'beta']) {
   const expected = ['check', sha, executionRoot];
   if (JSON.stringify(JSON.parse(first.steps.find(step => step.name === 'check:0')?.stdout ?? 'null')) !== JSON.stringify(expected)) throw new Error('tarball frozen command metadata mismatch');
   if (!(await readFile(resolve(executionRoot, 'pnpm-lock.yaml'))).equals(lock)) throw new Error('frozen lock changed');
+  mark(name === 'alpha' ? 'managed-check' : 'workspace-check');
   if (name === 'alpha') {
+    await assertAbandonedHistory();
     const before = await readFile(resolve(cwd, 'state/release-slot/state.json'));
     const installs = JSON.parse(before.toString('utf8')).processes.filter(command => command.name === 'install');
     const install = installs[0], steps = first.steps.filter(step => step.name === 'install');
@@ -104,9 +129,7 @@ for (const name of ['alpha', 'beta']) {
       || recovered.processes?.status !== 'closed' || recovered.steps.some(step => step.name === 'install' || step.name.startsWith('check:')))
       throw new Error(`tarball managed CLI recovery failed: ${JSON.stringify(recovered.error)}`);
     if (!(await readFile(resolve(cwd, 'state/release-slot/state.json'))).equals(before)) throw new Error('CLI recovery changed stopped history');
-    const assertAbandonedHistory = await verifyUnstartedConsumer({ cwd, binary: binaries['forge-vercel-release'], sha, execute });
-    await verifyNotStartedConsumer({ cwd, binary: binaries['forge-vercel-release'], sha, execute });
-    await assertAbandonedHistory();
+    mark('closed-recovery');
   }
   const sourceState = { branch: git('branch', '--show-current'), tracked: git('status', '--porcelain=v1', '--untracked-files=no'), note: await readFile(resolve(cwd, 'user-note'), 'utf8') };
   if (sourceState.branch !== 'dev' || sourceState.tracked !== '' || sourceState.note !== 'preserve') throw new Error(`source changed: ${JSON.stringify(sourceState)}`);
@@ -120,7 +143,7 @@ for (const name of ['alpha', 'beta']) {
     git('add', '-u'); git('commit', '-m', 'managed admission');
     const rejectedSha = git('rev-parse', 'HEAD'), foreign = resolve(cwd, 'state/release-slot'); await mkdir(foreign, { recursive: true });
     const rejected = spawnSync(process.execPath, [binaries['forge-vercel-release'], 'check', '--cwd', cwd],
-      { cwd, encoding: 'utf8', shell: false, windowsHide: true, timeout: 600_000 });
+      { cwd, encoding: 'utf8', shell: false, windowsHide: true, timeout: commandTimeout });
     const failure = JSON.parse(rejected.stdout);
     if (rejected.status !== 1 || failure.ok || failure.candidateSha !== rejectedSha || failure.error?.code !== 'SLOT_FOREIGN'
       || failure.steps.some(step => step.name === 'install' || step.name.startsWith('check:')) || (await readdir(foreign)).length)
@@ -151,4 +174,5 @@ for (const name of ['alpha', 'beta']) {
   if (loaded !== 'public-tarball-layout') throw new Error('public tarball moved link closure failed');
   await verifyCompletionConsumer({ cwd, config: prebuilt, git, binary: binaries['forge-vercel-release'] });
   }
+  mark(name === 'alpha' ? 'artifact-and-completion' : 'foreign-slot');
 }

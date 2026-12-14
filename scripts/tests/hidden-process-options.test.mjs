@@ -180,24 +180,34 @@ test('detached writer fixtures hide their child windows while keeping detachment
   const programs = [...source.matchAll(/const parent = (`[^`]+`);/gu)];
   assert.equal(programs.length, 2);
   const expectedArguments = [['-e', 'writer-source', 'marker'], ['-e', 'writer-source', 'marker', 'output']];
-  const expectedTimers = [[2500], []];
   for (const [index, match] of programs.entries()) {
     const program = runInNewContext(`(${match[1]})`, { writer: 'writer-source' });
-    const calls = [], timers = []; let unrefs = 0;
+    const calls = [], timers = [], cleared = [];
+    let unrefs = 0, writerStarted = false;
     runInNewContext(program, {
       process: { execPath: '/node', argv: ['parent', 'marker', 'output'], exit() { throw new Error('parent exited during injection'); } },
       require: name => {
+        if (name === 'node:fs') return { existsSync: path => { assert.equal(path, 'marker'); return writerStarted; } };
         assert.equal(name, 'node:child_process');
         return { spawn: (command, args, options) => {
           calls.push({ command, args: Array.from(args), options: { ...options } });
           return { unref() { unrefs++; } };
         } };
       },
-      setTimeout: (_callback, milliseconds) => { timers.push(milliseconds); },
+      setInterval: callback => { timers.push(callback); return callback; },
+      clearInterval: timer => { cleared.push(timer); },
     });
     assert.equal(calls.length, 1); assert.equal(calls[0].command, '/node');
     assert.deepEqual(calls[0].args, expectedArguments[index]);
     assert.deepEqual(calls[0].options, { stdio: 'ignore', detached: true, windowsHide: true });
-    assert.equal(unrefs, 1); assert.deepEqual(timers, expectedTimers[index]);
+    assert.equal(unrefs, 1);
+    if (index === 0) {
+      assert.equal(timers.length, 1);
+      timers[0]();
+      assert.deepEqual(cleared, []);
+      writerStarted = true;
+      timers[0]();
+      assert.deepEqual(cleared, timers);
+    } else assert.deepEqual(timers, []);
   }
 });

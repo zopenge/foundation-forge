@@ -19,7 +19,7 @@
   },
   "scripts": {
     "build": "pnpm --recursive --if-present run build",
-    "lint": "eslint . --max-warnings 0",
+    "lint": "node ./scripts/verify-consumer-boundary.mjs && eslint . --max-warnings 0",
     "typecheck": "pnpm run build && pnpm run typecheck:built",
     "typecheck:built": "pnpm --recursive --if-present run typecheck",
     "test": "pnpm --recursive --if-present run test",

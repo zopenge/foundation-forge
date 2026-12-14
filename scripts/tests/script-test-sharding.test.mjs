@@ -9,6 +9,27 @@ import { createTestWorkerBudget } from '../test-worker-budget.mjs';
 const { runScriptTestSuite } = scriptTests;
 const groupScriptTestFiles = (...args) => scriptTests.groupScriptTestFiles(...args);
 
+test('the one-worker full script suite includes every discovered file once in one supervised group', async () => {
+  const expected = await scriptTests.discoverScriptTestFiles();
+  const groups = [];
+  await runScriptTestSuite({ budget: { limit: 1, run: (spec, task) => {
+    assert.equal(spec.workers, 1);
+    return task({ workers: 1 });
+  } }, execute: async spec => { groups.push(spec.args.slice(1)); } });
+  assert.ok(expected.length > 0);
+  assert.deepEqual(groups, [expected]);
+});
+
+test('the two Windows CI script partitions cover every discovered file exactly once', async () => {
+  const expected = await scriptTests.discoverScriptTestFiles();
+  const groups = await Promise.all(['1/2', '2/2'].map(shard => scriptTests.selectScriptSuiteFiles(['--ci-shard', shard])));
+  assert.ok(groups.every(group => group.length > 0));
+  assert.deepEqual(groups.flat().sort(), expected);
+  assert.equal(await scriptTests.selectScriptSuiteFiles([]), undefined);
+  await assert.rejects(scriptTests.selectScriptSuiteFiles(['--ci-shard', '3/2']), /CI_SHARD_ARGUMENT/u);
+  await assert.rejects(scriptTests.selectScriptSuiteFiles(['--ci-shard']), /SCRIPT_TEST_SCHEDULING_INVALID/u);
+});
+
 const gate = () => { let resolve; const promise = new Promise(accept => { resolve = accept; }); return { promise, resolve }; };
 const fixtures = ['scripts/tests/test-worker-budget.test.mjs', 'scripts/tests/spawn-options.test.mjs',
   'scripts/tests/script-test-launch.test.mjs', 'scripts/tests/script-test-sharding.test.mjs', 'scripts/tests/quick-check.test.mjs'];
@@ -82,6 +103,14 @@ test('script groups reserve both parent and nested slots and cover selected file
   assert.deepEqual([...files].sort(), fixtures.map(value => fileURLToPath(new URL(`../../${value}`, import.meta.url))).sort());
   assert.equal(new Set(files).size, fixtures.length);
   for (const call of calls) { assert.equal(call.nestedWorkerLimit, 1); assert.ok(call.args.length > 1); }
+});
+
+test('Windows CI scripts stay sequential within a four-slot coverage job', async () => {
+  const groups = [];
+  await runScriptTestSuite({ budget: { limit: 4, run: (spec, task) => {
+    assert.equal(spec.workers, 2); return task({ workers: 2 });
+  } }, execute: async spec => { groups.push(spec.args.slice(1).map(file => basename(file))); } }, { files: fixtures, serial: true });
+  assert.deepEqual(groups, [fixtures.map(file => basename(file))]);
 });
 
 test('one actual worker keeps the existing single supervised script group', async () => {

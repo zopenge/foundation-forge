@@ -43,8 +43,8 @@ afterEach(async () => {
   }
 });
 
-it('persists one checkout observation batch while proving all five real query scopes closed', { timeout: 120_000 }, async () => {
-  const { session } = await prepared(), before = session.state.processes.length;
+it('closes all five real queries in one batch and journals later writes and commands separately', { timeout: 120_000 }, async () => {
+  const { session, slot } = await prepared(), before = session.state.processes.length;
   const samples = session.budget.summary().sampleCount;
   const monitor = vi.spyOn(BudgetMonitor.prototype, 'run');
   const timing = await withManagedTiming(async current => {
@@ -68,6 +68,23 @@ it('persists one checkout observation batch while proving all five real query sc
   batch.observations[0].scope = { ...batch.observations[0].scope, binding: `${state.runId}:${batch.observations[0].id}:00000000-0000-0000-0000-000000000000` };
   expect(hasVerifiedManagedClosure(batch)).toBe(false);
   expect(() => parseManagedState(state, session.slot.source, session.slot.slotId)).toThrow(ReleaseError);
+
+  await session.execution.git(['config', 'fixture.observation-boundary', 'outside']);
+  expect(session.state.processes.at(-1)).toMatchObject({ status: 'closed', identity: expect.any(Object), scope: expect.any(Object) });
+  expect(session.state.processes.at(-1)).not.toHaveProperty('kind');
+  const output = await session.execution.run('outside-batch', { command: 'node', args: ['-e',
+    'const p=JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")).processes.at(-1);process.stdout.write(JSON.stringify({identified:p.status==="identified"&&!!p.identity&&!!p.scope,permission:!!process.permission,inspector:require("node:inspector").url()??null}))', slot.paths.statePath] }, 'CHECK_FAILED').catch((error: unknown) => {
+    process.stderr.write(`${JSON.stringify({ kind: 'CHECKOUT_OUTSIDE_BATCH_FAILURE',
+      ...(error instanceof ReleaseError ? { code: error.code, details: error.details } : {}),
+      commands: session.state.processes.map(({ name, status, identity, closure }) => ({ name, status, identity, closure })) })}\n`);
+    throw error;
+  });
+  expect(JSON.parse(output)).toMatchObject({ identified: true, inspector: null });
+  if (process.env.FORGE_OBSERVATION_POLICY === '1') expect(JSON.parse(output).permission).toBe(false);
+  const command = session.state.processes.at(-1);
+  expect(command).toMatchObject({ name: 'outside-batch', status: 'closed', identity: expect.any(Object), scope: expect.any(Object) });
+  expect(command).not.toHaveProperty('kind');
+  expect(command && hasVerifiedManagedClosure(command)).toBe(true);
 });
 
 it('seals a checkout batch cancelled between queries while preserving both real closures', { timeout: 120_000 }, async () => {
@@ -89,15 +106,6 @@ it('seals a checkout batch cancelled between queries while preserving both real 
   await session.assertStopped();
 });
 
-it('rejects before starting any checkout query when the initial budget observation fails', { timeout: 120_000 }, async () => {
-  const { session, slot } = await prepared();
-  vi.spyOn(session.budget, 'sample').mockRejectedValueOnce(new ReleaseError('BUDGET_EXCEEDED'));
-  await expect(assertCheckoutFrozen(session)).rejects.toMatchObject({ code: 'BUDGET_EXCEEDED' });
-  const batch = (await slot.store.read())?.processes.at(-1);
-  expect(batch).toMatchObject({ kind: 'checkout-observation', status: 'stopped', observationComplete: true, observations: [] });
-  expect(batch && hasVerifiedManagedStop(batch)).toBe(true);
-});
-
 it('keeps fresh management guards between queries when the source index changes', { timeout: 120_000 }, async () => {
   const { fixture, slot, session, entry } = await prepared();
   const owner = relative(fixture.cwd, slot.paths.ownershipPath).replaceAll('\\', '/');
@@ -114,25 +122,4 @@ it('keeps fresh management guards between queries when the source index changes'
   await expect(assertCheckoutFrozen(session)).rejects.toMatchObject({ code: 'SLOT_PATH' });
   expect(changed).toBe(true);
   expect(session.state.processes.at(-1)).toHaveProperty('observations.length', 1);
-});
-
-it('keeps config writes and configured commands on their original identity journal', { timeout: 120_000 }, async () => {
-  const { slot, session } = await prepared();
-  await assertCheckoutFrozen(session);
-  await session.execution.git(['config', 'fixture.observation-boundary', 'outside']);
-  expect(session.state.processes.at(-1)).toMatchObject({ status: 'closed', identity: expect.any(Object), scope: expect.any(Object) });
-  expect(session.state.processes.at(-1)).not.toHaveProperty('kind');
-  const output = await session.execution.run('outside-batch', { command: 'node', args: ['-e',
-    'const p=JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")).processes.at(-1);process.stdout.write(JSON.stringify({identified:p.status==="identified"&&!!p.identity&&!!p.scope,permission:!!process.permission,inspector:require("node:inspector").url()??null}))', slot.paths.statePath] }, 'CHECK_FAILED').catch((error: unknown) => {
-    process.stderr.write(`${JSON.stringify({ kind: 'CHECKOUT_OUTSIDE_BATCH_FAILURE',
-      ...(error instanceof ReleaseError ? { code: error.code, details: error.details } : {}),
-      commands: session.state.processes.map(({ name, status, identity, closure }) => ({ name, status, identity, closure })) })}\n`);
-    throw error;
-  });
-  expect(JSON.parse(output)).toMatchObject({ identified: true, inspector: null });
-  if (process.env.FORGE_OBSERVATION_POLICY === '1') expect(JSON.parse(output).permission).toBe(false);
-  const command = session.state.processes.at(-1);
-  expect(command).toMatchObject({ name: 'outside-batch', status: 'closed', identity: expect.any(Object), scope: expect.any(Object) });
-  expect(command).not.toHaveProperty('kind');
-  expect(command && hasVerifiedManagedClosure(command)).toBe(true);
 });

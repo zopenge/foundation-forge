@@ -155,7 +155,7 @@ it('keeps the queued first failure when a retained atomic file blocks later jour
 it('does not treat an exited parent as proof that its writer child closed', async () => {
   const f = await fixture(), path = resolve(f.slot.paths.slotRoot, 'child-writes');
   const writer = 'setInterval(()=>require("node:fs").appendFileSync(process.argv[1],"x"),100)';
-  const parent = `const child=require("node:child_process").spawn(process.execPath,["-e",${JSON.stringify(writer)},process.argv[1]],{stdio:"ignore",detached:true,windowsHide:true});child.unref();setTimeout(()=>process.exit(0),2500)`;
+  const parent = `const fs=require("node:fs");const path=process.argv[1];const child=require("node:child_process").spawn(process.execPath,["-e",${JSON.stringify(writer)},path],{stdio:"ignore",detached:true,windowsHide:true});child.unref();const ready=setInterval(()=>{if(fs.existsSync(path))clearInterval(ready)},25)`;
   const result = await f.session.execution.run('parent-child', { command: 'node', args: ['-e', parent, path] }, 'CHECK_FAILED').then(value => ({ value }), (error: unknown) => ({ error }));
   expect(result, JSON.stringify(f.session.state.processes)).toMatchObject({ error: { code: 'PROCESS_STATE_UNKNOWN' } });
   expect(f.session.state.processes[0]?.closure?.ownedScope).toMatchObject({ status: 'unknown', reason: 'descendants-remained', empty: true });
@@ -182,14 +182,20 @@ it('keeps cancellation failed while distinguishing safe stopping from normal clo
 });
 it('fails closed when a recorded running identity changes', async () => {
   const f = await fixture(), path = resolve(f.slot.paths.slotRoot, 'identity-started');
-  const pending = f.session.execution.run('identity-change', { command: 'node', args: ['-e', 'require("node:fs").writeFileSync(process.argv[1],"started");setTimeout(()=>{},2500)', path] }, 'CHECK_FAILED');
+  const release = resolve(f.slot.paths.slotRoot, 'identity-release'), controller = new AbortController();
+  const pending = f.session.execution.run('identity-change', { command: 'node', args: ['-e',
+    'const fs=require("node:fs");fs.writeFileSync(process.argv[1],"started");const ready=setInterval(()=>{if(fs.existsSync(process.argv[2]))clearInterval(ready)},25)',
+    path, release] }, 'CHECK_FAILED', undefined, controller.signal);
   const result = pending.then(value => ({ value }), (error: unknown) => ({ error }));
-  for (let i = 0; i < 60; i++) { try { await readFile(path); break; } catch { await new Promise(accept => setTimeout(accept, 100)); } }
-  const command = f.session.state.processes[0];
-  if (!command?.identity) throw new Error('fixture did not acquire identity');
-  command.identity = { ...command.identity, startToken: 'changed-recorded-identity' };
-  const observed = await result;
-  expect(observed, JSON.stringify(observed)).toMatchObject({ error: { code: 'PROCESS_STATE_UNKNOWN' } });
+  try {
+    await expect.poll(() => readFile(path, 'utf8'), { timeout: 6000 }).toBe('started');
+    const command = f.session.state.processes[0];
+    if (!command?.identity) throw new Error('fixture did not acquire identity');
+    command.identity = { ...command.identity, startToken: 'changed-recorded-identity' };
+    await writeFile(release, 'exit');
+    const observed = await result;
+    expect(observed, JSON.stringify(observed)).toMatchObject({ error: { code: 'PROCESS_STATE_UNKNOWN' } });
+  } finally { controller.abort(); await result; }
 });
 it('reuses a completed command closure witness while still observing the current owner', async () => {
   const f = await fixture();
