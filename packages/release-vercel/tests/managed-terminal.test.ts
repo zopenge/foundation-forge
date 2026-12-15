@@ -269,6 +269,61 @@ it('keeps the slot blocked when the observed host changes before the termination
   await expect(f.session.assertStopped()).rejects.toMatchObject({ code: 'PROCESS_STATE_UNKNOWN' });
 });
 
+it.each([
+  ['prepared', 'rewrite'], ['prepared', 'copy'], ['renamed', 'rewrite'], ['renamed', 'copy'],
+] as const)('rejects a %s terminal %s without advancing state or removing changed evidence', async (boundary, change) => {
+  const f = await fixture(), paths = f.slot.paths;
+  await f.session.execution.run('once-only', { command: 'node', args: ['-e', 'require("node:fs").appendFileSync("ran","x")'] }, 'CHECK_FAILED');
+  const originalState = await readFile(paths.statePath), originalTerminal = await readFile(f.terminalPath);
+  const temporary = resolve(paths.slotRoot, '.terminal.json.next'), rename = filesystem.rename;
+  const changedPath = boundary === 'prepared' ? temporary : f.terminalPath;
+  let evidence: Buffer | undefined, identity: bigint | undefined;
+  const interfere = async () => {
+    const sealed = await readFile(changedPath);
+    expect(JSON.parse(sealed.toString()).stateTransition.to.sha256).toMatch(/^[a-f0-9]{64}$/u);
+    const before = await filesystem.lstat(changedPath, { bigint: true });
+    if (change === 'copy') {
+      await rename(changedPath, resolve(paths.checkoutRoot, 'saved'));
+      await writeFile(changedPath, sealed, { flag: 'wx' });
+    } else {
+      const marker = sealed.indexOf('"checksum":"') + '"checksum":"'.length;
+      expect(marker).toBeGreaterThan('"checksum":"'.length);
+      sealed[marker] = sealed[marker] === 48 ? 49 : 48;
+      await writeFile(changedPath, sealed);
+    }
+    identity = (await filesystem.lstat(changedPath, { bigint: true })).ino;
+    expect(identity === before.ino).toBe(change === 'rewrite');
+    evidence = sealed;
+  };
+  if (boundary === 'prepared') {
+    const check = f.slot.assertMetadataOwned.bind(f.slot);
+    vi.spyOn(f.slot, 'assertMetadataOwned').mockImplementation(async () => {
+      await check();
+      const exists = await filesystem.lstat(temporary).catch((error: unknown) => {
+        if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined;
+        throw error;
+      });
+      if (!evidence && exists) await interfere();
+    });
+  } else {
+    vi.spyOn(filesystem, 'rename').mockImplementation(async (from, to) => {
+      await rename(from, to);
+      if (to === f.terminalPath) await interfere();
+    });
+  }
+  f.session.state.stage = 'install';
+  await expect(f.session.persist()).rejects.toMatchObject({ code: 'SLOT_STATE',
+    details: { reason: boundary === 'prepared' ? 'TERMINAL_TEMP_REPLACED' : 'METADATA_REPLACED' } });
+  expect(evidence).toBeDefined();
+  expect(await readFile(changedPath)).toEqual(evidence);
+  expect((await filesystem.lstat(changedPath, { bigint: true })).ino).toBe(identity);
+  if (boundary === 'prepared') expect(await readFile(f.terminalPath)).toEqual(originalTerminal);
+  expect(await readFile(paths.statePath)).toEqual(originalState);
+  await expect(readFile(resolve(paths.slotRoot, '.state.json.next'))).rejects.toMatchObject({ code: 'ENOENT' });
+  expect(await readFile(resolve(paths.checkoutRoot, 'ran'), 'utf8')).toBe('x');
+  await f.slot.lock.assertOwned();
+});
+
 it('rejects a copied state file after a fully merged stopping receipt', async () => {
   const f = await fixture();
   await f.session.execution.run('state-replaced', { command: 'node', args: ['-e', 'process.exit(0)'] }, 'CHECK_FAILED');
