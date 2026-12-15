@@ -263,6 +263,15 @@ importers:
         specifier: 8.21.0
         version: 8.21.0
 
+  packages/private-directory:
+    dependencies:
+      '@openge/forge-path-safety':
+        specifier: workspace:0.2.0
+        version: link:../path-safety
+      koffi:
+        specifier: 3.3.3
+        version: 3.3.3
+
   packages/process-control: {}
 
   packages/process-control-node:
