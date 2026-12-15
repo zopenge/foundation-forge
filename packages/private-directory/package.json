@@ -1,6 +1,6 @@
 {
   "name": "@openge/forge-private-directory",
-  "version": "0.1.0-rc.0",
+  "version": "0.1.0",
   "description": "Explicit Node.js private directory creation and access checks for Windows NTFS and Linux",
   "type": "module",
   "main": "./dist/index.js",
