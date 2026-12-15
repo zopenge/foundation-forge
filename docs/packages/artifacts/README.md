@@ -7,6 +7,7 @@
 | 需求 | 使用 package |
 | --- | --- |
 | 校验便携相对路径或 Node 根目录包含关系 | [`@openge/forge-path-safety`](path-safety.md) |
+| 创建私有子目录、验证目录和指定文件的访问权限及身份 | [`@openge/forge-private-directory`](private-directory.md) |
 | 在 Node 中有界读取单个文件，核对打开前后的身份并支持复核 | [`@openge/forge-file-snapshot`](file-snapshot.md) |
 | 计算或验证字节与 RFC 8785 规范 JSON 的 SHA-256 和字节长度 | [`@openge/forge-artifact-integrity`](artifact-integrity.md) |
 | 按块收发、限制并发和总容量、校验后封存文件 | [`@openge/forge-artifact-transfer`](artifact-transfer.md) |
