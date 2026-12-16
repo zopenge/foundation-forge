@@ -113,7 +113,7 @@ async function validateSchema(db: IDBDatabase, lease: AbortSignal) {
   });
 }
 
-export async function openWorkspaceDatabase(name: string): Promise<WorkspaceDatabase> {
+export async function openWorkspaceDatabase(name: string, provider: 'indexeddb' | 'opfs' = 'indexeddb'): Promise<WorkspaceDatabase> {
   let factory: IDBFactory;
   try { factory = globalThis.indexedDB; }
   catch { throw new WorkspaceError('STORAGE_UNAVAILABLE'); }
@@ -122,7 +122,7 @@ export async function openWorkspaceDatabase(name: string): Promise<WorkspaceData
   try { locks = globalThis.navigator?.locks; }
   catch { throw new WorkspaceError('LOCK_UNAVAILABLE'); }
   if (typeof locks?.request !== 'function') throw new WorkspaceError('LOCK_UNAVAILABLE');
-  const key = `@openge/forge-workspace-fs-browser/v1:${name}`;
+  const key = `@openge/forge-workspace-fs-browser/${provider === 'opfs' ? 'opfs/' : ''}v1:${name}`;
   const lease = new AbortController();
   try {
     return await locks.request(key, { mode: 'exclusive' }, async held => {
