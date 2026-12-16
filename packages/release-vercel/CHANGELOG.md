@@ -1,5 +1,11 @@
 # @openge/forge-release-vercel
 
+## 0.15.7
+
+### Patch Changes
+
+- 178a3d1: Validate reserved metadata against the original file identity and bytes before and after rename. Reject changed terminal receipts before committing the next state and retain unverified evidence for inspection.
+
 ## 0.15.6
 
 ### Patch Changes
