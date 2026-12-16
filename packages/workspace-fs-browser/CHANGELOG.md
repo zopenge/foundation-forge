@@ -1,5 +1,11 @@
 # @openge/forge-workspace-fs-browser
 
+## 1.1.0
+
+### Minor Changes
+
+- 95ff339: Add an explicit `/opfs` entry for browser workspaces with verified range and stream reads, resumable sequential writers, and atomic publication across windows and dedicated workers.
+
 ## 1.0.1
 
 ### Patch Changes

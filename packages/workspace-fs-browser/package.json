@@ -1,6 +1,6 @@
 {
   "name": "@openge/forge-workspace-fs-browser",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "Explicit browser workspaces with transactional persistent storage",
   "type": "module",
   "main": "./dist/index.js",
