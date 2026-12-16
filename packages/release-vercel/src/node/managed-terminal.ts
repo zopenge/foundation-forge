@@ -178,8 +178,8 @@ export async function createTerminalWriter(slot: ManagedSlot, state: ManagedStat
     if (saved) {
       const updated = sealTerminal({ schemaVersion: saved.schemaVersion, kind: saved.kind, runId: saved.runId, slotId: saved.slotId,
         sourceSha: saved.sourceSha, configSha256: saved.configSha256, host: saved.host, command: saved.command, files: { ...files }, stateTransition: { to: next } });
-      await writeReservedMetadata(path, updated, paths, minFreeBytes, assertOwned);
-      terminalFile = await inspectMetadataFile(path, terminalLimit); await assertOwned(); saved = updated;
+      terminalFile = await writeReservedMetadata(path, updated, paths, minFreeBytes, assertOwned);
+      await assertOwned(); saved = updated;
     }
     prepared = next;
   }, acceptState: async current => {
@@ -200,8 +200,7 @@ export async function createTerminalWriter(slot: ManagedSlot, state: ManagedStat
     const body = { schemaVersion: 1 as const, kind: 'managed-terminal' as const, runId: state.runId, slotId: state.slotId,
       sourceSha: state.source.sha, configSha256: state.source.configSha256, host, files: { ...files }, command: copy };
     const sealed = sealTerminal(body);
-    await writeReservedMetadata(path, sealed, paths, minFreeBytes, assertOwned);
-    terminalFile = await inspectMetadataFile(path, terminalLimit);
+    terminalFile = await writeReservedMetadata(path, sealed, paths, minFreeBytes, assertOwned);
     await assertOwned();
     saved = sealed;
     return sealed.proofSha256;

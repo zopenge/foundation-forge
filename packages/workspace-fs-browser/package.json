@@ -13,6 +13,10 @@
     "./memory": {
       "types": "./dist/memory.d.ts",
       "import": "./dist/memory.js"
+    },
+    "./opfs": {
+      "types": "./dist/opfs.d.ts",
+      "import": "./dist/opfs.js"
     }
   },
   "files": [

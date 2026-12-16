@@ -1,6 +1,7 @@
 {
   "browserExports": [
     ".",
-    "./memory"
+    "./memory",
+    "./opfs"
   ]
 }

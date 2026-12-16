@@ -8,7 +8,7 @@ export interface BrowserWorkspaceOptions {
   readonly maxListNameBytes?: number;
 }
 
-export function createBrowserWorkspace(options: BrowserWorkspaceOptions): WorkspaceBase {
+export function workspaceSettings(options: BrowserWorkspaceOptions) {
   if (typeof options?.name !== 'string' || !options.name.trim()) throw new WorkspaceError('INVALID_OPTIONS');
   const name = options.name;
   const maxListEntries = options.maxListEntries === undefined ? 4096 : options.maxListEntries;
@@ -16,7 +16,11 @@ export function createBrowserWorkspace(options: BrowserWorkspaceOptions): Worksp
   if (!Number.isSafeInteger(maxListEntries) || maxListEntries < 0 || !Number.isSafeInteger(maxListNameBytes) || maxListNameBytes < 0) {
     throw new WorkspaceError('INVALID_OPTIONS');
   }
-  const limits = { maxListEntries, maxListNameBytes };
+  return { name, limits: { maxListEntries, maxListNameBytes } };
+}
+
+export function createBrowserWorkspace(options: BrowserWorkspaceOptions): WorkspaceBase {
+  const { name, limits } = workspaceSettings(options);
   return new WorkspaceBase({ synchronous: false, persistence: 'persistent', maxFileBytes: null, quotaBytes: null, ...limits },
     async () => workspaceFiles(await openWorkspaceDatabase(name), limits));
 }

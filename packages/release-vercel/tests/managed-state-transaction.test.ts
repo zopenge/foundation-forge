@@ -16,12 +16,31 @@ afterEach(async () => {
   finally { restoreQueries?.(); restoreQueries = undefined; }
   for (const f of fixtures.splice(0)) await f.dispose();
 });
+async function workerFailure(source: string, phase: 'before' | 'after', stage: 'closure' | 'later') {
+  const worker = resolve(import.meta.dirname, 'helpers/state-transaction-worker.mjs');
+  try {
+    await promisify(execFile)(process.execPath, [worker, source, phase, stage], { windowsHide: true, timeout: 120_000 });
+  } catch (error) {
+    // execFile 的原始消息含完整参数。只使用子进程明确标记的有界分类。
+    const value = error as { code?: unknown; signal?: unknown; stderr?: unknown };
+    const stderr = typeof value.stderr === 'string' ? value.stderr : '';
+    return { code: typeof value.code === 'number' ? value.code : 'SPAWN_FAILURE',
+      signal: typeof value.signal === 'string' && /^SIG[A-Z]{1,12}$/u.test(value.signal) ? value.signal : null,
+      diagnostic: stderr.split(/\r?\n/u).find(line => line.startsWith('state-worker: '))?.slice(0, 1024) };
+  }
+  throw new Error('state transaction worker unexpectedly exited successfully');
+}
+it('shows bounded worker diagnostics without echoing input or a stack', async () => {
+  const result = await workerFailure('private-input', 'after', 'later');
+  expect(result).toMatchObject({ code: 1, diagnostic: expect.stringContaining('"point":"input"') });
+  expect(JSON.stringify(result)).not.toContain('private-input');
+  expect(result.diagnostic).not.toContain(' at ');
+});
 async function interrupted(phase: 'before' | 'after', stage: 'closure' | 'later') {
   const f = await managedFixture(); fixtures.push(f);
-  const worker = resolve(import.meta.dirname, 'helpers/state-transaction-worker.mjs');
   const source = await committedFixtureSource(f, f.sha);
-  await expect(promisify(execFile)(process.execPath, [worker, JSON.stringify(source), phase, stage], { windowsHide: true, timeout: 120_000 }))
-    .rejects.toMatchObject({ code: 71 });
+  const failure = await workerFailure(JSON.stringify(source), phase, stage);
+  expect(failure, JSON.stringify(failure)).toMatchObject({ code: 71 });
   const slot = resolve(f.cwd, 'state/release-slot'), statePath = resolve(slot, 'state.json');
   expect(await readFile(resolve(slot, 'checkout/crash-boundary'), 'utf8')).toBe(`${phase}:${stage}`);
   const original = await readFile(statePath, 'utf8');
