@@ -45,8 +45,17 @@ export async function readBoundedText(path: string, maxBytes = 1_048_576, expect
     const after = await handle.stat({ bigint: true });
     if (!sameIdentity(before, after)) throw new ReleaseError('SLOT_STATE', { reason: 'FILE_REPLACED' });
     if (expected && !sameIdentity(expected.identity, after)) throw new ReleaseError('SLOT_STATE', { reason: 'HISTORY_CONTENT_CHANGED' });
-    const bytes = Buffer.alloc(maxBytes + 1); let offset = 0;
-    while (offset < bytes.length) { const result = await handle.read(bytes, offset, bytes.length - offset, null); if (result.bytesRead === 0) break; offset += result.bytesRead; }
+    // 按已打开文件的大小分配，再多读一个字节。并发增长时仍须读到 EOF 或越界。
+    let bytes = Buffer.alloc(Math.min(Number(after.size), maxBytes) + 1), offset = 0;
+    while (offset <= maxBytes) {
+      if (offset === bytes.length) {
+        const larger = Buffer.alloc(Math.min(maxBytes + 1, bytes.length * 2));
+        bytes.copy(larger); bytes = larger;
+      }
+      const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, null);
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
     if (offset > maxBytes) throw new ReleaseError('SLOT_STATE', { reason: 'FILE_SIZE' });
     const content = bytes.subarray(0, offset);
     if (expected && createHash('sha256').update(content).digest('hex') !== expected.sha256)

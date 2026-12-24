@@ -3,7 +3,7 @@ import { open, rename, statfs, unlink } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import type { ManagedPaths, MetadataFile } from './managed-state-contracts.js';
 export type { MetadataFile } from './managed-state-contracts.js';
-import { assertPathChain, fileIdentity, pathExists, readBoundedText, sameIdentity } from './managed-io.js';
+import { assertPathChain, fileIdentity, readBoundedText, sameIdentity } from './managed-io.js';
 import { ReleaseError } from './errors.js';
 
 export const metadataReserveBytes = 1_048_576;
@@ -11,10 +11,17 @@ export const terminalLimit = 262_144;
 export const metadataDigest = (value: string): string => createHash('sha256').update(value).digest('hex');
 export const sameMetadataFile = (left: MetadataFile | null, right: MetadataFile | null): boolean =>
   left === null ? right === null : right !== null && left.sha256 === right.sha256 && sameIdentity(left.identity, right.identity);
+async function metadataIdentity(path: string) {
+  try { return await fileIdentity(path); }
+  catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
 export async function inspectMetadataFile(path: string, limit = 1_048_576): Promise<MetadataFile | null> {
-  const before = await pathExists(path) ? await fileIdentity(path) : undefined;
+  const before = await metadataIdentity(path);
   const text = await readBoundedText(path, limit);
-  const after = await pathExists(path) ? await fileIdentity(path) : undefined;
+  const after = await metadataIdentity(path);
   if (before ? !after || !sameIdentity(before, after) || text === undefined : after || text !== undefined) throw new ReleaseError('SLOT_STATE', { reason: 'METADATA_REPLACED' });
   return text === undefined || !after ? null : { identity: after, sha256: metadataDigest(text) };
 }
@@ -29,7 +36,10 @@ export async function assertMetadataPaths(paths: ManagedPaths): Promise<void> {
   await assertPathChain(paths.sourceRoot, paths.slotRoot); await assertPathChain(paths.sourceRoot, paths.anchorPath);
   if (!sameIdentity(await fileIdentity(paths.sourceRoot), paths.sourceIdentity) || !sameIdentity(await fileIdentity(paths.slotRoot), paths.slotIdentity)
     || paths.sourceIdentity.dev !== paths.slotIdentity.dev) throw new ReleaseError('SLOT_PATH', { reason: 'ROOT_REPLACED' });
-  for (const path of [paths.ownershipPath, paths.statePath, paths.lockPath, paths.recoveryLockPath]) await assertPathChain(paths.slotRoot, path);
+  // 根身份确认后并发核对四条独立路径。等待全部结束，再按固定顺序报告首个错误。
+  const children = [paths.ownershipPath, paths.statePath, paths.lockPath, paths.recoveryLockPath];
+  const checks = await Promise.allSettled(children.map(path => assertPathChain(paths.slotRoot, path)));
+  for (const check of checks) if (check.status === 'rejected') throw check.reason;
 }
 export async function writeReservedMetadata(path: string, value: unknown, paths: ManagedPaths, minFreeBytes: number, guard: () => Promise<void>): Promise<MetadataFile> {
   const bytes = Buffer.from(`${JSON.stringify(value)}\n`);
