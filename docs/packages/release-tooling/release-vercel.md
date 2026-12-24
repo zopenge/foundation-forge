@@ -58,6 +58,8 @@ managed-commit 冻结开发分支完整 SHA、已提交配置、精确 `pnpm@<�
 
 同一槽复用依赖，同 SHA 重跑不重建环境；下一 SHA 必须可从干净槽快进。脏槽、分叉、外来目录、junction 根、外部 Git 对象依赖、源码链接、gitlink、LFS 指针或不支持的路径失败，不增加旁路槽。拒绝继承 Git 目录、索引、对象库及 namespace 覆盖；认证、路由、hooks 仍属调用方受信任配置。
 
+受管槽的元数据读取按已打开文件的大小分配空间，并保留越界探测。读取中途增长的文件仍须通过字节上限、身份和内容校验。确认根目录身份后，并发检查归属、状态、运行锁和恢复锁的路径。每轮都重新核对，全部结束后才允许继续。
+
 status/verify 选择最近 publish 收据，后来源 HEAD、配置或 check 不覆盖选择；指定没有匹配收据的 SHA 拒绝。verify 在受管锁/预算内使用原始 checkout、配置和验收脚本，缺失或不可信时失败，不安装、不回退到当前源脚本。
 
 受管 prebuilt `status` 核对原收据和云端候选身份后，遇到 `BLOCKED`、`ERROR`、`CANCELED` 或 `CANCELLED` 结束就绪等待。schema 2 报告返回 `ok: false`、`stage: "deployment"`、`error.code: "DEPLOYMENT_FAILED"` 与 `deployment: { id, url, projectId, sha, state }`，保留原 `runId`、`candidateSha`、`configSha256`、`prebuilt` 和 `effects`。`deployment.sha` 来自原收据绑定。`error.details` 提供 `deploymentId`、`state` 及 SDK 本次读取的 UTC `observedAt`。原发布收据存在且阶段值可识别时，另提供 `publicationStage`，顶层 `stage` 仍表示本次状态读取所在阶段。仅当状态为 `BLOCKED` 且 `seatBlock.blockCode` 为 `TEAM_ACCESS_REQUIRED` 或 `COMMIT_AUTHOR_REQUIRED` 时添加 `providerBlockCode`。`candidateContext` 沿用版本别名的可选合同。该观察只描述当时的候选，允许后续重新观察；本地解锁、生产路由和未决版本别名或提升仍分别核证。原收据和历史保持不变。
