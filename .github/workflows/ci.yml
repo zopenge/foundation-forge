@@ -274,13 +274,11 @@ jobs:
       - run: pnpm build
       - *wait-for-linux-build
       - *download-linux-build
-      - name: Verify native Windows build and remaining consumers
+      - name: Verify native Windows build, remaining consumers and types
         run: pnpm check:ci --windows-consumer-remainder tmp/ci-build
         env:
           FORGE_CI_LINUX_BUILD_ATTEMPT: ${{ steps.prepared-build.outputs.attempt }}
           FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1'
-      - name: Typecheck the verified Windows build
-        run: pnpm typecheck:built
 
   verify-windows-scripts:
     name: windows-2025 / Node.js 24 / script tests

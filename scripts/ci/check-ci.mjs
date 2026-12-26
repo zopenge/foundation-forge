@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { relative, resolve } from 'node:path';
+import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import { collectDistDigests, collectWorkspaceFingerprint } from '../check/check-fingerprint.mjs';
 import { openCheckCancellation } from '../check/check-cancellation.mjs';
@@ -62,8 +63,31 @@ async function assertUnchanged(before) {
   if (JSON.stringify(before) !== JSON.stringify(after)) throw new Error('CI_SOURCE_CHANGED');
 }
 
-// Release 的完整入口仍在等待分片合并。仅普通 gates 和一体式分片需要再载入完整调度。
+// 仅在需要运行脚本或完整检查时加载调度模块。
 const runFullCheck = async options => (await import('../check/check-full.mjs')).runFullCheck(options);
+
+async function verifyWindowsConsumersAndTypes(signal) {
+  const { verifyLocalPackages } = await import('../packages/package-consumer-runner.mjs');
+  const { runPnpmScript } = await import('../check/check-full.mjs');
+  signal?.throwIfAborted();
+  const check = async (name, task) => {
+    signal?.throwIfAborted();
+    const start = performance.now();
+    process.stdout.write(`CI Windows ${name} started.\n`);
+    await task();
+    process.stdout.write(`CI Windows ${name} passed in ${((performance.now() - start) / 1000).toFixed(2)}s.\n`);
+  };
+  // 两项只读同一份已比对的 dist。等待消费者清理和类型检查进程关闭后再复查产物。
+  const results = await Promise.allSettled([
+    check('consumers', () => verifyLocalPackages({ repositoryRoot, verificationRoot: resolve(repositoryRoot, 'tmp', 'package-verification'),
+      consumerSmokePartition: 'remaining', signal })),
+    check('typecheck:built', () => runPnpmScript('typecheck:built', { signal })),
+  ]);
+  const failures = results.filter(result => result.status === 'rejected').map(result => result.reason);
+  if (signal?.aborted && failures.every(error => error === signal.reason)) throw signal.reason;
+  if (failures.length === 1) throw failures[0];
+  if (failures.length > 1) throw new AggregateError(failures, 'Windows consumer and type checks failed', { cause: failures[0] });
+}
 
 export async function runCiCheck(args, signal) {
   signal?.throwIfAborted();
@@ -115,14 +139,12 @@ export async function runCiCheck(args, signal) {
     const beforeBuild = await binding(model, before);
     await comparePreparedLinuxBuild({ repositoryRoot, directory: resolve(repositoryRoot, command.directory),
       attempt: beforeBuild.attempt, linuxBuildAttempt, binding: beforeBuild, signal });
-    const { verifyLocalPackages } = await import('../packages/package-consumer-runner.mjs');
-    await verifyLocalPackages({ repositoryRoot, verificationRoot: resolve(repositoryRoot, 'tmp', 'package-verification'),
-      consumerSmokePartition: 'remaining', signal });
+    await verifyWindowsConsumersAndTypes(signal);
     await assertUnchanged(before);
     const afterBuild = await binding(model, before);
     if (afterBuild.dist !== beforeBuild.dist) throw new Error('CI_CONSUMER_BUILD_CHANGED');
     signal?.throwIfAborted();
-    process.stdout.write('CI Windows consumer smoke checks complete.\n');
+    process.stdout.write('CI Windows consumer smoke checks and typecheck complete.\n');
     return;
   }
   if (command.kind === 'shard' || command.kind === 'coverage-shard') {
@@ -201,6 +223,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     process.stdout.write(`check cancellation file: ${cancellation.path}\n`);
     await runCiCheck(process.argv.slice(2), cancellation.signal);
     cancellation.assertRunning();
-  } catch (error) { process.stderr.write(`${error?.stack ?? error}\n`); process.exitCode = 1; }
-  finally { cancellation?.close(); }
+  } catch (error) {
+    process.stderr.write(`${error?.stack ?? error}\n`);
+    if (error instanceof AggregateError) for (const cause of error.errors) process.stderr.write(`${cause?.stack ?? cause}\n`);
+    process.exitCode = 1;
+  } finally { cancellation?.close(); }
 }

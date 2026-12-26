@@ -89,19 +89,16 @@ test('Complete CI requires Windows evidence from the latest Linux build, even af
   const otherJobs = [linux, gates, shard(1, 2), shard(2, 2)];
   const consumerName = 'windows-2025 / Node.js 24 / native build and consumers';
   const consumers = completed(consumerName, 3, 'Download prepared Linux build (attempt 2)');
-  const verified = { name: 'Verify native Windows build and remaining consumers', status: 'completed', conclusion: 'success' };
+  const verified = { name: 'Verify native Windows build, remaining consumers and types', status: 'completed', conclusion: 'success' };
   assert.throws(() => requireLatestLinuxBuildForWindows(run, otherJobs), /CI_WINDOWS_BUILD_REQUIRED:.*native build and consumers/u);
   assert.throws(() => requireLatestLinuxBuildForWindows(run, [...otherJobs, { ...consumers, steps: [...consumers.steps,
     { ...verified, conclusion: 'skipped' }] }]), /CI_WINDOWS_CONSUMER_REQUIRED/u);
   const staleConsumer = completed(consumerName, 1, 'Download prepared Linux build (attempt 1)');
   staleConsumer.steps.push(verified);
   assert.throws(() => requireLatestLinuxBuildForWindows(run, [...otherJobs, staleConsumer]), /CI_WINDOWS_BUILD_REQUIRED:.*native build and consumers/u);
-  const verifiedConsumer = { ...consumers, steps: [...consumers.steps, verified] };
-  const typecheck = { name: 'Typecheck the verified Windows build', status: 'completed', conclusion: 'success' };
-  assert.throws(() => requireLatestLinuxBuildForWindows(run, [...otherJobs, verifiedConsumer]), /CI_WINDOWS_TYPECHECK_REQUIRED/u);
-  assert.throws(() => requireLatestLinuxBuildForWindows(run, [...otherJobs, { ...verifiedConsumer,
-    steps: [...verifiedConsumer.steps, { ...typecheck, conclusion: 'skipped' }] }]), /CI_WINDOWS_TYPECHECK_REQUIRED/u);
-  const jobs = [...otherJobs, { ...verifiedConsumer, steps: [...verifiedConsumer.steps, typecheck] }];
+  assert.throws(() => requireLatestLinuxBuildForWindows(run, [...otherJobs, { ...consumers,
+    steps: [...consumers.steps, { ...verified, name: 'Verify native Windows build and remaining consumers' }] }]), /CI_WINDOWS_CONSUMER_REQUIRED/u);
+  const jobs = [...otherJobs, { ...consumers, steps: [...consumers.steps, verified] }];
   const scripts = completed('windows-2025 / Node.js 24 / script tests', 2, 'Download prepared Linux build (attempt 2)');
   const restore = { name: 'Restore Linux build for Windows scripts', status: 'completed', conclusion: 'success' };
   const suite = { name: 'Run required Windows script tests', status: 'completed', conclusion: 'success' };

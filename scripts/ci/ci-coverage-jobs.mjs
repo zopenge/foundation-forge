@@ -11,8 +11,7 @@ const linuxBuildUpload = 'Upload prepared coverage build';
 const buildDownloadStep = attempt => `Download prepared Linux build (attempt ${attempt})`;
 const windowsGates = 'windows-2025 / Node.js 24 / common gates';
 const windowsConsumers = 'windows-2025 / Node.js 24 / native build and consumers';
-const windowsConsumerStep = 'Verify native Windows build and remaining consumers';
-const windowsTypecheckStep = 'Typecheck the verified Windows build';
+const windowsConsumerStep = 'Verify native Windows build, remaining consumers and types';
 const windowsScripts = 'windows-2025 / Node.js 24 / script tests';
 const windowsScriptRestore = 'Restore Linux build for Windows scripts';
 const windowsScriptStep = 'Run required Windows script tests';
@@ -69,10 +68,7 @@ export function requireLatestLinuxBuildForWindows(run, jobs) {
       throw new Error(`CI_WINDOWS_BUILD_REQUIRED: ${name} must verify Linux build attempt ${attempt}`);
     }
     if (name === windowsConsumers && !completedStep(job, windowsConsumerStep)) {
-      throw new Error('CI_WINDOWS_CONSUMER_REQUIRED: native build comparison and consumer checks must pass');
-    }
-    if (name === windowsConsumers && !completedStep(job, windowsTypecheckStep)) {
-      throw new Error('CI_WINDOWS_TYPECHECK_REQUIRED: the Windows workspace typecheck must pass');
+      throw new Error('CI_WINDOWS_CONSUMER_REQUIRED: native build comparison, consumer checks and typecheck must pass');
     }
     if (name === windowsScripts && !completedStep(job, windowsScriptStep)) {
       throw new Error('CI_WINDOWS_SCRIPTS_REQUIRED: the full Windows script suite must pass');

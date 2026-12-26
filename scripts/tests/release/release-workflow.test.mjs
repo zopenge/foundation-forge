@@ -394,11 +394,8 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
   assert.deepEqual(remainder.env, { ...restoreWindows.env, FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1' });
   assert.equal(remainder['continue-on-error'], undefined);
   assert.equal(windows.steps.some(step => step.run?.includes('--windows-consumer-remainder')), false);
-  const windowsTypes = consumers.steps.find(step => step.name === 'Typecheck the verified Windows build');
-  assert.equal(windowsTypes?.run, 'pnpm typecheck:built');
-  assert.equal(windowsTypes.if, undefined);
-  assert.equal(windowsTypes['continue-on-error'], undefined);
-  assert.ok(consumers.steps.indexOf(remainder) < consumers.steps.indexOf(windowsTypes));
+  assert.equal(remainder.name, 'Verify native Windows build, remaining consumers and types');
+  assert.equal(consumers.steps.some(step => step.run === 'pnpm typecheck:built'), false);
   assert.equal(upload.with['if-no-files-found'], 'error');
   assert.equal(upload.with['include-hidden-files'], true);
   assert.equal(upload.with.path, 'tmp/ci-shards/');
