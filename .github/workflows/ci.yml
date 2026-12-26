@@ -65,6 +65,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm check:ci --gates
         if: matrix.os != 'windows-2025'
+        env:
+          FORGE_CI_DISTRIBUTED_LINUX_CHECKS: '1'
       - name: Find prepared Linux build
         if: matrix.os == 'windows-2025'
         id: prepared-build
@@ -88,7 +90,7 @@ jobs:
     name: ubuntu-24.04 / Node.js 24 / shared coverage build
     runs-on: ubuntu-24.04
     env:
-      FORGE_CHECK_TEST_WORKERS: '2'
+      FORGE_CHECK_TEST_WORKERS: &linux-build-workers '2'
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6
@@ -118,7 +120,7 @@ jobs:
       contents: read
       actions: read
     env:
-      FORGE_CHECK_TEST_WORKERS: '2'
+      FORGE_CHECK_TEST_WORKERS: *linux-build-workers
     strategy:
       fail-fast: false
       matrix:
@@ -129,10 +131,12 @@ jobs:
         shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v6
+      - &setup-linux-pnpm
+        uses: pnpm/action-setup@v6
         with:
           version: 10.33.2
-      - uses: actions/setup-node@v6
+      - &setup-linux-node
+        uses: actions/setup-node@v6
         with:
           node-version: ${{ env.FORGE_CI_NODE_VERSION }}
           cache: pnpm
@@ -274,11 +278,57 @@ jobs:
       - run: pnpm build
       - *wait-for-linux-build
       - *download-linux-build
-      - name: Verify native Windows build, remaining consumers and types
+      - name: Verify native Windows build and remaining consumers
         run: pnpm check:ci --windows-consumer-remainder tmp/ci-build
-        env:
+        env: &native-windows-checks
           FORGE_CI_LINUX_BUILD_ATTEMPT: ${{ steps.prepared-build.outputs.attempt }}
           FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1'
+
+  verify-windows-types:
+    name: windows-2025 / Node.js 24 / native build and types
+    runs-on: windows-2025
+    permissions:
+      contents: read
+      actions: read
+    env:
+      FORGE_CHECK_TEST_WORKERS: '1'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-windows-ci-pnpm
+      - *setup-windows-node
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - *wait-for-linux-build
+      - *download-linux-build
+      - name: Compare native Windows build before typecheck
+        run: pnpm check:ci --compare-windows-build tmp/ci-build
+        env: *native-windows-checks
+      - name: Typecheck the verified Windows build
+        run: pnpm typecheck:built
+
+  verify-linux-scripts:
+    name: ubuntu-24.04 / Node.js 24 / script tests
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    env:
+      FORGE_CHECK_TEST_WORKERS: '1'
+    steps:
+      - uses: actions/checkout@v6
+      - *setup-linux-pnpm
+      - *setup-linux-node
+      - run: pnpm install --frozen-lockfile
+      - *wait-for-linux-build
+      - *download-linux-build
+      - name: Restore Linux build for Linux scripts
+        run: pnpm check:ci --restore-build tmp/ci-build
+        env:
+          # 恢复时核对构建的原始预算。后续脚本测试使用作业的单 worker 预算。
+          FORGE_CHECK_TEST_WORKERS: *linux-build-workers
+          FORGE_CI_LINUX_BUILD_ATTEMPT: ${{ steps.prepared-build.outputs.attempt }}
+      - name: Run required Linux script tests
+        run: pnpm test:scripts
 
   verify-windows-scripts:
     name: windows-2025 / Node.js 24 / script tests
@@ -305,7 +355,7 @@ jobs:
   complete:
     name: Complete CI
     if: ${{ always() }}
-    needs: [build-linux, verify-gates, verify, verify-windows, verify-windows-consumers, verify-windows-scripts]
+    needs: [build-linux, verify-gates, verify, verify-windows, verify-windows-consumers, verify-windows-types, verify-linux-scripts, verify-windows-scripts]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -319,6 +369,8 @@ jobs:
           test '${{ needs.verify.result }}' = success
           test '${{ needs.verify-windows.result }}' = success
           test '${{ needs.verify-windows-consumers.result }}' = success
+          test '${{ needs.verify-windows-types.result }}' = success
+          test '${{ needs.verify-linux-scripts.result }}' = success
           test '${{ needs.verify-windows-scripts.result }}' = success
       - uses: actions/checkout@v6
       - name: Require the current coverage merges

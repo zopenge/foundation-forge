@@ -61,7 +61,8 @@ test('a cancelled CI budget probe waits for its actual child close before reject
 test('CI worker selections reach the real repository budget and keep common gates serial', async t => {
   const workflow = await readWorkflow(ciWorkflowUrl);
   for (const [job, expected] of [['build-linux', 2],
-    ['verify', 2], ['verify-windows', 4], ['verify-gates', 1], ['verify-windows-scripts', 1]]) {
+    ['verify', 2], ['verify-windows', 4], ['verify-gates', 1], ['verify-windows-consumers', 1], ['verify-windows-types', 1],
+    ['verify-linux-scripts', 1], ['verify-windows-scripts', 1]]) {
     const selected = { ...workflow.jobs[job].env };
     // 在独立子进程中清除外层测试的预算注入，重现 Actions 根命令的实际环境。
     const { completion } = startWorkflowProbe(['--input-type=module', '-e', `
@@ -180,7 +181,7 @@ test('every CI producer and merger uses one exact Node patch instead of a floati
 test('Windows CI installs the pinned pnpm directly before restoring the existing dependency cache', async () => {
   const workflow = await readWorkflow(ciWorkflowUrl);
   const setup = './.github/actions/setup-windows-ci-pnpm';
-  for (const name of ['verify-windows', 'verify-windows-consumers', 'verify-windows-scripts', 'verify-gates']) {
+  for (const name of ['verify-windows', 'verify-windows-consumers', 'verify-windows-types', 'verify-windows-scripts', 'verify-gates']) {
     const { steps } = workflow.jobs[name];
     const pnpm = steps.find(step => step.uses === setup);
     assert.ok(pnpm, name);
@@ -293,27 +294,37 @@ test('Windows pnpm installer leaves tool paths untouched when an installation ga
   }
 });
 
-test('Windows CI runs the full script suite once after restoring the current build in an independent job', async () => {
+test('each CI platform runs the full script suite once after restoring the current build in an independent job', async () => {
   const { jobs } = await readWorkflow(ciWorkflowUrl);
-  const scripts = jobs['verify-windows-scripts'];
-  assert.equal(scripts?.name, 'windows-2025 / Node.js 24 / script tests');
-  assert.equal(scripts['runs-on'], 'windows-2025');
-  assert.equal(scripts.needs, undefined);
-  assert.equal(scripts.strategy, undefined);
-  assert.deepEqual(scripts.permissions, { contents: 'read', actions: 'read' });
-  assert.deepEqual(scripts.env, { FORGE_CHECK_TEST_WORKERS: '1' });
-  const coverage = jobs['verify-windows'].steps;
-  const restore = coverage.find(step => step.run === 'pnpm check:ci --restore-linux-build tmp/ci-build');
-  assert.ok(restore);
-  const suite = { name: 'Run required Windows script tests', run: 'pnpm test:scripts' };
-  assert.deepEqual(scripts.steps, [
-    ...coverage.slice(0, coverage.indexOf(restore)),
-    { ...restore, name: 'Restore Linux build for Windows scripts' },
-    suite,
-  ]);
-  for (const step of scripts.steps) assert.equal(step.if, undefined);
+  for (const [platform, runner, producer, command] of [
+    ['Linux', 'ubuntu-24.04', 'verify', '--restore-build'],
+    ['Windows', 'windows-2025', 'verify-windows', '--restore-linux-build'],
+  ]) {
+    const scripts = jobs[`verify-${platform.toLowerCase()}-scripts`];
+    assert.equal(scripts?.name, `${runner} / Node.js 24 / script tests`);
+    assert.equal(scripts['runs-on'], runner);
+    assert.equal(scripts.needs, undefined);
+    assert.equal(scripts.strategy, undefined);
+    assert.deepEqual(scripts.permissions, { contents: 'read', actions: 'read' });
+    assert.deepEqual(scripts.env, { FORGE_CHECK_TEST_WORKERS: '1' });
+    const coverage = jobs[producer].steps;
+    const restore = coverage.find(step => step.run === `pnpm check:ci ${command} tmp/ci-build`);
+    assert.ok(restore);
+    const restoreEnv = { ...restore.env };
+    if (platform === 'Linux') {
+      const buildWorkers = jobs['build-linux'].env.FORGE_CHECK_TEST_WORKERS;
+      assert.equal(jobs[producer].env.FORGE_CHECK_TEST_WORKERS, buildWorkers);
+      restoreEnv.FORGE_CHECK_TEST_WORKERS = buildWorkers;
+    }
+    assert.deepEqual(scripts.steps, [
+      ...coverage.slice(0, coverage.indexOf(restore)),
+      { ...restore, name: `Restore Linux build for ${platform} scripts`, env: restoreEnv },
+      { name: `Run required ${platform} script tests`, run: 'pnpm test:scripts' },
+    ]);
+    for (const step of scripts.steps) assert.equal(step.if, undefined);
+  }
   const commands = Object.values(jobs).flatMap(job => job.steps).filter(step => step.run?.includes('pnpm test:scripts'));
-  assert.deepEqual(commands, [suite]);
+  assert.equal(commands.length, 2);
 });
 
 test('keeps Node 24 and requires common gates plus complete per-platform coverage without App credentials', async () => {
@@ -394,8 +405,21 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
   assert.deepEqual(remainder.env, { ...restoreWindows.env, FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1' });
   assert.equal(remainder['continue-on-error'], undefined);
   assert.equal(windows.steps.some(step => step.run?.includes('--windows-consumer-remainder')), false);
-  assert.equal(remainder.name, 'Verify native Windows build, remaining consumers and types');
-  assert.equal(consumers.steps.some(step => step.run === 'pnpm typecheck:built'), false);
+  assert.equal(consumers.steps.at(-1), remainder);
+  const types = workflow.jobs['verify-windows-types'];
+  assert.equal(types?.name, 'windows-2025 / Node.js 24 / native build and types');
+  assert.equal(types['runs-on'], consumers['runs-on']);
+  assert.equal(types.needs, undefined);
+  assert.equal(types.if, undefined);
+  assert.equal(types['continue-on-error'], undefined);
+  assert.deepEqual(types.permissions, consumers.permissions);
+  assert.deepEqual(types.env, consumers.env);
+  assert.deepEqual(types.steps, [
+    ...consumers.steps.slice(0, -1),
+    { name: 'Compare native Windows build before typecheck', run: 'pnpm check:ci --compare-windows-build tmp/ci-build',
+      env: remainder.env },
+    { name: 'Typecheck the verified Windows build', run: 'pnpm typecheck:built' },
+  ]);
   assert.equal(upload.with['if-no-files-found'], 'error');
   assert.equal(upload.with['include-hidden-files'], true);
   assert.equal(upload.with.path, 'tmp/ci-shards/');
@@ -426,6 +450,7 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
   const windowsGate = gates.steps.find(step => step.run === 'pnpm check:ci --gates-from-linux tmp/ci-build');
   const gateBuild = gates.steps.find(step => step.uses === 'actions/download-artifact@v8');
   assert.equal(gate.if, "matrix.os != 'windows-2025'");
+  assert.deepEqual(gate.env, { FORGE_CI_DISTRIBUTED_LINUX_CHECKS: '1' });
   assert.equal(windowsGate?.if, "matrix.os == 'windows-2025'");
   assert.deepEqual(windowsGate.env, { ...restoreWindows.env, FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1', FORGE_CI_WINDOWS_CORE_CONSUMERS: '1' });
   assert.equal(gateBuild.with.name, preparedDownload.with.name);
@@ -456,7 +481,8 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
   assert.ok(steps.indexOf(download) < steps.indexOf(linuxLocalPart));
   assert.ok(steps.indexOf(linuxLocalPart) < steps.indexOf(combine));
   const complete = workflow.jobs.complete;
-  assert.deepEqual(complete.needs, ['build-linux', 'verify-gates', 'verify', 'verify-windows', 'verify-windows-consumers', 'verify-windows-scripts']);
+  assert.deepEqual(complete.needs, ['build-linux', 'verify-gates', 'verify', 'verify-windows', 'verify-windows-consumers',
+    'verify-windows-types', 'verify-linux-scripts', 'verify-windows-scripts']);
   assert.equal(complete.if, '${{ always() }}');
   assert.equal(complete['runs-on'], 'ubuntu-24.04');
   assert.equal(complete.steps[0].run.trim(), complete.needs.map(name => `test '\${{ needs.${name}.result }}' = success`).join('\n'));

@@ -3,7 +3,6 @@ import { mock } from 'node:test';
 import { Buffer } from 'node:buffer';
 import * as fs from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { setImmediate } from 'node:timers/promises';
 
 // 仅组件边界：所有文件写入、命令和监督器均不可透传；外层正式context监督本worker。
 const phase = process.argv[2], controller = new globalThis.AbortController();
@@ -12,13 +11,13 @@ const linuxGates = phase.endsWith('linux-gates');
 if (linuxGates) {
   Object.defineProperty(process, 'platform', { value: 'linux' });
   Object.assign(process.env, { GITHUB_ACTIONS: 'true', FORGE_CHECK_TEST_WORKERS: '1',
-    RUNNER_ENVIRONMENT: phase === 'linux-gates' ? 'github-hosted' : 'self-hosted' });
+    GITHUB_JOB: 'verify-gates', FORGE_CI_DISTRIBUTED_LINUX_CHECKS: phase === 'linux-gates' ? '0' : '1',
+    RUNNER_ENVIRONMENT: phase === 'self-hosted-linux-gates' ? 'self-hosted' : 'github-hosted' });
 }
-if (hostedWindows || phase === 'windows-remainder') {
+if (hostedWindows) {
   Object.defineProperty(process, 'platform', { value: 'win32' });
   Object.assign(process.env, { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted',
-    FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1', FORGE_CHECK_TEST_WORKERS: hostedWindows ? '4' : '1',
-    FORGE_CI_LINUX_BUILD_ATTEMPT: '1' });
+    FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1', FORGE_CHECK_TEST_WORKERS: '4' });
 }
 const reason = new Error('late cancellation'), primary = phase.endsWith('-falsy') ? 0 : new Error('merge failed'), cleanup = new Error('audit failed');
 const root = process.env.FORGE_CHECK_JOB_TEMP;
@@ -54,54 +53,7 @@ const fakeFs = { ...deniedFs,
 };
 await mock.module('node:fs/promises', { namedExports: fakeFs, defaultExport: fakeFs });
 
-if (phase === 'windows-remainder') {
-  let compare, consumers, types;
-  await module('ci/ci-coverage-build.mjs', { comparePreparedLinuxBuild: () => compare(),
-    stagePreparedCoverageBuild: assert.fail, restorePreparedCoverageBuild: assert.fail });
-  await module('packages/package-consumer-runner.mjs', { verifyLocalPackages: options => {
-    assert.equal(options.consumerSmokePartition, 'remaining');
-    return consumers();
-  } });
-  await module('check/check-full.mjs', { runFullCheck: assert.fail, runPnpmScript: name => {
-    assert.equal(name, 'typecheck:built');
-    return types();
-  } });
-  const { runCiCheck } = await import('../../ci/check-ci.mjs');
-  const run = () => runCiCheck(['--windows-consumer-remainder', root], controller.signal);
-  compare = async () => { throw primary; };
-  consumers = types = assert.fail;
-  await assert.rejects(run(), error => error === primary);
-  for (const failure of ['none', 'consumers', 'types', 'both']) {
-    const calls = [], started = Promise.withResolvers(), release = Promise.withResolvers();
-    compare = async () => { await setImmediate(); calls.push('compared'); };
-    consumers = async () => {
-      calls.push('consumers'); started.resolve();
-      if (failure === 'consumers' || failure === 'both') throw primary;
-      await release.promise;
-    };
-    types = async () => {
-      calls.push('types'); started.resolve();
-      if (failure === 'types') throw primary;
-      await release.promise;
-      if (failure === 'both') throw cleanup;
-    };
-    let settled = false;
-    const result = run().then(() => ({ ok: true }), error => ({ ok: false, error })).finally(() => { settled = true; });
-    try {
-      await Promise.race([started.promise, result]); await setImmediate();
-      assert.equal(calls[0], 'compared');
-      assert.deepEqual(calls.slice(1).sort(), ['consumers', 'types']);
-      assert.equal(settled, false);
-    } finally { release.resolve(); await result; }
-    const { ok, error } = await result;
-    assert.equal(ok, failure === 'none');
-    if (failure === 'both') assert.ok(error instanceof AggregateError && error.errors.includes(primary) && error.errors.includes(cleanup));
-    else if (!ok) assert.equal(error, primary);
-  }
-  compare = async () => controller.abort(reason);
-  consumers = types = assert.fail;
-  await assert.rejects(run(), error => error === reason);
-} else if (phase.startsWith('own-')) {
+if (phase.startsWith('own-')) {
   const { mergeWorkspaceCoverage, runWorkspaceCoverageBatch } = await import('../../coverage/run-workspace-coverage-batch.mjs');
   const operation = phase.startsWith('own-batch') ? runWorkspaceCoverageBatch({ shard: '1/2' }) : mergeWorkspaceCoverage({ blobsDirectory: root });
   await assert.rejects(operation, error =>
@@ -113,10 +65,10 @@ if (phase === 'windows-remainder') {
   await module('check/check-full.mjs', { runFullCheck: async options => {
     assert.equal(phase.startsWith('coverage-'), false, 'coverage-only must not repeat common gates');
     if (linuxGates) {
-      assert.equal(options.overlapConsumerStaticChecks, phase === 'linux-gates');
+      assert.equal(options.overlapConsumerStaticChecks, phase !== 'self-hosted-linux-gates');
       assert.equal(options.coverage, false);
       assert.equal(options.consumerSmokePartition, undefined);
-      assert.equal(options.scriptTests, undefined);
+      assert.equal(options.scriptTests, phase === 'distributed-linux-gates' ? false : undefined);
       assert.equal(options.checkTypes, undefined);
       controller.abort(reason);
       return;

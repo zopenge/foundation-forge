@@ -2,7 +2,6 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { relative, resolve } from 'node:path';
-import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import { collectDistDigests, collectWorkspaceFingerprint } from '../check/check-fingerprint.mjs';
 import { openCheckCancellation } from '../check/check-cancellation.mjs';
@@ -23,7 +22,8 @@ const coverageCommands = new Set(['coverage-shard', 'merge', 'stage-build', 'res
 const isReleaseShardRun = () => hostedActions() && process.platform === 'linux'
   && process.env.GITHUB_WORKFLOW === 'Release' && process.env.FORGE_RELEASE_SHARDS === '2'
   && ['release', 'release-coverage'].includes(process.env.GITHUB_JOB);
-const portableBuildCommands = new Set(['restore-linux-build', 'gates-from-linux', 'windows-consumer-remainder']);
+const nativeWindowsCommands = new Set(['windows-consumer-remainder', 'compare-windows-build']);
+const portableBuildCommands = new Set(['restore-linux-build', 'gates-from-linux', ...nativeWindowsCommands]);
 
 export function ciWorkerLimit(kind, { workers = testWorkerLimit(), platform = process.platform, hosted = hostedActions(), release = false } = {}) {
   if (portableBuildCommands.has(kind) && (!hosted || platform !== 'win32')) throw new Error('CI_WORKER_BUDGET');
@@ -39,8 +39,7 @@ export function parseCiCheckArguments(args) {
   if (['--shard', '--coverage-shard'].includes(args[0])) {
     parseCoverageShard(args[1]); return { kind: args[0].slice(2), shard: args[1] };
   }
-  const directoryCommands = ['--merge', '--stage-build', '--restore-build', '--restore-linux-build',
-    '--gates-from-linux', '--windows-consumer-remainder'];
+  const directoryCommands = ['--merge', '--stage-build', '--restore-build', ...Array.from(portableBuildCommands, kind => `--${kind}`)];
   if (directoryCommands.includes(args[0]) && args[1] && !args[1].startsWith('--')) {
     return { kind: args[0].slice(2), directory: args[1] };
   }
@@ -63,31 +62,8 @@ async function assertUnchanged(before) {
   if (JSON.stringify(before) !== JSON.stringify(after)) throw new Error('CI_SOURCE_CHANGED');
 }
 
-// 仅在需要运行脚本或完整检查时加载调度模块。
+// Release 的完整入口仍在等待分片合并。仅普通 gates 和一体式分片需要再载入完整调度。
 const runFullCheck = async options => (await import('../check/check-full.mjs')).runFullCheck(options);
-
-async function verifyWindowsConsumersAndTypes(signal) {
-  const { verifyLocalPackages } = await import('../packages/package-consumer-runner.mjs');
-  const { runPnpmScript } = await import('../check/check-full.mjs');
-  signal?.throwIfAborted();
-  const check = async (name, task) => {
-    signal?.throwIfAborted();
-    const start = performance.now();
-    process.stdout.write(`CI Windows ${name} started.\n`);
-    await task();
-    process.stdout.write(`CI Windows ${name} passed in ${((performance.now() - start) / 1000).toFixed(2)}s.\n`);
-  };
-  // 两项只读同一份已比对的 dist。等待消费者清理和类型检查进程关闭后再复查产物。
-  const results = await Promise.allSettled([
-    check('consumers', () => verifyLocalPackages({ repositoryRoot, verificationRoot: resolve(repositoryRoot, 'tmp', 'package-verification'),
-      consumerSmokePartition: 'remaining', signal })),
-    check('typecheck:built', () => runPnpmScript('typecheck:built', { signal })),
-  ]);
-  const failures = results.filter(result => result.status === 'rejected').map(result => result.reason);
-  if (signal?.aborted && failures.every(error => error === signal.reason)) throw signal.reason;
-  if (failures.length === 1) throw failures[0];
-  if (failures.length > 1) throw new AggregateError(failures, 'Windows consumer and type checks failed', { cause: failures[0] });
-}
 
 export async function runCiCheck(args, signal) {
   signal?.throwIfAborted();
@@ -95,7 +71,8 @@ export async function runCiCheck(args, signal) {
   const release = isReleaseShardRun();
   const workers = ciWorkerLimit(command.kind, { release });
   const distributed = hostedActions() && process.platform === 'win32' && process.env.FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS === '1';
-  if (['windows-consumer-remainder', 'gates-from-linux'].includes(command.kind) && !distributed) {
+  const nativeWindows = nativeWindowsCommands.has(command.kind);
+  if ((nativeWindows || command.kind === 'gates-from-linux') && !distributed) {
     throw new Error('CI_WINDOWS_CONSUMER_HOST_REQUIRED');
   }
   const portable = portableBuildCommands.has(command.kind);
@@ -120,6 +97,8 @@ export async function runCiCheck(args, signal) {
     return;
   }
   if (command.kind === 'gates' || command.kind === 'gates-from-linux') {
+    const linuxScriptsJob = command.kind === 'gates' && hostedActions() && process.platform === 'linux'
+      && process.env.GITHUB_JOB === 'verify-gates' && process.env.FORGE_CI_DISTRIBUTED_LINUX_CHECKS === '1';
     const verify = command.kind === 'gates-from-linux' ? async options => {
       const { verifyLocalPackages } = await import('../packages/package-consumer-runner.mjs');
       return verifyLocalPackages({ ...options, prepareBuild: () => restoreBuild(resolve(repositoryRoot, command.directory)) });
@@ -127,24 +106,30 @@ export async function runCiCheck(args, signal) {
     await runFullCheck({ signal, label: 'check:ci-gates', coverage: false,
       overlapConsumerStaticChecks: process.platform === 'win32' || (process.platform === 'linux' && hostedActions()),
       verify,
-      ...(distributed ? { scriptTests: false, consumerSmokePartition: 'prioritized', checkTypes: false } : {}) });
+      ...(distributed || linuxScriptsJob ? { scriptTests: false } : {}),
+      ...(distributed ? { consumerSmokePartition: 'prioritized', checkTypes: false } : {}) });
     await assertUnchanged(before); signal?.throwIfAborted();
-    process.stdout.write(distributed
-      ? 'CI common gates complete; the Windows consumer job verifies the remaining smoke checks.\n'
-      : 'CI common gates complete; coverage shards and their complete merge are still required.\n');
+    if (distributed || linuxScriptsJob) process.stdout.write('CI requires the separate platform script tests.\n');
+    if (distributed) process.stdout.write('The Windows consumer job verifies the remaining smoke checks.\n');
+    process.stdout.write('CI common gates complete; coverage shards and their complete merge are still required.\n');
     return;
   }
-  if (command.kind === 'windows-consumer-remainder') {
-    // 对照同次运行的 Linux 构建，再实际打包和安装 Windows 作业编译的产物。
+  if (nativeWindows) {
+    // 两个独立的 Windows 作业都要先将原生编译产物与同次运行的 Linux 构建比对。
     const beforeBuild = await binding(model, before);
     await comparePreparedLinuxBuild({ repositoryRoot, directory: resolve(repositoryRoot, command.directory),
       attempt: beforeBuild.attempt, linuxBuildAttempt, binding: beforeBuild, signal });
-    await verifyWindowsConsumersAndTypes(signal);
+    const consumers = command.kind === 'windows-consumer-remainder';
+    if (consumers) {
+      const { verifyLocalPackages } = await import('../packages/package-consumer-runner.mjs');
+      await verifyLocalPackages({ repositoryRoot, verificationRoot: resolve(repositoryRoot, 'tmp', 'package-verification'),
+        consumerSmokePartition: 'remaining', signal });
+    }
     await assertUnchanged(before);
     const afterBuild = await binding(model, before);
     if (afterBuild.dist !== beforeBuild.dist) throw new Error('CI_CONSUMER_BUILD_CHANGED');
     signal?.throwIfAborted();
-    process.stdout.write('CI Windows consumer smoke checks and typecheck complete.\n');
+    process.stdout.write(consumers ? 'CI Windows consumer smoke checks complete.\n' : 'CI Windows native build comparison complete.\n');
     return;
   }
   if (command.kind === 'shard' || command.kind === 'coverage-shard') {
@@ -223,9 +208,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     process.stdout.write(`check cancellation file: ${cancellation.path}\n`);
     await runCiCheck(process.argv.slice(2), cancellation.signal);
     cancellation.assertRunning();
-  } catch (error) {
-    process.stderr.write(`${error?.stack ?? error}\n`);
-    if (error instanceof AggregateError) for (const cause of error.errors) process.stderr.write(`${cause?.stack ?? cause}\n`);
-    process.exitCode = 1;
-  } finally { cancellation?.close(); }
+  } catch (error) { process.stderr.write(`${error?.stack ?? error}\n`); process.exitCode = 1; }
+  finally { cancellation?.close(); }
 }

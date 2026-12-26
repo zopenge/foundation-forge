@@ -14,7 +14,7 @@ import { openCheckCancellation } from './check-cancellation.mjs';
 const repositoryRoot = fileURLToPath(new URL('../../', import.meta.url));
 const scriptPath = fileURLToPath(import.meta.url);
 
-export const runPnpmScript = (name, { signal } = {}) => new Promise((resolvePromise, reject) => {
+const runPnpmScript = (name, { signal } = {}) => new Promise((resolvePromise, reject) => {
   signal?.throwIfAborted();
   const invocation = createPackageManagerInvocation('pnpm', ['run', name]);
   const child = spawn(invocation.command, invocation.args, {
