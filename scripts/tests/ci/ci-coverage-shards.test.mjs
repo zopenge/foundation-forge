@@ -79,8 +79,6 @@ test('Complete CI requires Windows evidence from the latest Linux build, even af
     steps: [{ name: step, status: 'completed', conclusion: 'success' }] });
   const linux = completed('ubuntu-24.04 / Node.js 24 / shared coverage build', 2, 'Upload prepared coverage build');
   const gates = completed('windows-2025 / Node.js 24 / common gates', 3, 'Download prepared Linux build (attempt 2)');
-  const gatesWithoutScripts = { ...gates, steps: [...gates.steps] };
-  gates.steps.push({ name: 'Run Windows common script partition', status: 'completed', conclusion: 'success' });
   const shard = (index, sourceAttempt) => completed(`windows-2025 / Node.js 24 / shard ${index}`, 3,
     `Download prepared Linux build (attempt ${sourceAttempt})`);
   assert.throws(() => requireLatestLinuxBuildForWindows?.(run, [linux, gates, shard(1, 1), shard(2, 2)]),
@@ -103,17 +101,22 @@ test('Complete CI requires Windows evidence from the latest Linux build, even af
   assert.throws(() => requireLatestLinuxBuildForWindows(run, [...otherJobs, verifiedConsumer]), /CI_WINDOWS_TYPECHECK_REQUIRED/u);
   assert.throws(() => requireLatestLinuxBuildForWindows(run, [...otherJobs, { ...verifiedConsumer,
     steps: [...verifiedConsumer.steps, { ...typecheck, conclusion: 'skipped' }] }]), /CI_WINDOWS_TYPECHECK_REQUIRED/u);
-  const typedConsumer = { ...verifiedConsumer, steps: [...verifiedConsumer.steps, typecheck] };
-  assert.throws(() => requireLatestLinuxBuildForWindows(run, [...otherJobs, typedConsumer]), /CI_WINDOWS_SCRIPTS_REQUIRED/u);
-  const scripts = { name: 'Run required Windows script tests', status: 'completed', conclusion: 'success' };
+  const jobs = [...otherJobs, { ...verifiedConsumer, steps: [...verifiedConsumer.steps, typecheck] }];
+  const scripts = completed('windows-2025 / Node.js 24 / script tests', 2, 'Download prepared Linux build (attempt 2)');
+  const restore = { name: 'Restore Linux build for Windows scripts', status: 'completed', conclusion: 'success' };
+  const suite = { name: 'Run required Windows script tests', status: 'completed', conclusion: 'success' };
+  const successful = { ...scripts, steps: [...scripts.steps, restore, suite] };
+  const verify = (...attempts) => requireLatestLinuxBuildForWindows(run, [...jobs, ...attempts]);
+  assert.throws(() => verify(), /CI_WINDOWS_BUILD_REQUIRED:.*script tests/u);
+  assert.throws(() => verify({ ...successful, steps: [...staleGates.steps, restore, suite] }), /CI_WINDOWS_BUILD_REQUIRED:.*script tests/u);
+  assert.throws(() => verify({ ...scripts, steps: [...scripts.steps, suite] }), /CI_WINDOWS_BUILD_REQUIRED:.*script tests/u);
+  assert.throws(() => verify({ ...scripts, steps: [...scripts.steps, restore] }), /CI_WINDOWS_SCRIPTS_REQUIRED/u);
   for (const conclusion of ['failure', 'skipped', 'cancelled']) {
-    const job = { ...typedConsumer, steps: [...typedConsumer.steps, { ...scripts, conclusion }] };
-    assert.throws(() => requireLatestLinuxBuildForWindows(run, [...otherJobs, job]), /CI_WINDOWS_SCRIPTS_REQUIRED/u);
+    assert.throws(() => verify({ ...scripts, steps: [...scripts.steps, { ...restore, conclusion }, suite] }), /CI_WINDOWS_BUILD_REQUIRED/u);
+    assert.throws(() => verify({ ...scripts, steps: [...scripts.steps, restore, { ...suite, conclusion }] }), /CI_WINDOWS_SCRIPTS_REQUIRED/u);
+    assert.throws(() => verify(successful, { ...successful, run_attempt: 3, id: 53, conclusion }), /CI_WINDOWS_BUILD_REQUIRED/u);
   }
-  const completedConsumer = { ...typedConsumer, steps: [...typedConsumer.steps, scripts] };
-  assert.throws(() => requireLatestLinuxBuildForWindows(run, [linux, gatesWithoutScripts, shard(1, 2), shard(2, 2), completedConsumer]),
-    /CI_WINDOWS_SCRIPTS_REQUIRED:.*common gates/u);
-  assert.doesNotThrow(() => requireLatestLinuxBuildForWindows(run, [...otherJobs, completedConsumer]));
+  assert.equal(verify(successful), 2);
 });
 
 test('CI shard arguments reject omitted, zero, duplicate separators and unbounded shard counts', async () => {

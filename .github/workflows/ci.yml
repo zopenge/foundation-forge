@@ -13,9 +13,9 @@ permissions:
 
 env:
   FORGE_CI_NODE_VERSION: '24.22.2'
-  FORGE_CI_LINUX_SHARDS: '2'
+  FORGE_CI_LINUX_SHARDS: '3'
   FORGE_CI_LINUX_MERGE_INDEX: '2'
-  FORGE_CI_WINDOWS_SHARDS: '4'
+  FORGE_CI_WINDOWS_SHARDS: '7'
   FORGE_CI_WINDOWS_MERGE_INDEX: '4'
 
 jobs:
@@ -83,9 +83,6 @@ jobs:
           FORGE_CI_LINUX_BUILD_ATTEMPT: ${{ steps.prepared-build.outputs.attempt }}
           FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1'
           FORGE_CI_WINDOWS_CORE_CONSUMERS: '1'
-      - name: Run Windows common script partition
-        if: matrix.os == 'windows-2025'
-        run: pnpm test:scripts --ci-shard 1/2
 
   build-linux:
     name: ubuntu-24.04 / Node.js 24 / shared coverage build
@@ -129,7 +126,7 @@ jobs:
           - ubuntu-24.04
         node-version:
           - 24
-        shard: [1, 2]
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6
@@ -142,12 +139,14 @@ jobs:
           registry-url: https://registry.npmjs.org
       - run: pnpm install --frozen-lockfile
       # 检出及依赖安装与构建并行，测试只使用已成功上传的对应构建。
-      - name: Find prepared Linux build
+      - &wait-for-linux-build
+        name: Find prepared Linux build
         id: prepared-build
         run: node scripts/ci/ci-coverage-jobs.mjs wait-build
         env:
           GH_TOKEN: ${{ github.token }}
-      - name: Download prepared Linux build (attempt ${{ steps.prepared-build.outputs.attempt }})
+      - &download-linux-build
+        name: Download prepared Linux build (attempt ${{ steps.prepared-build.outputs.attempt }})
         uses: actions/download-artifact@v8
         with:
           name: ubuntu-24.04-ci-build-${{ steps.prepared-build.outputs.attempt }}
@@ -155,7 +154,7 @@ jobs:
       - run: pnpm check:ci --restore-build tmp/ci-build
         env:
           FORGE_CI_LINUX_BUILD_ATTEMPT: ${{ steps.prepared-build.outputs.attempt }}
-      - run: pnpm check:ci --coverage-shard ${{ matrix.shard }}/2
+      - run: pnpm check:ci --coverage-shard ${{ matrix.shard }}/${{ env.FORGE_CI_LINUX_SHARDS }}
       - uses: actions/upload-artifact@v7
         with:
           name: ubuntu-24.04-coverage-${{ matrix.shard }}-${{ github.run_attempt }}
@@ -201,26 +200,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup-windows-ci-pnpm
-      - uses: actions/setup-node@v6
+      - &setup-windows-node
+        uses: actions/setup-node@v6
         with:
           node-version: ${{ env.FORGE_CI_NODE_VERSION }}
           cache: pnpm
           registry-url: https://registry.npmjs.org
       - run: pnpm install --frozen-lockfile
-      - name: Find prepared Linux build
-        id: prepared-build
-        run: node scripts/ci/ci-coverage-jobs.mjs wait-build
-        env:
-          GH_TOKEN: ${{ github.token }}
-      - name: Download prepared Linux build (attempt ${{ steps.prepared-build.outputs.attempt }})
-        uses: actions/download-artifact@v8
-        with:
-          name: ubuntu-24.04-ci-build-${{ steps.prepared-build.outputs.attempt }}
-          path: tmp/ci-build
+      - *wait-for-linux-build
+      - *download-linux-build
       - run: pnpm check:ci --restore-linux-build tmp/ci-build
         env:
           FORGE_CI_LINUX_BUILD_ATTEMPT: ${{ steps.prepared-build.outputs.attempt }}
@@ -277,23 +269,11 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup-windows-ci-pnpm
-      - uses: actions/setup-node@v6
-        with:
-          node-version: ${{ env.FORGE_CI_NODE_VERSION }}
-          cache: pnpm
-          registry-url: https://registry.npmjs.org
+      - *setup-windows-node
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      - name: Find prepared Linux build
-        id: prepared-build
-        run: node scripts/ci/ci-coverage-jobs.mjs wait-build
-        env:
-          GH_TOKEN: ${{ github.token }}
-      - name: Download prepared Linux build (attempt ${{ steps.prepared-build.outputs.attempt }})
-        uses: actions/download-artifact@v8
-        with:
-          name: ubuntu-24.04-ci-build-${{ steps.prepared-build.outputs.attempt }}
-          path: tmp/ci-build
+      - *wait-for-linux-build
+      - *download-linux-build
       - name: Verify native Windows build and remaining consumers
         run: pnpm check:ci --windows-consumer-remainder tmp/ci-build
         env:
@@ -301,13 +281,33 @@ jobs:
           FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1'
       - name: Typecheck the verified Windows build
         run: pnpm typecheck:built
+
+  verify-windows-scripts:
+    name: windows-2025 / Node.js 24 / script tests
+    runs-on: windows-2025
+    permissions:
+      contents: read
+      actions: read
+    env:
+      FORGE_CHECK_TEST_WORKERS: '1'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-windows-ci-pnpm
+      - *setup-windows-node
+      - run: pnpm install --frozen-lockfile
+      - *wait-for-linux-build
+      - *download-linux-build
+      - name: Restore Linux build for Windows scripts
+        run: pnpm check:ci --restore-linux-build tmp/ci-build
+        env:
+          FORGE_CI_LINUX_BUILD_ATTEMPT: ${{ steps.prepared-build.outputs.attempt }}
       - name: Run required Windows script tests
-        run: pnpm test:scripts --ci-shard 2/2
+        run: pnpm test:scripts
 
   complete:
     name: Complete CI
     if: ${{ always() }}
-    needs: [build-linux, verify-gates, verify, verify-windows, verify-windows-consumers]
+    needs: [build-linux, verify-gates, verify, verify-windows, verify-windows-consumers, verify-windows-scripts]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -321,6 +321,7 @@ jobs:
           test '${{ needs.verify.result }}' = success
           test '${{ needs.verify-windows.result }}' = success
           test '${{ needs.verify-windows-consumers.result }}' = success
+          test '${{ needs.verify-windows-scripts.result }}' = success
       - uses: actions/checkout@v6
       - name: Require the current coverage merges
         run: node scripts/ci/ci-coverage-jobs.mjs verify ${{ env.FORGE_CI_WINDOWS_MERGE_INDEX }}/${{ env.FORGE_CI_WINDOWS_SHARDS }} ${{ env.FORGE_CI_LINUX_MERGE_INDEX }}/${{ env.FORGE_CI_LINUX_SHARDS }}
