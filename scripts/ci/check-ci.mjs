@@ -100,7 +100,8 @@ export async function runCiCheck(args, signal) {
       const { verifyLocalPackages } = await import('../packages/package-consumer-runner.mjs');
       return verifyLocalPackages({ ...options, prepareBuild: () => restoreBuild(resolve(repositoryRoot, command.directory)) });
     } : undefined;
-    await runFullCheck({ signal, label: 'check:ci-gates', coverage: false, overlapConsumerStaticChecks: process.platform === 'win32',
+    await runFullCheck({ signal, label: 'check:ci-gates', coverage: false,
+      overlapConsumerStaticChecks: process.platform === 'win32' || (process.platform === 'linux' && hostedActions()),
       verify,
       ...(distributed ? { scriptTests: false, consumerSmokePartition: 'prioritized', checkTypes: false } : {}) });
     await assertUnchanged(before); signal?.throwIfAborted();

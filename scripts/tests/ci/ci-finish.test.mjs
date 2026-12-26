@@ -6,7 +6,8 @@ import { createTestRunContext } from '../../testing/test-run-context.mjs';
 const repositoryRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const model = await discoverWorkspacePackageModel({ repositoryRoot });
 
-for (const phase of ['shard', 'before-write', 'coverage-shard', 'coverage-before-write', 'coverage-only-windows', 'coverage-failure-cleanup',
+for (const phase of ['linux-gates', 'self-hosted-linux-gates', 'shard', 'before-write', 'coverage-shard', 'coverage-before-write',
+  'coverage-only-windows', 'coverage-failure-cleanup',
   'coverage-failure-falsy', 'merge', 'own-merge', 'own-merge-falsy', 'own-batch', 'own-batch-falsy']) test(`CI ${phase} preserves late cancellation or the primary merge error`, { timeout: 30_000 }, async t => {
   const context = await createTestRunContext({ packages: model.packages, workers: 1, signal: t.signal });
   t.after(() => context.finalize());

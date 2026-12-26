@@ -55,7 +55,7 @@ test('explicit Windows common gates forward their consumer partition and a full 
   await assert.rejects(runFullCheck({ ...options, consumerSmokePartition: undefined, checkTypes: false }), /FULL_CHECK_TYPECHECK_REQUIRED/u);
 });
 
-test('Windows CI gates start lint and type checks only after consumer installation and drain before native scripts', async () => {
+test('CI gates start lint and type checks only after consumer installation and drain before scripts', async () => {
   const calls = [], consumer = pending(), typecheck = pending();
   const context = { budget: createTestWorkerBudget({ limit: 1 }), finalize: async () => { calls.push('finalize'); } };
   const work = runFullCheck({ coverage: false, overlapConsumerStaticChecks: true, createContext: async () => context,

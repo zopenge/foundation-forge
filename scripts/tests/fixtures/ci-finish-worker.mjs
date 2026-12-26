@@ -7,6 +7,12 @@ import { resolve } from 'node:path';
 // 仅组件边界：所有文件写入、命令和监督器均不可透传；外层正式context监督本worker。
 const phase = process.argv[2], controller = new globalThis.AbortController();
 const hostedWindows = phase === 'coverage-only-windows';
+const linuxGates = phase.endsWith('linux-gates');
+if (linuxGates) {
+  Object.defineProperty(process, 'platform', { value: 'linux' });
+  Object.assign(process.env, { GITHUB_ACTIONS: 'true', FORGE_CHECK_TEST_WORKERS: '1',
+    RUNNER_ENVIRONMENT: phase === 'linux-gates' ? 'github-hosted' : 'self-hosted' });
+}
 if (hostedWindows) {
   Object.defineProperty(process, 'platform', { value: 'win32' });
   Object.assign(process.env, { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted',
@@ -57,6 +63,15 @@ if (phase.startsWith('own-')) {
   });
   await module('check/check-full.mjs', { runFullCheck: async options => {
     assert.equal(phase.startsWith('coverage-'), false, 'coverage-only must not repeat common gates');
+    if (linuxGates) {
+      assert.equal(options.overlapConsumerStaticChecks, phase === 'linux-gates');
+      assert.equal(options.coverage, false);
+      assert.equal(options.consumerSmokePartition, undefined);
+      assert.equal(options.scriptTests, undefined);
+      assert.equal(options.checkTypes, undefined);
+      controller.abort(reason);
+      return;
+    }
     await options.coverage({ context, packages: [] });
   } });
   await module('coverage/run-workspace-coverage-batch.mjs', {
@@ -80,7 +95,7 @@ if (phase.startsWith('own-')) {
     readCoverageShardArtifacts: async () => ({ expected: {}, blobs: [] }),
   });
   const { runCiCheck } = await import('../../ci/check-ci.mjs');
-  const args = phase.startsWith('coverage-') ? ['--coverage-shard', '1/2']
+  const args = linuxGates ? ['--gates'] : phase.startsWith('coverage-') ? ['--coverage-shard', '1/2']
     : ['shard', 'before-write'].includes(phase) ? ['--shard', '1/2'] : ['--merge', root];
   await assert.rejects(runCiCheck(args, controller.signal), error => phase.startsWith('coverage-failure')
     ? error instanceof AggregateError && error.errors.includes(primary) && error.errors.includes(cleanup) && error.cause === primary
