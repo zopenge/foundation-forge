@@ -62,7 +62,7 @@ test('CI worker selections reach the real repository budget and keep common gate
   const workflow = await readWorkflow(ciWorkflowUrl);
   for (const [job, expected] of [['build-linux', 2],
     ['verify', 2], ['verify-windows', 4], ['verify-gates', 1], ['verify-windows-consumers', 1], ['verify-windows-types', 1],
-    ['verify-linux-scripts', 1], ['verify-windows-scripts', 1]]) {
+    ['verify-windows-lint', 1], ['verify-linux-scripts', 1], ['verify-windows-scripts', 1]]) {
     const selected = { ...workflow.jobs[job].env };
     // 在独立子进程中清除外层测试的预算注入，重现 Actions 根命令的实际环境。
     const { completion } = startWorkflowProbe(['--input-type=module', '-e', `
@@ -181,7 +181,8 @@ test('every CI producer and merger uses one exact Node patch instead of a floati
 test('Windows CI installs the pinned pnpm directly before restoring the existing dependency cache', async () => {
   const workflow = await readWorkflow(ciWorkflowUrl);
   const setup = './.github/actions/setup-windows-ci-pnpm';
-  for (const name of ['verify-windows', 'verify-windows-consumers', 'verify-windows-types', 'verify-windows-scripts', 'verify-gates']) {
+  for (const name of ['verify-windows', 'verify-windows-consumers', 'verify-windows-types', 'verify-windows-lint',
+    'verify-windows-scripts', 'verify-gates']) {
     const { steps } = workflow.jobs[name];
     const pnpm = steps.find(step => step.uses === setup);
     assert.ok(pnpm, name);
@@ -368,13 +369,14 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
   assert.equal(windows['runs-on'], 'windows-2025');
   assert.equal(windows.needs, undefined);
   assert.deepEqual(windows.permissions, { contents: 'read', actions: 'read' });
-  assert.deepEqual(windows.strategy.matrix.shard, [1, 2, 3, 4, 5, 6, 7]);
+  assert.deepEqual(windows.strategy.matrix.shard, [1, 2, 3, 4, 5, 6, 7, 8]);
   assert.equal(Number(workflow.env.FORGE_CI_WINDOWS_SHARDS), windows.strategy.matrix.shard.length);
   assert.ok(windows.strategy.matrix.shard.includes(Number(workflow.env.FORGE_CI_WINDOWS_MERGE_INDEX)));
   assert.equal(windows.strategy['fail-fast'], false);
   assert.equal(windows.steps.find(step => step.uses === 'actions/setup-node@v6').with['node-version'], '${{ env.FORGE_CI_NODE_VERSION }}');
   const windowsCoverage = windows.steps.find(step => step.run === 'pnpm check:ci --coverage-shard ${{ matrix.shard }}/${{ env.FORGE_CI_WINDOWS_SHARDS }}');
   assert.equal(windowsCoverage.env.FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS, '1');
+  assert.equal(windowsCoverage.env.FORGE_CI_WINDOWS_MERGE_WEIGHT, undefined);
   assert.equal(windows.steps.some(step => step.run === 'pnpm build'), false);
   const prepared = windows.steps.find(step => step.id === 'prepared-build');
   const preparedDownload = windows.steps.find(step => step.uses === 'actions/download-artifact@v8' && step.with.path === 'tmp/ci-build');
@@ -452,7 +454,19 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
   assert.equal(gate.if, "matrix.os != 'windows-2025'");
   assert.deepEqual(gate.env, { FORGE_CI_DISTRIBUTED_LINUX_CHECKS: '1' });
   assert.equal(windowsGate?.if, "matrix.os == 'windows-2025'");
-  assert.deepEqual(windowsGate.env, { ...restoreWindows.env, FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1', FORGE_CI_WINDOWS_CORE_CONSUMERS: '1' });
+  assert.deepEqual(windowsGate.env, { ...restoreWindows.env, FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1',
+    FORGE_CI_DISTRIBUTED_WINDOWS_LINT: '1', FORGE_CI_WINDOWS_CORE_CONSUMERS: '1' });
+  const lint = workflow.jobs['verify-windows-lint'];
+  assert.equal(lint.name, 'windows-2025 / Node.js 24 / lint');
+  assert.equal(lint['runs-on'], windows['runs-on']);
+  assert.equal(lint.needs, undefined);
+  assert.deepEqual(lint.permissions, windows.permissions);
+  assert.deepEqual(lint.env, { FORGE_CHECK_TEST_WORKERS: '1' });
+  assert.deepEqual(lint.steps, [
+    ...windows.steps.slice(0, windows.steps.indexOf(restoreWindows)),
+    { ...restoreWindows, name: 'Restore Linux build for Windows lint' },
+    { name: 'Run required Windows lint', run: 'pnpm lint' },
+  ]);
   assert.equal(gateBuild.with.name, preparedDownload.with.name);
   assert.equal(gateBuild.name, preparedDownload.name);
   assert.ok(gates.steps.indexOf(gateBuild) < gates.steps.indexOf(windowsGate));
@@ -482,7 +496,7 @@ test('keeps Node 24 and requires common gates plus complete per-platform coverag
   assert.ok(steps.indexOf(linuxLocalPart) < steps.indexOf(combine));
   const complete = workflow.jobs.complete;
   assert.deepEqual(complete.needs, ['build-linux', 'verify-gates', 'verify', 'verify-windows', 'verify-windows-consumers',
-    'verify-windows-types', 'verify-linux-scripts', 'verify-windows-scripts']);
+    'verify-windows-types', 'verify-windows-lint', 'verify-linux-scripts', 'verify-windows-scripts']);
   assert.equal(complete.if, '${{ always() }}');
   assert.equal(complete['runs-on'], 'ubuntu-24.04');
   assert.equal(complete.steps[0].run.trim(), complete.needs.map(name => `test '\${{ needs.${name}.result }}' = success`).join('\n'));

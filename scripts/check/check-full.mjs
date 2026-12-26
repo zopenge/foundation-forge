@@ -29,11 +29,12 @@ const runPnpmScript = (name, { signal } = {}) => new Promise((resolvePromise, re
 export const runFullCheck = async ({ run = runPnpmScript, verify = verifyLocalPackages,
   createContext = createTestRunContext, scriptTests = runScriptTestSuite, coverage = runWorkspaceCoverage,
   signal, label = 'check:full', platform = process.platform, overlapConsumerStaticChecks = false, consumerSmokePartition,
-  checkTypes = true } = {}) => {
+  checkTypes = true, checkLint = true } = {}) => {
   if (consumerSmokePartition !== undefined && (consumerSmokePartition !== 'prioritized' || coverage !== false || scriptTests !== false)) {
     throw new Error('FULL_CHECK_CONSUMER_PARTITION');
   }
   if (!checkTypes && consumerSmokePartition !== 'prioritized') throw new Error('FULL_CHECK_TYPECHECK_REQUIRED');
+  if (!checkLint && consumerSmokePartition !== 'prioritized') throw new Error('FULL_CHECK_LINT_REQUIRED');
   const started = performance.now();
   let testRun, workspace;
   const failures = [], background = [], cancellation = new globalThis.AbortController();
@@ -84,7 +85,7 @@ export const runFullCheck = async ({ run = runPnpmScript, verify = verifyLocalPa
       process.stdout.write(`${label} ${name}: ${((performance.now() - start) / 1_000).toFixed(2)}s\n`);
     });
   };
-  const runLint = () => timed('lint', () => run('lint', { signal: activeSignal }));
+  const runLint = () => checkLint ? timed('lint', () => run('lint', { signal: activeSignal })) : Promise.resolve();
   const runBuiltStaticChecks = async () => {
     if (checkTypes) await timed('typecheck:built', () => run('typecheck:built', { signal: activeSignal }));
     await timed('packages:check-cycles:built', () => run('packages:check-cycles:built', { signal: activeSignal }));

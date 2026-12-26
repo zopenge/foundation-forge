@@ -53,6 +53,11 @@ test('explicit Windows common gates forward their consumer partition and a full 
   await runFullCheck({ ...options, checkTypes: false });
   assert.deepEqual(calls, ['lint', 'pack:check', 'packages:check-cycles:built', 'finalize']);
   await assert.rejects(runFullCheck({ ...options, consumerSmokePartition: undefined, checkTypes: false }), /FULL_CHECK_TYPECHECK_REQUIRED/u);
+  calls.length = 0;
+  await runFullCheck({ ...options, checkTypes: false, checkLint: false, overlapConsumerStaticChecks: true });
+  assert.deepEqual(calls, ['pack:check', 'packages:check-cycles:built', 'finalize']);
+  await assert.rejects(runFullCheck({ ...options, consumerSmokePartition: undefined, checkLint: false }), /FULL_CHECK_LINT_REQUIRED/u);
+  await assert.rejects(runFullCheck({ ...options, coverage: async () => {}, checkLint: false }), /FULL_CHECK_CONSUMER_PARTITION/u);
 });
 
 test('CI gates start lint and type checks only after consumer installation and drain before scripts', async () => {

@@ -12,6 +12,7 @@ const buildDownloadStep = attempt => `Download prepared Linux build (attempt ${a
 const windowsGates = 'windows-2025 / Node.js 24 / common gates';
 const windowsConsumers = 'windows-2025 / Node.js 24 / native build and consumers';
 const windowsTypes = 'windows-2025 / Node.js 24 / native build and types';
+const windowsLint = 'windows-2025 / Node.js 24 / lint';
 const windowsConsumerStep = 'Verify native Windows build and remaining consumers';
 const windowsCompareStep = 'Compare native Windows build before typecheck';
 const windowsTypecheckStep = 'Typecheck the verified Windows build';
@@ -58,7 +59,7 @@ export function inspectLinuxCoverageBuild(run, jobs) {
 export function requireLatestLinuxBuild(run, jobs) {
   const attempt = inspectLinuxCoverageBuild(run, jobs);
   if (!attempt) throw new Error('CI_LINUX_BUILD_FAILED');
-  const names = [windowsGates, ...windowsCoverageNames(run.count), windowsConsumers, windowsTypes];
+  const names = [windowsGates, ...windowsCoverageNames(run.count), windowsConsumers, windowsTypes, windowsLint];
   const steps = latestJobs(run, jobs, names);
   for (const [index, job] of steps.entries()) {
     const name = names[index];
@@ -71,6 +72,9 @@ export function requireLatestLinuxBuild(run, jobs) {
     }
     if (name === windowsTypes && (!completedStep(job, windowsCompareStep) || !completedStep(job, windowsTypecheckStep))) {
       throw new Error('CI_WINDOWS_TYPECHECK_REQUIRED: native build comparison and workspace typecheck must pass');
+    }
+    if (name === windowsLint && (!completedStep(job, 'Restore Linux build for Windows lint') || !completedStep(job, 'Run required Windows lint'))) {
+      throw new Error('CI_WINDOWS_LINT_REQUIRED: build restoration and Windows lint must pass');
     }
   }
   for (const [runner, platform] of [['windows-2025', 'Windows'], ['ubuntu-24.04', 'Linux']]) {

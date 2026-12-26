@@ -111,7 +111,19 @@ test('Complete CI binds Windows checks and both script suites to the latest Linu
     const steps = checkedTypes.steps.map(item => item === skipped ? { ...item, conclusion: 'skipped' } : item);
     assert.throws(() => verifyTypes({ ...types, steps }), /CI_WINDOWS_TYPECHECK_REQUIRED/u);
   }
-  const jobs = [...otherJobs, verifiedConsumer, checkedTypes];
+  const withTypes = [...otherJobs, verifiedConsumer, checkedTypes];
+  const lint = completed('windows-2025 / Node.js 24 / lint', 3, 'Download prepared Linux build (attempt 2)');
+  const restoreLint = step('Restore Linux build for Windows lint'), lintStep = step('Run required Windows lint');
+  const linted = { ...lint, steps: [...lint.steps, restoreLint, lintStep] };
+  const checkLint = (...attempts) => requireLatestLinuxBuild(run, [...withTypes, ...attempts]);
+  assert.throws(() => checkLint(), /CI_WINDOWS_BUILD_REQUIRED:.*lint/u);
+  assert.throws(() => checkLint({ ...lint, steps: [...staleGates.steps, restoreLint, lintStep] }), /CI_WINDOWS_BUILD_REQUIRED:.*lint/u);
+  assert.throws(() => checkLint({ ...linted, run_attempt: 2 }, { ...lint, conclusion: 'failure' }), /CI_WINDOWS_BUILD_REQUIRED:.*lint/u);
+  for (const skipped of [restoreLint, lintStep]) {
+    const steps = linted.steps.map(item => item === skipped ? { ...item, conclusion: 'skipped' } : item);
+    assert.throws(() => checkLint({ ...lint, steps }), /CI_WINDOWS_LINT_REQUIRED/u);
+  }
+  const jobs = [...withTypes, linted];
   const suites = [['windows-2025', 'Windows'], ['ubuntu-24.04', 'Linux']].map(([runner, platform]) => {
     const job = completed(`${runner} / Node.js 24 / script tests`, 2, 'Download prepared Linux build (attempt 2)');
     return { ...job, steps: [...job.steps, step(`Restore Linux build for ${platform} scripts`), step(`Run required ${platform} script tests`)] };

@@ -15,7 +15,7 @@ env:
   FORGE_CI_NODE_VERSION: '24.22.2'
   FORGE_CI_LINUX_SHARDS: '3'
   FORGE_CI_LINUX_MERGE_INDEX: '2'
-  FORGE_CI_WINDOWS_SHARDS: '7'
+  FORGE_CI_WINDOWS_SHARDS: '8'
   FORGE_CI_WINDOWS_MERGE_INDEX: '4'
 
 jobs:
@@ -84,6 +84,7 @@ jobs:
         env:
           FORGE_CI_LINUX_BUILD_ATTEMPT: ${{ steps.prepared-build.outputs.attempt }}
           FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1'
+          FORGE_CI_DISTRIBUTED_WINDOWS_LINT: '1'
           FORGE_CI_WINDOWS_CORE_CONSUMERS: '1'
 
   build-linux:
@@ -204,7 +205,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup-windows-ci-pnpm
@@ -224,8 +225,6 @@ jobs:
         env:
           FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS: '1'
           FORGE_CI_WINDOWS_CORE_COVERAGE: '1'
-          # 按约 15 秒、三槽的实测吞吐给覆盖率汇总留出余量。
-          FORGE_CI_WINDOWS_MERGE_WEIGHT: '45'
       - uses: actions/upload-artifact@v7
         with:
           name: windows-2025-coverage-${{ matrix.shard }}-${{ github.run_attempt }}
@@ -306,6 +305,28 @@ jobs:
       - name: Typecheck the verified Windows build
         run: pnpm typecheck:built
 
+  verify-windows-lint:
+    name: windows-2025 / Node.js 24 / lint
+    runs-on: windows-2025
+    permissions:
+      contents: read
+      actions: read
+    env:
+      FORGE_CHECK_TEST_WORKERS: '1'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-windows-ci-pnpm
+      - *setup-windows-node
+      - run: pnpm install --frozen-lockfile
+      - *wait-for-linux-build
+      - *download-linux-build
+      - name: Restore Linux build for Windows lint
+        run: pnpm check:ci --restore-linux-build tmp/ci-build
+        env:
+          FORGE_CI_LINUX_BUILD_ATTEMPT: ${{ steps.prepared-build.outputs.attempt }}
+      - name: Run required Windows lint
+        run: pnpm lint
+
   verify-linux-scripts:
     name: ubuntu-24.04 / Node.js 24 / script tests
     runs-on: ubuntu-24.04
@@ -355,7 +376,7 @@ jobs:
   complete:
     name: Complete CI
     if: ${{ always() }}
-    needs: [build-linux, verify-gates, verify, verify-windows, verify-windows-consumers, verify-windows-types, verify-linux-scripts, verify-windows-scripts]
+    needs: [build-linux, verify-gates, verify, verify-windows, verify-windows-consumers, verify-windows-types, verify-windows-lint, verify-linux-scripts, verify-windows-scripts]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -370,6 +391,7 @@ jobs:
           test '${{ needs.verify-windows.result }}' = success
           test '${{ needs.verify-windows-consumers.result }}' = success
           test '${{ needs.verify-windows-types.result }}' = success
+          test '${{ needs.verify-windows-lint.result }}' = success
           test '${{ needs.verify-linux-scripts.result }}' = success
           test '${{ needs.verify-windows-scripts.result }}' = success
       - uses: actions/checkout@v6

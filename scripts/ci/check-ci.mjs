@@ -99,6 +99,8 @@ export async function runCiCheck(args, signal) {
   if (command.kind === 'gates' || command.kind === 'gates-from-linux') {
     const linuxScriptsJob = command.kind === 'gates' && hostedActions() && process.platform === 'linux'
       && process.env.GITHUB_JOB === 'verify-gates' && process.env.FORGE_CI_DISTRIBUTED_LINUX_CHECKS === '1';
+    const windowsLintJob = command.kind === 'gates-from-linux' && distributed
+      && process.env.GITHUB_JOB === 'verify-gates' && process.env.FORGE_CI_DISTRIBUTED_WINDOWS_LINT === '1';
     const verify = command.kind === 'gates-from-linux' ? async options => {
       const { verifyLocalPackages } = await import('../packages/package-consumer-runner.mjs');
       return verifyLocalPackages({ ...options, prepareBuild: () => restoreBuild(resolve(repositoryRoot, command.directory)) });
@@ -107,9 +109,11 @@ export async function runCiCheck(args, signal) {
       overlapConsumerStaticChecks: process.platform === 'win32' || (process.platform === 'linux' && hostedActions()),
       verify,
       ...(distributed || linuxScriptsJob ? { scriptTests: false } : {}),
+      ...(windowsLintJob ? { checkLint: false } : {}),
       ...(distributed ? { consumerSmokePartition: 'prioritized', checkTypes: false } : {}) });
     await assertUnchanged(before); signal?.throwIfAborted();
     if (distributed || linuxScriptsJob) process.stdout.write('CI requires the separate platform script tests.\n');
+    if (windowsLintJob) process.stdout.write('CI requires the separate Windows lint job.\n');
     if (distributed) process.stdout.write('The Windows consumer job verifies the remaining smoke checks.\n');
     process.stdout.write('CI common gates complete; coverage shards and their complete merge are still required.\n');
     return;
