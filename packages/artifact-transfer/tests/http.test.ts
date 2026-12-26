@@ -57,6 +57,43 @@ test('requests exact inclusive segments, verifies each digest and emits ordered 
   expect(ranges.sort()).toEqual(['bytes=0-2', 'bytes=3-4']);
 });
 
+test('resumes at an unaligned absolute offset and verifies only the suffix segments', async () => {
+  const ranges: (string | undefined)[] = [];
+  await withServer(({ headers }, response) => {
+    ranges.push(headers.range);
+    const first = headers.range === 'bytes=3-6';
+    response.writeHead(206, { 'Content-Range': first ? 'bytes 3-6/10' : 'bytes 7-9/10', ETag: '"v1"' });
+    response.end(first ? 'defg' : 'hij');
+  }, async transport => {
+    const request = vi.fn(transport);
+    const source = createHttpRangeArtifactSource({ byteLength: 10, startOffset: 3, segmentBytes: 4,
+      maxConcurrentRequests: 2, maxBufferedBytes: 7, expectedETag: '"v1"',
+      segmentSha256: [digest('defg'), digest('hij')], request });
+    const sink = target();
+    await expect(transferArtifactStream({ session: session(), source, sink }))
+      .resolves.toEqual({ status: 'committed', byteLength: 7, sha256: digest('defghij') });
+    expect(sink.writes).toEqual(['de', 'fg', 'hi', 'j']);
+    expect(request.mock.calls.map(([{ index }]) => index)).toEqual([0, 1]);
+  });
+  expect(ranges.sort()).toEqual(['bytes=3-6', 'bytes=7-9']);
+});
+
+test('a resumed source checks its suffix digest and cannot satisfy a whole-file expectation alone', async () => {
+  const options = { ...single, byteLength: 10, startOffset: 7,
+    async request() { return new Response('hij', { status: 206, headers: { 'Content-Range': 'bytes 7-9/10' } }); } };
+  const batch = session(), first = target(), second = target();
+  const badSegment = createHttpRangeArtifactSource({ ...options, segmentSha256: [digest('abc')] });
+  await expect(transferArtifactStream({ session: batch, source: badSegment, sink: first }))
+    .rejects.toMatchObject({ code: 'SOURCE_FAILED', commit: 'not-started' });
+  expect(first.writes).toEqual([]);
+  const suffix = createHttpRangeArtifactSource({ ...options, segmentSha256: [digest('hij')] });
+  const whole = { byteLength: 10, sha256: digest('abcdefghij') };
+  await expect(transferArtifactStream({ session: batch, source: suffix, sink: second, expected: whole }))
+    .rejects.toMatchObject({ code: 'INTEGRITY_MISMATCH', commit: 'not-started' });
+  expect(second.writes).toEqual(['hi', 'j']);
+  expect(second.commit).not.toHaveBeenCalled();
+});
+
 test.each([
   [200, 'bytes 0-2/3', 'abc'],
   [416, 'bytes */3', ''],

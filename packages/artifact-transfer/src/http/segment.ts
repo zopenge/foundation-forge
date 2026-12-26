@@ -3,7 +3,8 @@ import {
   ByteStreamError, closeByteSource, collectBytes, type ByteCleanup, type ByteSource,
 } from '@openge/forge-byte-stream';
 import { ArtifactTransferError } from '../contracts.js';
-import type { HttpRangeArtifactSourceOptions } from './contracts.js';
+import type { HttpRangeArtifactSourceOptions, HttpRangePlan } from './contracts.js';
+import { assertHttpRangeResponse } from './range.js';
 
 function readFailure(cleanup: ByteCleanup | undefined) {
   if (!cleanup || cleanup.release.status === 'failed'
@@ -37,18 +38,16 @@ function byteSource(body: ReadableStream<Uint8Array>): ByteSource {
 }
 
 export async function readSegment(
-  options: HttpRangeArtifactSourceOptions, index: number, start: number, length: number, signal: AbortSignal,
+  options: HttpRangeArtifactSourceOptions, index: number, plan: HttpRangePlan, signal: AbortSignal,
 ): Promise<Uint8Array> {
-  const interval = `${start}-${start + length - 1}`;
-  const response = await options.request({ index, range: `bytes=${interval}`, signal });
+  const { length, range } = plan;
+  const response = await options.request({ index, range, signal });
   if (!response.body) throw new ArtifactTransferError('SOURCE_FAILED');
   const source = byteSource(response.body);
-  const declared = response.headers.get('content-length');
-  const encoding = response.headers.get('content-encoding');
-  if (signal.aborted || response.status !== 206 || response.bodyUsed
-    || response.headers.get('content-range')?.toLowerCase() !== `bytes ${interval}/${options.byteLength}`
-    || (declared !== null && (!/^\d+$/u.test(declared) || Number(declared) !== length))
-    || (encoding !== null && encoding.toLowerCase() !== 'identity')) {
+  try {
+    if (signal.aborted || response.bodyUsed) throw new ArtifactTransferError('SOURCE_FAILED');
+    assertHttpRangeResponse(plan, response, options.expectedETag);
+  } catch {
     throw readFailure(await closeByteSource(source));
   }
   let bytes: Uint8Array;

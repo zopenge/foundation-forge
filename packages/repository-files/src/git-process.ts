@@ -10,6 +10,20 @@ interface GitCommandOptions {
   readonly signal?: AbortSignal;
 }
 
+export const maxGitOutputBytes = 16 * 1_024 * 1_024;
+
+interface BoundedGitCommandOptions extends GitCommandOptions {
+  readonly env?: NodeJS.ProcessEnv;
+  readonly maxOutputBytes?: number;
+  readonly strictUtf8?: boolean;
+}
+
+interface GitCommandResult {
+  readonly stdout: string;
+  readonly exitCode: number;
+  readonly hasStderr: boolean;
+}
+
 const throwIfAborted = (signal: AbortSignal | undefined): void => {
   if (signal?.aborted === true) {
     throw new RepositoryFilesError(
@@ -48,19 +62,33 @@ export const runGitCommand = async (
   args: readonly string[],
   options: GitCommandOptions,
 ): Promise<string> => {
-  throwIfAborted(options.signal);
   if (options.input !== undefined) {
     return runGitCommandWithInput(args, options);
   }
+  return (await runBoundedGitCommand(args, options)).stdout;
+};
+
+export const runBoundedGitCommand = async (
+  args: readonly string[],
+  options: BoundedGitCommandOptions,
+): Promise<GitCommandResult> => {
+  throwIfAborted(options.signal);
+  const maxBuffer = options.maxOutputBytes ?? maxGitOutputBytes;
   return new Promise((resolvePromise, rejectPromise) => {
-    let outcome: { error: ExecFileException | null; stdout: string } | undefined;
+    let outcome: { error: ExecFileException | null; stdout: Buffer; hasStderr: boolean } | undefined;
+    let inputError: Error | undefined;
     const child = execFile('git', [...args], {
       cwd: options.cwd,
-      encoding: 'utf8',
-      maxBuffer: 16 * 1_024 * 1_024,
+      encoding: 'buffer',
+      maxBuffer,
+      env: options.env,
       windowsHide: true,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
-    }, (error, stdout) => { outcome = { error, stdout }; });
+    }, (error, stdout, stderr) => { outcome = { error, stdout, hasStderr: stderr.length > 0 }; });
+    if (options.input !== undefined) {
+      child.stdin?.on('error', error => { inputError = error; });
+      child.stdin?.end(options.input, 'utf8');
+    }
     // AbortError 的 callback 可以早于真实关闭；清理只能发生在 close 屏障之后。
     child.once('close', () => {
       if (options.signal?.aborted) {
@@ -72,13 +100,30 @@ export const runGitCommand = async (
           { args, cwd: options.cwd, reason: 'COMMAND_RESULT_MISSING' }));
         return;
       }
-      const { error, stdout } = outcome;
+      const { error, stdout, hasStderr } = outcome;
+      if (options.maxOutputBytes !== undefined && isErrorCode(error, 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER')) {
+        rejectPromise(new RepositoryFilesError(repositoryFilesErrorCodes.gitOutputLimitExceeded,
+          { args, cwd: options.cwd, maxOutputBytes: maxBuffer }, error));
+        return;
+      }
       const exitCode = readNumericErrorCode(error);
       if (error !== null && (exitCode === undefined || !options.allowedExitCodes?.has(exitCode))) {
         rejectPromise(toRepositoryFilesError(error, args, options.cwd, options.signal));
         return;
       }
-      resolvePromise(stdout);
+      if (inputError) {
+        rejectPromise(toRepositoryFilesError(inputError, args, options.cwd, options.signal));
+        return;
+      }
+      try {
+        const text = options.strictUtf8
+          ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(stdout)
+          : stdout.toString('utf8');
+        resolvePromise({ stdout: text, exitCode: exitCode ?? 0, hasStderr });
+      } catch (cause) {
+        rejectPromise(new RepositoryFilesError(repositoryFilesErrorCodes.invalidGitOutput,
+          { args, cwd: options.cwd, reason: 'INVALID_UTF8' }, cause));
+      }
     });
   });
 };

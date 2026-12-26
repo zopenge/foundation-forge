@@ -47,6 +47,15 @@ importers:
         specifier: workspace:0.2.0
         version: link:../path-safety
 
+  packages/archive-tar:
+    dependencies:
+      '@openge/forge-archive-safety':
+        specifier: workspace:0.2.0
+        version: link:../archive-safety
+      '@openge/forge-artifact-integrity':
+        specifier: workspace:0.2.1
+        version: link:../artifact-integrity
+
   packages/archive-zip:
     dependencies:
       '@openge/forge-archive-safety':
@@ -190,6 +199,8 @@ importers:
         version: 7.30.1
 
   packages/json-lines: {}
+
+  packages/loopback-listener: {}
 
   packages/npm-registry:
     dependencies:
@@ -337,6 +348,8 @@ importers:
         version: link:../path-safety
 
   packages/server-sent-events: {}
+
+  packages/single-flight: {}
 
   packages/source-snapshot:
     dependencies:

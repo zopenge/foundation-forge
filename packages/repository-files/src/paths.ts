@@ -1,6 +1,6 @@
 import { isAbsolute, relative, resolve } from 'node:path';
 
-import { repositoryFilesErrorCodes } from './contracts.js';
+import { repositoryFilesErrorCodes, type RepositoryFilesOptions } from './contracts.js';
 import { RepositoryFilesError } from './errors.js';
 
 export const normalizeRepositoryPath = (path: string): string => path.replaceAll('\\', '/');
@@ -21,6 +21,8 @@ export const normalizeInputRepositoryPath = (cwd: string, path: string): string 
   return normalized;
 };
 
-export const uniqueSortedRepositoryPaths = (paths: readonly string[]): readonly string[] => (
-  [...new Set(paths.map(normalizeRepositoryPath))].sort(compareRepositoryPaths)
+export const uniqueSortedRepositoryPaths = (
+  paths: readonly string[], format: RepositoryFilesOptions['pathFormat'] = 'normalized',
+): readonly string[] => (
+  [...new Set(format === 'git' ? paths : paths.map(normalizeRepositoryPath))].sort(compareRepositoryPaths)
 );

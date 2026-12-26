@@ -13,21 +13,30 @@ interface TestLifecycle {
 export interface RepositoryFixture {
   readonly signal: AbortSignal;
   createRoot(): Promise<string>;
-  runGit(cwd: string, args: readonly string[]): Promise<string>;
+  runGit(cwd: string, args: readonly string[], input?: string): Promise<string>;
 }
 
-export const runGit = (cwd: string, args: readonly string[], signal: AbortSignal): Promise<string> => {
+export const runGit = (cwd: string, args: readonly string[], signal: AbortSignal, input?: string): Promise<string> => {
   signal.throwIfAborted();
+  const home = resolve(cwd, '.git', 'fixture-home');
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/iu.test(key)));
   return new Promise((accept, reject) => {
     let outcome: { error: ExecFileException | null; stdout: string } | undefined;
-    const child = execFile('git', [...args], { cwd, signal, windowsHide: true, encoding: 'utf8', maxBuffer: 16 * 1_024 * 1_024,
-      env: { ...process.env, GIT_AUTHOR_NAME: 'Test User', GIT_AUTHOR_EMAIL: 'test@example.com',
+    const child = execFile('git', ['-c', 'init.templateDir=', '-c', `core.hooksPath=${home}`, ...args], {
+      cwd, signal, windowsHide: true, encoding: 'utf8', maxBuffer: 16 * 1_024 * 1_024,
+      env: { ...env, HOME: home, XDG_CONFIG_HOME: home, GIT_CONFIG_NOSYSTEM: '1', GIT_ALLOW_PROTOCOL: '',
+        GIT_CEILING_DIRECTORIES: resolve(cwd, '..'), GIT_AUTHOR_NAME: 'Test User', GIT_AUTHOR_EMAIL: 'test@example.com',
         GIT_COMMITTER_NAME: 'Test User', GIT_COMMITTER_EMAIL: 'test@example.com' },
     }, (error, stdout) => { outcome = { error, stdout }; });
+    let inputError: Error | undefined;
+    if (input !== undefined) {
+      child.stdin?.on('error', error => { inputError = error; });
+      child.stdin?.end(input);
+    }
     child.once('close', () => {
       if (signal.aborted) { reject(signal.reason); return; }
       if (!outcome) { reject(new Error('FIXTURE_COMMAND_RESULT_MISSING')); return; }
-      if (outcome.error) reject(outcome.error); else accept(outcome.stdout);
+      if (outcome.error || inputError) reject(outcome.error ?? inputError); else accept(outcome.stdout);
     });
   });
 };
@@ -83,7 +92,7 @@ export function withTestRepositories<T>(context: TestLifecycle, body: (fixture: 
   }, 15_000);
   const fixture: RepositoryFixture = { signal,
     createRoot: () => track(createTestRepository({ signal, onCreated: owned => { roots.push(owned); } })).then(owned => owned.root),
-    runGit: (cwd, args) => track(runGit(cwd, args, signal)),
+    runGit: (cwd, args, input) => track(runGit(cwd, args, signal, input)),
   };
   const work = Promise.resolve().then(() => { signal.throwIfAborted(); return body(fixture); });
   return work;

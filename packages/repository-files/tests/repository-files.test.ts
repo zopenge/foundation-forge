@@ -11,6 +11,7 @@ import {
   listRepositoryFiles,
   normalizeRepositoryPath,
 } from '../src/index.js';
+import { uniqueSortedRepositoryPaths } from '../src/paths.js';
 import {
   withTestRepositories,
   type RepositoryFixture,
@@ -44,6 +45,30 @@ describe('repository discovery', () => {
       'z-last.ts',
     ]);
     await expect(findRepositoryRoot(join(root, 'ignored'), { signal })).resolves.toBe(root);
+  });
+
+  test('Git names with literal backslashes remain distinct from nested paths', () => {
+    const paths = ['dir\\file', 'dir/file', 'dir/file'];
+    expect(uniqueSortedRepositoryPaths(paths, 'git')).toEqual(['dir/file', 'dir\\file']);
+    expect(uniqueSortedRepositoryPaths(paths)).toEqual(['dir/file']);
+  });
+
+  repositoryTest('keeps Git filenames and deleted index entries for file fingerprints', async ({ createRoot, runGit, signal }) => {
+    const cwd = await createRoot();
+    await mkdir(join(cwd, 'dir'));
+    await writeFile(join(cwd, 'dir/file'), '');
+    await writeFile(join(cwd, '.gitignore'), 'ignored*\n');
+    await writeFile(join(cwd, 'ignored.txt'), '');
+    await writeFile(join(cwd, 'ignored-forced.txt'), '');
+    await runGit(cwd, ['add', '-f', 'dir/file', 'ignored-forced.txt']);
+    await rm(join(cwd, 'dir/file'));
+    // Windows 拒绝把反斜杠作为文件名的一部分，其他平台再从真实文件系统验证。
+    const literal = process.platform === 'win32' ? [] : ['dir\\file'];
+    for (const path of literal) await writeFile(join(cwd, path), '');
+    await expect(listRepositoryFiles({ cwd, signal, pathFormat: 'git' })).resolves.toEqual([
+      '.gitignore', 'dir/file', ...literal, 'ignored-forced.txt',
+    ]);
+    await expect(listRepositoryFiles({ cwd, signal })).resolves.toEqual(['.gitignore', 'dir/file', 'ignored-forced.txt']);
   });
 
   repositoryTest('fails explicitly outside a Git repository', async ({ createRoot, signal }) => {
