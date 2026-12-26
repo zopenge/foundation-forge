@@ -54,6 +54,17 @@
     "tests/managed-prebuilt-status-acceptance.test.ts": 12,
     "tests/prebuilt-verified-promotion.test.ts": 8
   },
+  "linuxCiCoverageShardWeights": {
+    "tests/candidate-marker-auth.test.ts": 54,
+    "tests/managed-budget-diagnostics.test.ts": 52,
+    "tests/managed-completion-crash.test.ts": 35,
+    "tests/managed-drained-acceptance.test.ts": 1,
+    "tests/managed-drained-retirement.test.ts": 1,
+    "tests/managed-prebuilt.test.ts": 6,
+    "tests/managed-prebuilt-publication.test.ts": 37,
+    "tests/managed-prebuilt-reseal.test.ts": 51,
+    "tests/managed-terminal.test.ts": 47
+  },
   "windowsCoverageShardWeights": {
     "tests/candidate-marker-auth.test.ts": 27,
     "tests/component-session.test.ts": 17,

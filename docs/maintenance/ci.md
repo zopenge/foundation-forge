@@ -30,7 +30,7 @@ Windows 公共门禁在恢复已验证的构建并完成干净消费者安装后
 
 Linux 和 Windows 各有一个独立的脚本作业，与公共门禁并行准备。两者都恢复同一次运行最新成功的 Linux 构建，再以一个 worker 执行 `pnpm test:scripts`，按自动发现的完整集合逐文件隔离执行。
 
-Windows 分片可通过包内 `windowsCoverageShardWeights` 覆盖个别文件的通用权重。根据对应平台的同条件计时校准权重，保持分片合并的测试集合验证。
+包可用 `windowsCoverageShardWeights` 和 `linuxCiCoverageShardWeights` 分别覆盖个别文件的通用权重。后者仅在 Linux 分片检测到 CI 工作流定义的 `FORGE_CI_LINUX_SHARDS` 时生效，Release 分片与本地完整检查沿用通用权重。校准时用同平台、同预算的多轮文件耗时中位数，核对最慢分片和合并后的完整测试集合。当前 Linux CI 按每秒约 5 个权重单位估算，优先校准偏差至少 25 个单位的文件，最低权重为 1。
 
 托管 Windows CI 的公共门禁验证全部公开入口及优先级 smoke。并行的 Windows 原生构建与消费者作业在编译产物比对通过后，实际打包、干净安装并使用单个 worker 运行其余 smoke。Windows 覆盖率汇总分片完成测试后上传自身收据，再等待其他分片完成并合并。下载列表缺少汇总分片当次产物时，合并使用该作业本地生成的收据和覆盖率数据，统一校验所有分片。
 

@@ -36,23 +36,30 @@ test('同一父目录的包合并 glob，其他目录及相似包名不进入采
 test('only explicit CI shard mode discovers package-owned scheduling hints', async () => {
   const hinted = [{ ...packages[0], verification: { coverageWorkers: 8,
     coverageShardWeights: { 'tests/heavy.test.ts': 900, 'tests/default.test.ts': 300 },
+    linuxCiCoverageShardWeights: { 'tests/heavy.test.ts': 500 },
     windowsCoverageShardWeights: { 'tests/heavy.test.ts': 700 } } }, packages[1]];
   const normal = await create({ ...options, packages: hinted, platform: 'win32', env: {} });
   assert.equal(normal.test.sequence, undefined);
   const env = { FORGE_CHECK_COVERAGE_SHARD: '1' };
   const linux = await create({ ...options, packages: hinted, platform: 'linux', env });
-  const windows = await create({ ...options, packages: hinted, platform: 'win32', env });
+  const ci = { ...env, FORGE_CI_LINUX_SHARDS: '3' };
+  const linuxCi = await create({ ...options, packages: hinted, workers: 2, platform: 'linux', env: ci });
+  const release = await create({ ...options, packages: hinted, workers: 4, platform: 'linux', env: { ...env, FORGE_RELEASE_SHARDS: '2' } });
+  const windows = await create({ ...options, packages: hinted, platform: 'win32', env: ci });
   const heavy = resolve(packages[0].packageRoot, 'tests/heavy.test.ts');
   const defaultWeight = resolve(packages[0].packageRoot, 'tests/default.test.ts');
   assert.equal(typeof linux.test.sequence.sequencer, 'function');
   assert.deepEqual(linux.test.provide.forgeCoverageShardWeights, { [heavy]: 900, [defaultWeight]: 300 });
+  assert.deepEqual(linuxCi.test.provide.forgeCoverageShardWeights, { [heavy]: 500, [defaultWeight]: 300 });
+  assert.deepEqual(release.test.provide.forgeCoverageShardWeights, linux.test.provide.forgeCoverageShardWeights);
   assert.deepEqual(windows.test.provide.forgeCoverageShardWeights, { [heavy]: 700, [defaultWeight]: 300 });
 });
 
 test('explicit fast full ordering uses the same package-owned hints without enabling a shard', async () => {
   const value = await create({ ...options, workers: 6,
-    packages: [{ ...packages[0], verification: { coverageWorkers: 8, coverageShardWeights: { 'tests/heavy.test.ts': 900 } } }],
-    env: { FORGE_CHECK_COVERAGE_FULL_ORDER: '1' } });
+    packages: [{ ...packages[0], verification: { coverageWorkers: 8, coverageShardWeights: { 'tests/heavy.test.ts': 900 },
+      linuxCiCoverageShardWeights: { 'tests/heavy.test.ts': 500 } } }],
+    platform: 'linux', env: { FORGE_CHECK_COVERAGE_FULL_ORDER: '1', FORGE_CI_LINUX_SHARDS: '3' } });
   assert.equal(typeof value.test.sequence?.sequencer, 'function');
   assert.equal(value.test.provide.forgeCoverageFullOrder, true);
   assert.deepEqual(value.test.provide.forgeCoverageShardWeights, { [resolve(packages[0].packageRoot, 'tests/heavy.test.ts')]: 900 });

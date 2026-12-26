@@ -22,5 +22,10 @@
     "tests/node-semantic-stale.test.ts": 11,
     "tests/node-store-races.test.ts": 4,
     "tests/response-pagination.test.ts": 15
+  },
+  "linuxCiCoverageShardWeights": {
+    "tests/node-frozen.test.ts": 31,
+    "tests/node-semantic-stale.test.ts": 59,
+    "tests/response-pagination.test.ts": 52
   }
 }
