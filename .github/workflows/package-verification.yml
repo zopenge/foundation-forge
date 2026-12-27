@@ -33,16 +33,23 @@ jobs:
     steps:
       - name: Require exact main commit
         run: |
-          test "$GITHUB_SHA" = "$EXPECTED_COMMIT"
+          [[ "$EXPECTED_COMMIT" =~ ^[0-9a-f]{40}$ ]]
           test -n "$REQUESTED_PACKAGES"
           case "$OPERATION" in
-            export-bootstrap|bootstrap|stable) ;;
+            export-bootstrap) test "$GITHUB_SHA" = "$EXPECTED_COMMIT" ;;
+            bootstrap|stable) ;;
             *) exit 1 ;;
           esac
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Select published main commit
+        if: inputs.operation == 'bootstrap' || inputs.operation == 'stable'
+        run: |
+          git rev-list --first-parent "$GITHUB_SHA" | grep -Fx "$EXPECTED_COMMIT"
+          git switch --detach "$EXPECTED_COMMIT"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
       - uses: pnpm/action-setup@v6
         with:
           version: 10.33.2
@@ -68,6 +75,7 @@ jobs:
       - name: Verify registry versions, tags and clean consumers
         if: inputs.operation == 'bootstrap' || inputs.operation == 'stable'
         run: |
+          pnpm build
           read -ra names <<< "$REQUESTED_PACKAGES"
           test "${#names[@]}" -gt 0
           args=()
@@ -75,4 +83,4 @@ jobs:
             [[ "$name" =~ ^@[a-z0-9._-]+/[a-z0-9._-]+$ ]] || exit 1
             args+=(--package "$name")
           done
-          pnpm release:verify --mode "$OPERATION" --sha "$GITHUB_SHA" "${args[@]}"
+          pnpm release:verify --mode "$OPERATION" --sha "$EXPECTED_COMMIT" "${args[@]}"

@@ -70,5 +70,11 @@ test('the cloud export and registry verification workflow is manual, read-only a
   assert.equal(upload.with.archive, false);
   assert.equal(upload.with['if-no-files-found'], 'error');
   assert.equal(upload.with['retention-days'], 1);
-  assert.match(job.steps.at(-1).run, /pnpm release:verify --mode "\$OPERATION" --sha "\$GITHUB_SHA"/u);
+  const select = job.steps.find(value => value.name === 'Select published main commit');
+  assert.match(job.steps[0].run, /export-bootstrap\) test "\$GITHUB_SHA" = "\$EXPECTED_COMMIT"/u);
+  assert.equal(select.if, "inputs.operation == 'bootstrap' || inputs.operation == 'stable'");
+  assert.match(select.run, /git rev-list --first-parent .*grep -Fx "\$EXPECTED_COMMIT"\s+git switch --detach "\$EXPECTED_COMMIT"/u);
+  const verify = job.steps.at(-1);
+  assert.equal(verify.if, select.if);
+  assert.match(verify.run, /^pnpm build\n[\s\S]*pnpm release:verify --mode "\$OPERATION" --sha "\$EXPECTED_COMMIT"/u);
 });
