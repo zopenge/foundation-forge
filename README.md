@@ -15,12 +15,13 @@ Provider-neutral TypeScript foundation libraries for reusable cross-platform cap
 
 | Area | What it provides | Documentation |
 | --- | --- | --- |
-| Networking | Explicit Node HTTP(S) transport, Peer Network contracts, libp2p and WebSocket providers | [Guide](docs/packages/networking/README.md) |
+| Networking | IPv4 loopback listeners, explicit Node HTTP(S) transport, Peer Network contracts, libp2p and WebSocket providers | [Guide](docs/packages/networking/README.md) |
+| Concurrency | Keyed in-flight tasks with independent waiters and cancellation | [Guide](docs/packages/concurrency/README.md) |
 | Wallet authentication | Portable wallet challenges, EVM signature verification, and explicit browser connectors | [Guide](docs/packages/wallet-authentication/README.md) |
 | Payment verification | Portable payment evidence and explicit EVM native-asset transfer verification | [Guide](docs/packages/payment-verification/README.md) |
 | Data formats | Unique-key JSON parsing, deterministic serialization, bounded byte streams, and incremental text protocols | [Guide](docs/packages/data-formats/README.md) |
-| Artifacts | Path safety, file snapshots, integrity, HTTP range transfers, archives, generated files, and configuration bundles | [Guide](docs/packages/artifacts/README.md) |
-| Repository tooling | Git file discovery, repository context planning, text integrity, and deterministic source snapshots | [Guide](docs/packages/repository-tooling/README.md) |
+| Artifacts | Path safety, file snapshots, integrity, HTTP range transfers, TAR and ZIP archives, generated files, and configuration bundles | [Guide](docs/packages/artifacts/README.md) |
+| Repository tooling | Git file discovery, tree comparisons, ancestry, context planning, text integrity, and deterministic source snapshots | [Guide](docs/packages/repository-tooling/README.md) |
 | Workspace tooling | Neutral dependency graphs, pnpm discovery, checks, and CLI integration | [Guide](docs/packages/workspace-tooling/README.md) |
 | Process execution | Process-control contracts/providers and bounded asynchronous command execution | [Guide](docs/packages/process-execution/README.md) |
 | Release tooling | Read-only npm registry and tarball checks, Git integration releases, and Vercel production verification | [Guide](docs/packages/release-tooling/README.md) |

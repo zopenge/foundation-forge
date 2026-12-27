@@ -27,7 +27,7 @@ test('the one-worker full script suite includes every discovered file once in on
   assert.deepEqual(groups, [expected]);
 });
 
-test('the two Windows CI script partitions cover every discovered file exactly once', async () => {
+test('explicit script partitions cover every discovered file exactly once', async () => {
   const expected = await scriptTests.discoverScriptTestFiles();
   const groups = await Promise.all(['1/2', '2/2'].map(shard => scriptTests.selectScriptSuiteFiles(['--ci-shard', shard])));
   assert.ok(groups.every(group => group.length > 0));
@@ -112,7 +112,7 @@ test('script groups reserve both parent and nested slots and cover selected file
   for (const call of calls) { assert.equal(call.nestedWorkerLimit, 1); assert.ok(call.args.length > 1); }
 });
 
-test('Windows CI scripts stay sequential within a four-slot coverage job', async () => {
+test('an explicit serial script group stays sequential within a four-slot budget', async () => {
   const groups = [];
   await runScriptTestSuite({ budget: { limit: 4, run: (spec, task) => {
     assert.equal(spec.workers, 2); return task({ workers: 2 });

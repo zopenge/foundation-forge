@@ -64,7 +64,7 @@ export const loadPackageVerification = async (packageValue) => {
     throw new Error(`${packageValue.name} exposes a binary and requires a consumer smoke`);
   }
   const shardWeights = {};
-  for (const field of ['coverageShardWeights', 'windowsCoverageShardWeights']) {
+  for (const field of ['coverageShardWeights', 'linuxCiCoverageShardWeights', 'windowsCoverageShardWeights']) {
     const weights = configuration[field];
     if (weights === undefined) continue;
     if (!weights || typeof weights !== 'object' || Array.isArray(weights)

@@ -65,11 +65,13 @@ export async function createUnifiedVitestBudgetConfig({ packages, repositoryRoot
   const include = patterns.flatMap(prefix => defaultInclude.map(pattern => prefix + '/' + pattern));
   const coverageInclude = patterns.map(prefix => prefix + '/src/**/*.ts');
   const sequencer = shardMode || fullOrder ? (await import('./vitest-shard-sequencer.mjs')).default : undefined;
+  const linuxCiShard = shardMode && platform === 'linux' && env.FORGE_CI_LINUX_SHARDS !== undefined;
   const windowsShard = shardMode && platform === 'win32';
   const extraWork = windowsShard && env.FORGE_CHECK_COVERAGE_EXTRA_WORK !== undefined
     ? JSON.parse(env.FORGE_CHECK_COVERAGE_EXTRA_WORK) : undefined;
   const weights = Object.fromEntries(packages.flatMap(({ packageRoot, verification }) => Object.entries({
     ...verification?.coverageShardWeights,
+    ...(linuxCiShard ? verification?.linuxCiCoverageShardWeights : undefined),
     ...(windowsShard ? verification?.windowsCoverageShardWeights : undefined),
   }).map(([path, weight]) => [resolve(packageRoot, path), weight])));
   // 合并按 blob 的项目名归集，因此单 worker 的 CI 汇总也加载相同的项目布局。

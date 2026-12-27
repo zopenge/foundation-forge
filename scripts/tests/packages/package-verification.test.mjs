@@ -95,12 +95,14 @@ test('coverage shard weights are package-owned hints with existing bounded test-
   const value = await createPackage(context, { files: { 'tests/slow.test.ts': 'export {};\n' } });
   const path = join(value.packageRoot, 'package.verify.json');
   const coverageShardWeights = { 'tests/slow.test.ts': 900 };
+  const linuxCiCoverageShardWeights = { 'tests/slow.test.ts': 500 };
   const windowsCoverageShardWeights = { 'tests/slow.test.ts': 700 };
-  await writeFile(path, JSON.stringify({ browserExports: ['.'], coverageShardWeights, windowsCoverageShardWeights }));
+  await writeFile(path, JSON.stringify({ browserExports: ['.'], coverageShardWeights, linuxCiCoverageShardWeights, windowsCoverageShardWeights }));
   const verification = await loadPackageVerification(value);
   assert.deepEqual(verification.coverageShardWeights, coverageShardWeights);
+  assert.deepEqual(verification.linuxCiCoverageShardWeights, linuxCiCoverageShardWeights);
   assert.deepEqual(verification.windowsCoverageShardWeights, windowsCoverageShardWeights);
-  for (const weightField of ['coverageShardWeights', 'windowsCoverageShardWeights']) {
+  for (const weightField of ['coverageShardWeights', 'linuxCiCoverageShardWeights', 'windowsCoverageShardWeights']) {
     for (const hints of [[], { '../outside.test.ts': 1 }, { 'tests/missing.test.ts': 1 },
       { 'tests/slow.test.ts': 0 }, { 'tests/slow.test.ts': -1 }, { 'tests/slow.test.ts': '1' }]) {
       await writeFile(path, JSON.stringify({ browserExports: ['.'], [weightField]: hints }));

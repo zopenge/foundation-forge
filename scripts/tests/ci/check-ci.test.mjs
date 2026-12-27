@@ -18,9 +18,12 @@ test('CI can run common gates once and explicitly partial coverage on independen
   assert.deepEqual(parseCiCheckArguments(['--gates-from-linux', 'tmp/ci-build']), { kind: 'gates-from-linux', directory: 'tmp/ci-build' });
   assert.deepEqual(parseCiCheckArguments(['--windows-consumer-remainder', 'tmp/ci-build']),
     { kind: 'windows-consumer-remainder', directory: 'tmp/ci-build' });
+  assert.deepEqual(parseCiCheckArguments(['--compare-windows-build', 'tmp/ci-build']),
+    { kind: 'compare-windows-build', directory: 'tmp/ci-build' });
   assert.deepEqual(parseCiCheckArguments(['--coverage-shard', '3/8']), { kind: 'coverage-shard', shard: '3/8' });
   for (const args of [['--gates', 'extra'], ['--windows-consumer-remainder'], ['--windows-consumer-remainder', '--extra'],
     ['--windows-consumer-remainder', 'tmp/ci-build', 'extra'],
+    ['--compare-windows-build'], ['--compare-windows-build', '--extra'], ['--compare-windows-build', 'tmp/ci-build', 'extra'],
     ['--coverage-shard'], ['--coverage-shard', '9/8']])
     assert.throws(() => parseCiCheckArguments(args), /CI_/u);
 });
@@ -32,9 +35,13 @@ test('the two-worker budget belongs only to hosted coverage and its build eviden
   assert.throws(() => ciWorkerLimit('restore-linux-build', hostedLinux), /CI_WORKER_BUDGET/u);
   assert.equal(ciWorkerLimit('gates-from-linux', { ...hostedLinux, platform: 'win32', workers: 1 }), 1);
   assert.throws(() => ciWorkerLimit('gates-from-linux', { ...hostedLinux, platform: 'win32', workers: 4 }), /CI_WORKER_BUDGET/u);
-  assert.equal(ciWorkerLimit('windows-consumer-remainder', { ...hostedLinux, platform: 'win32', workers: 1 }), 1);
-  assert.throws(() => ciWorkerLimit('windows-consumer-remainder', { ...hostedLinux, platform: 'win32', workers: 4 }), /CI_WORKER_BUDGET/u);
-  assert.throws(() => ciWorkerLimit('windows-consumer-remainder', { ...hostedLinux, workers: 1 }), /CI_WORKER_BUDGET/u);
+  for (const kind of ['windows-consumer-remainder', 'compare-windows-build']) {
+    const windows = { hosted: true, platform: 'win32', workers: 1 };
+    assert.equal(ciWorkerLimit(kind, windows), 1);
+    assert.throws(() => ciWorkerLimit(kind, { ...windows, hosted: false }), /CI_WORKER_BUDGET/u);
+    assert.throws(() => ciWorkerLimit(kind, { ...windows, workers: 4 }), /CI_WORKER_BUDGET/u);
+    assert.throws(() => ciWorkerLimit(kind, { ...hostedLinux, workers: 1 }), /CI_WORKER_BUDGET/u);
+  }
   for (const kind of ['coverage-shard', 'stage-build', 'restore-build', 'merge']) {
     assert.equal(ciWorkerLimit(kind, hostedLinux), 2);
     assert.equal(ciWorkerLimit(kind, { ...hostedLinux, platform: 'win32' }), 2);

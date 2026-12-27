@@ -6,7 +6,7 @@
 
 | 需求 | 使用 package |
 | --- | --- |
-| 只读获取 Git 仓库文件、变更文件或 ignore 过滤结果 | [`@openge/forge-repository-files`](repository-files.md) |
+| 只读获取 Git 文件、变更或 ignore 结果，比较固定目录树及判断提交祖先关系 | [`@openge/forge-repository-files`](repository-files.md) |
 | 对候选执行 profile/recipe 校验、上下文选择、影响闭包和预算诊断 | [`@openge/forge-repository-context`](repository-context.md) |
 | 按显式路径、事实与依赖解析适用工程规则，并只读检查/交付规则来源 | [`@openge/forge-repository-policy`](repository-policy.md) |
 | 检查文本损坏，并可扫描路径或 Git 变更集 | [`@openge/forge-text-integrity`](text-integrity.md) |

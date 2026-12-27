@@ -10,11 +10,12 @@ const linuxBuildJob = 'ubuntu-24.04 / Node.js 24 / shared coverage build';
 const linuxBuildUpload = 'Upload prepared coverage build';
 const buildDownloadStep = attempt => `Download prepared Linux build (attempt ${attempt})`;
 const windowsGates = 'windows-2025 / Node.js 24 / common gates';
-const windowsCommonScriptStep = 'Run Windows common script partition';
 const windowsConsumers = 'windows-2025 / Node.js 24 / native build and consumers';
+const windowsTypes = 'windows-2025 / Node.js 24 / native build and types';
+const windowsLint = 'windows-2025 / Node.js 24 / lint';
 const windowsConsumerStep = 'Verify native Windows build and remaining consumers';
+const windowsCompareStep = 'Compare native Windows build before typecheck';
 const windowsTypecheckStep = 'Typecheck the verified Windows build';
-const windowsScriptStep = 'Run required Windows script tests';
 const jobName = index => `windows-2025 / Node.js 24 / shard ${index}`;
 const linuxJobName = index => `ubuntu-24.04 / Node.js 24 / shard ${index}`;
 const positiveInteger = value => Number.isSafeInteger(value) && value > 0;
@@ -55,10 +56,10 @@ export function inspectLinuxCoverageBuild(run, jobs) {
   return build.run_attempt;
 }
 
-export function requireLatestLinuxBuildForWindows(run, jobs) {
+export function requireLatestLinuxBuild(run, jobs) {
   const attempt = inspectLinuxCoverageBuild(run, jobs);
   if (!attempt) throw new Error('CI_LINUX_BUILD_FAILED');
-  const names = [windowsGates, ...windowsCoverageNames(run.count), windowsConsumers];
+  const names = [windowsGates, ...windowsCoverageNames(run.count), windowsConsumers, windowsTypes, windowsLint];
   const steps = latestJobs(run, jobs, names);
   for (const [index, job] of steps.entries()) {
     const name = names[index];
@@ -69,12 +70,23 @@ export function requireLatestLinuxBuildForWindows(run, jobs) {
     if (name === windowsConsumers && !completedStep(job, windowsConsumerStep)) {
       throw new Error('CI_WINDOWS_CONSUMER_REQUIRED: native build comparison and consumer checks must pass');
     }
-    if (name === windowsConsumers && !completedStep(job, windowsTypecheckStep)) {
-      throw new Error('CI_WINDOWS_TYPECHECK_REQUIRED: the Windows workspace typecheck must pass');
+    if (name === windowsTypes && (!completedStep(job, windowsCompareStep) || !completedStep(job, windowsTypecheckStep))) {
+      throw new Error('CI_WINDOWS_TYPECHECK_REQUIRED: native build comparison and workspace typecheck must pass');
     }
-    const scriptStep = name === windowsGates ? windowsCommonScriptStep : name === windowsConsumers ? windowsScriptStep : undefined;
-    if (scriptStep && !completedStep(job, scriptStep)) {
-      throw new Error(`CI_WINDOWS_SCRIPTS_REQUIRED: ${name} must pass its Windows script partition`);
+    if (name === windowsLint && (!completedStep(job, 'Restore Linux build for Windows lint') || !completedStep(job, 'Run required Windows lint'))) {
+      throw new Error('CI_WINDOWS_LINT_REQUIRED: build restoration and Windows lint must pass');
+    }
+  }
+  for (const [runner, platform] of [['windows-2025', 'Windows'], ['ubuntu-24.04', 'Linux']]) {
+    const name = `${runner} / Node.js 24 / script tests`, prefix = `CI_${platform.toUpperCase()}`;
+    const [job] = latestJobs(run, jobs, [name], prefix);
+    if (job?.status !== 'completed' || job.conclusion !== 'success'
+      || !completedStep(job, buildDownloadStep(attempt))
+      || !completedStep(job, `Restore Linux build for ${platform} scripts`)) {
+      throw new Error(`${prefix}_BUILD_REQUIRED: ${name} must verify Linux build attempt ${attempt}`);
+    }
+    if (!completedStep(job, `Run required ${platform} script tests`)) {
+      throw new Error(`${prefix}_SCRIPTS_REQUIRED: the full ${platform} script suite must pass`);
     }
   }
   return attempt;
@@ -153,7 +165,7 @@ async function runCommand([mode, shard, linuxShard], env) {
       const attempts = inspect(run, jobs, mode === 'verify');
       if (attempts) {
         if (mode === 'verify') {
-          const latestBuild = requireLatestLinuxBuildForWindows(run, jobs);
+          const latestBuild = requireLatestLinuxBuild(run, jobs);
           if (!inspectLinuxCoverageJobs(linuxRun, jobs, true, latestBuild)) throw new Error('CI_LINUX_MERGE_REQUIRED');
         } else {
           await appendFile(env.GITHUB_OUTPUT, `attempts=${attempts.join(',')}\n`);

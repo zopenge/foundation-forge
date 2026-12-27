@@ -1,6 +1,7 @@
 import { formatSha256Digest } from '@openge/forge-artifact-integrity';
 import { ArtifactTransferError, type ArtifactCleanupState, type ArtifactStreamSource } from '../contracts.js';
-import type { HttpRangeArtifactSourceOptions } from './contracts.js';
+import type { HttpRangeArtifactSourceOptions, HttpRangePlan } from './contracts.js';
+import { checkExpectedETag, planHttpRange } from './range.js';
 import { readSegment } from './segment.js';
 
 function positive(value: number): number {
@@ -8,16 +9,16 @@ function positive(value: number): number {
   return value;
 }
 
-function plan(options: HttpRangeArtifactSourceOptions): HttpRangeArtifactSourceOptions {
+function plan(options: HttpRangeArtifactSourceOptions): HttpRangeArtifactSourceOptions & { first: HttpRangePlan | undefined } {
   if (typeof options?.request !== 'function') throw new ArtifactTransferError('INVALID_OPTIONS');
-  const { byteLength, segmentBytes, maxConcurrentRequests, maxBufferedBytes, segmentSha256, request } = options;
-  if (!Number.isSafeInteger(byteLength) || byteLength < 0
-    || positive(maxBufferedBytes) < Math.min(byteLength, positive(segmentBytes))) {
-    throw new ArtifactTransferError('INVALID_OPTIONS');
-  }
-  const base = { byteLength, segmentBytes, maxConcurrentRequests: positive(maxConcurrentRequests), maxBufferedBytes, request };
+  const { byteLength, startOffset = 0, segmentBytes, maxConcurrentRequests, maxBufferedBytes, expectedETag, segmentSha256, request } = options;
+  const first = planHttpRange({ byteLength, startOffset, segmentBytes });
+  checkExpectedETag(expectedETag);
+  if (positive(maxBufferedBytes) < (first?.length ?? 0)) throw new ArtifactTransferError('INVALID_OPTIONS');
+  const base = { byteLength, startOffset, segmentBytes, first, maxConcurrentRequests: positive(maxConcurrentRequests),
+    maxBufferedBytes, request, ...(expectedETag === undefined ? {} : { expectedETag }) };
   if (segmentSha256 === undefined) return base;
-  if (!Array.isArray(segmentSha256) || segmentSha256.length !== Math.ceil(byteLength / segmentBytes)) {
+  if (!Array.isArray(segmentSha256) || segmentSha256.length !== Math.ceil((byteLength - startOffset) / segmentBytes)) {
     throw new ArtifactTransferError('INVALID_OPTIONS');
   }
   const digests = [...segmentSha256];
@@ -35,7 +36,8 @@ export function createHttpRangeArtifactSource(options: HttpRangeArtifactSourceOp
       const operation = AbortSignal.any([signal, stop.signal]);
       const pending = new Map<number, Promise<Uint8Array | undefined>>();
       let cleanup: ArtifactCleanupState = 'complete';
-      let next = 0, offset = 0, reserved = 0;
+      let next = 0, reserved = 0;
+      let range = input.first;
       function check() {
         if (signal.aborted) throw new ArtifactTransferError('OPERATION_ABORTED');
         if (stop.signal.aborted) throw new ArtifactTransferError('SOURCE_FAILED');
@@ -58,16 +60,15 @@ export function createHttpRangeArtifactSource(options: HttpRangeArtifactSourceOp
       check();
       positive(readBudget?.maxChunkBytes ?? segmentBytes);
       try {
-        for (let current = 0; offset < byteLength || pending.size; current++) {
+        for (let current = 0; range || pending.size; current++) {
           // 请求中、已就绪和正在交付的分片一起占用窗口，末片仅预留实际长度。
-          while (offset < byteLength && pending.size < maxConcurrentRequests) {
+          while (range && pending.size < maxConcurrentRequests) {
             check();
-            const length = Math.min(segmentBytes, byteLength - offset);
-            if (length > maxBufferedBytes - reserved) break;
-            pending.set(next, readSegment(input, next, offset, length, operation).catch(fail));
+            if (range.length > maxBufferedBytes - reserved) break;
+            pending.set(next, readSegment(input, next, range, operation).catch(fail));
             next++;
-            offset += length;
-            reserved += length;
+            reserved += range.length;
+            range = planHttpRange({ byteLength, startOffset: range.end + 1, segmentBytes });
           }
           const bytes = await pending.get(current);
           check();

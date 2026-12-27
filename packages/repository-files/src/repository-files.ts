@@ -9,7 +9,7 @@ import {
   type RepositoryPathFilterOptions,
 } from './contracts.js';
 import { RepositoryFilesError } from './errors.js';
-import { runGitCommand } from './git-process.js';
+import { runBoundedGitCommand, runGitCommand } from './git-process.js';
 import {
   normalizeInputRepositoryPath,
   normalizeRepositoryPath,
@@ -54,18 +54,20 @@ export const listRepositoryFiles = async (
 ): Promise<readonly string[]> => {
   const cwd = resolve(options.cwd ?? process.cwd());
   const root = await findRepositoryRoot(cwd, options);
-  const args = ['ls-files', '--cached', '--others', '--exclude-standard', '-z'];
-  const output = await runGitCommand(args, {
+  const { pathFormat = 'normalized' } = options;
+  if (pathFormat !== 'normalized' && pathFormat !== 'git') {
+    throw new RepositoryFilesError(repositoryFilesErrorCodes.invalidPath, { reason: 'INVALID_PATH_FORMAT' });
+  }
+  const query = {
     cwd: root,
+    strictUtf8: pathFormat === 'git',
     ...(options.signal === undefined ? {} : { signal: options.signal }),
-  });
+  };
+  const { stdout: output } = await runBoundedGitCommand(['ls-files', '--cached', '--others', '--exclude-standard', '-z'], query);
   const files = new Set(output.split('\0').filter((path) => path.length > 0));
-  if (options.recurseSubmodules !== true) return uniqueSortedRepositoryPaths([...files]);
+  if (options.recurseSubmodules !== true) return uniqueSortedRepositoryPaths([...files], pathFormat);
 
-  const staged = await runGitCommand(['ls-files', '--stage', '-z'], {
-    cwd: root,
-    ...(options.signal === undefined ? {} : { signal: options.signal }),
-  });
+  const { stdout: staged } = await runBoundedGitCommand(['ls-files', '--stage', '-z'], query);
   for (const submodulePath of parseSubmodulePaths(staged)) {
     const absolutePath = resolve(root, submodulePath);
     let submoduleRoot: string;
@@ -87,12 +89,13 @@ export const listRepositoryFiles = async (
     files.delete(submodulePath);
     const nestedFiles = await listRepositoryFiles({
       cwd: submoduleRoot,
+      pathFormat,
       recurseSubmodules: true,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     });
     for (const nestedFile of nestedFiles) files.add(`${submodulePath}/${nestedFile}`);
   }
-  return uniqueSortedRepositoryPaths([...files]);
+  return uniqueSortedRepositoryPaths([...files], pathFormat);
 };
 
 const parseSubmodulePaths = (output: string): readonly string[] => output
@@ -100,7 +103,7 @@ const parseSubmodulePaths = (output: string): readonly string[] => output
   .flatMap((entry) => {
     if (!entry.startsWith('160000 ')) return [];
     const separator = entry.indexOf('\t');
-    return separator < 0 ? [] : [normalizeRepositoryPath(entry.slice(separator + 1))];
+    return separator < 0 ? [] : [entry.slice(separator + 1)];
   });
 
 export const listChangedRepositoryFiles = async (

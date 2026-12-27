@@ -79,12 +79,54 @@ const source = createHttpRangeArtifactSource({
 await transferArtifactStream({ session, source, sink, expected, signal });
 ```
 
-- `byteLength` 是非负安全整数，空文件不发请求。其余三个数值须为正安全整数。分片从偏移零开始，末片只取剩余字节。`maxBufferedBytes` 至少能容纳一个实际分片。
+- `byteLength` 是完整制品的总字节数，取非负安全整数。`startOffset` 默认值为零，可取从零到 `byteLength` 的任意安全整数。起点等于总长时不发请求。分片大小、请求并发上限和缓冲上限须为正安全整数。末片只取剩余字节，`maxBufferedBytes` 至少能容纳第一个实际分片。
 - 每次 `open` 按需规划连续分片。正在请求、等待前序分片和正在交付的分片都占用并发名额，按各自计划长度预留缓冲。逐片按序交付，依据最新的 `readBudget.maxChunkBytes` 切块，整片交付且下游继续拉取后才释放窗口。传输层自身的网络缓冲、目标写入副本及调用方保留的视图另计。
 - `request({ index, range, signal })` 接收从零开始的分片编号、两端都包含的单区间头值（例如 `bytes=0-1023`）和取消信号。调用方发送对应的 GET 请求，移交尚未读取的 `Response`，在中止时终止 I/O。地址、凭据、镜像、缓存位置、重试及另行整文件下载均由调用方决定。来源不会把 200 当作分片，也不会自动补发请求。
-- 只接受 206 和与起点、终点及已知总长完全相符的 `Content-Range`。跨域响应须向浏览器暴露该头。响应应为未压缩的字节表示，可见的 `Content-Encoding` 仅允许 `identity`，可见的 `Content-Length` 必须与分片长度一致。无论是否声明长度，都按实际响应体逐块限额并检查 EOF。超长、短读和中断均不会交付该分片。
-- 可选的 `segmentSha256` 按文件顺序提供每片一个 64 位十六进制 SHA-256，在交付首字节前检查整片。省略时仍检查区间和实际长度。将整文件的可信摘要和长度传给 `transferArtifactStream` 的 `expected` 或使用 `verifyArtifactStream`，以检测不同请求间内容变化及最终摘要不符。
+- 只接受 206 和与绝对起点、终点及已知总长完全相符的 `Content-Range`。响应应为未压缩的字节表示，可见的 `Content-Encoding` 仅允许 `identity`，可见的 `Content-Length` 必须与分片长度一致。可选的 `expectedETag` 须为带双引号的强实体标签，逐片区分大小写精确匹配，缺失、弱标签或版本变化都会失败。省略时不检查标签。跨域服务须向浏览器暴露 `Content-Range` 及需要读取的 `ETag`、`Content-Encoding`。
+- 无论是否声明长度，来源都按实际响应体逐块限额并检查 EOF。可选的 `segmentSha256` 从 `startOffset` 开始按请求顺序提供每片一个 64 位十六进制 SHA-256。每片首字节交付前先确认整片长度和配置的分片摘要。超长、短读、中断或摘要不符均不会交付该分片。
 - 协议、读取或分片摘要错误在传输中报告 `SOURCE_FAILED`，整文件校验不符报告 `INTEGRITY_MISMATCH`。任一分片失败、外部取消或迭代提前关闭时，来源停止派发，通知其余请求取消，等待已发请求及迟到响应的清理。无法确认清理时沿用会话关闭语义。
+
+### 从已保存的前缀续传
+
+总长 10 字节，已保存前 3 字节，每片最多 4 字节。下一次 GET 发送 `Range: bytes=3-6`，接受原始响应中的 `Content-Range: bytes 3-6/10`。第二片为 `bytes=7-9`。调用方可按自己的条件请求策略发送 `If-Range`。
+
+```ts
+import { createHttpRangeArtifactSource } from '@openge/forge-artifact-transfer/http';
+
+declare const url: URL;
+const expectedETag = '"v1"';
+const suffix = createHttpRangeArtifactSource({
+  byteLength: 10, startOffset: 3, segmentBytes: 4,
+  maxConcurrentRequests: 1, maxBufferedBytes: 4, expectedETag,
+  request: ({ range, signal }) => fetch(url, {
+    headers: { Range: range, 'If-Range': expectedETag }, signal, credentials: 'omit', redirect: 'error',
+  }),
+});
+```
+
+每次打开 `suffix` 只读取剩余 7 字节。分片编号仍从零开始，若传 `segmentSha256`，两项须分别覆盖字节 3–6 和 7–9。原来从零划分的分片边界可能不同。直接把 `suffix` 交给 `transferArtifactStream` 时，`expected` 和回执都只针对这 7 字节。调用方负责保存前缀、拼接、发布前使用可信整文件长度和 SHA-256 校验完整内容。可用 `verifyArtifactStream` 读回拼接后的制品。
+
+### 单独计算区间和校验响应头
+
+需要自行处理流式响应时，使用相同的区间计算和头部校验。下例中的 `HttpRangeResponse` 只要求状态码和 `headers.get(name)`。可以直接传入原始 `Response`，也可以提供大小写不敏感的头部读取器，缺失时返回 `null`。
+
+```ts
+import { assertHttpRangeResponse, planHttpRange, type HttpRangeResponse }
+  from '@openge/forge-artifact-transfer/http';
+
+const next = planHttpRange({ byteLength: 10, startOffset: 3, segmentBytes: 4 });
+if (next) {
+  const metadata: HttpRangeResponse = {
+    status: 206,
+    headers: new Headers({ 'Content-Range': 'bytes 3-6/10', 'Content-Length': '4', ETag: '"v1"' }),
+  };
+  assertHttpRangeResponse(next, metadata, '"v1"');
+}
+```
+
+`planHttpRange` 在本例中返回 `{ start: 3, end: 6, length: 4, totalBytes: 10, range: 'bytes=3-6' }`。接收成功后可用 `end + 1` 计算下一片。到达末尾时返回 `undefined`。偏移越界、计划不一致或预期强标签格式无效时报告 `INVALID_OPTIONS`。
+
+`assertHttpRangeResponse` 按上面的协议规则检查响应，成功返回 `void`，不匹配时抛出 `SOURCE_FAILED`。它不读取、锁定或关闭响应体。调用方自行管理实际字节限额、EOF、是否提前交付、取消与释放，以及遇到 200 后是否另行从头下载。
 
 ## 显式 Node 文件适配
 

@@ -22,7 +22,8 @@ const coverageCommands = new Set(['coverage-shard', 'merge', 'stage-build', 'res
 const isReleaseShardRun = () => hostedActions() && process.platform === 'linux'
   && process.env.GITHUB_WORKFLOW === 'Release' && process.env.FORGE_RELEASE_SHARDS === '2'
   && ['release', 'release-coverage'].includes(process.env.GITHUB_JOB);
-const portableBuildCommands = new Set(['restore-linux-build', 'gates-from-linux', 'windows-consumer-remainder']);
+const nativeWindowsCommands = new Set(['windows-consumer-remainder', 'compare-windows-build']);
+const portableBuildCommands = new Set(['restore-linux-build', 'gates-from-linux', ...nativeWindowsCommands]);
 
 export function ciWorkerLimit(kind, { workers = testWorkerLimit(), platform = process.platform, hosted = hostedActions(), release = false } = {}) {
   if (portableBuildCommands.has(kind) && (!hosted || platform !== 'win32')) throw new Error('CI_WORKER_BUDGET');
@@ -38,8 +39,7 @@ export function parseCiCheckArguments(args) {
   if (['--shard', '--coverage-shard'].includes(args[0])) {
     parseCoverageShard(args[1]); return { kind: args[0].slice(2), shard: args[1] };
   }
-  const directoryCommands = ['--merge', '--stage-build', '--restore-build', '--restore-linux-build',
-    '--gates-from-linux', '--windows-consumer-remainder'];
+  const directoryCommands = ['--merge', '--stage-build', '--restore-build', ...Array.from(portableBuildCommands, kind => `--${kind}`)];
   if (directoryCommands.includes(args[0]) && args[1] && !args[1].startsWith('--')) {
     return { kind: args[0].slice(2), directory: args[1] };
   }
@@ -71,7 +71,8 @@ export async function runCiCheck(args, signal) {
   const release = isReleaseShardRun();
   const workers = ciWorkerLimit(command.kind, { release });
   const distributed = hostedActions() && process.platform === 'win32' && process.env.FORGE_CI_DISTRIBUTED_WINDOWS_CHECKS === '1';
-  if (['windows-consumer-remainder', 'gates-from-linux'].includes(command.kind) && !distributed) {
+  const nativeWindows = nativeWindowsCommands.has(command.kind);
+  if ((nativeWindows || command.kind === 'gates-from-linux') && !distributed) {
     throw new Error('CI_WINDOWS_CONSUMER_HOST_REQUIRED');
   }
   const portable = portableBuildCommands.has(command.kind);
@@ -96,32 +97,43 @@ export async function runCiCheck(args, signal) {
     return;
   }
   if (command.kind === 'gates' || command.kind === 'gates-from-linux') {
+    const linuxScriptsJob = command.kind === 'gates' && hostedActions() && process.platform === 'linux'
+      && process.env.GITHUB_JOB === 'verify-gates' && process.env.FORGE_CI_DISTRIBUTED_LINUX_CHECKS === '1';
+    const windowsLintJob = command.kind === 'gates-from-linux' && distributed
+      && process.env.GITHUB_JOB === 'verify-gates' && process.env.FORGE_CI_DISTRIBUTED_WINDOWS_LINT === '1';
     const verify = command.kind === 'gates-from-linux' ? async options => {
       const { verifyLocalPackages } = await import('../packages/package-consumer-runner.mjs');
       return verifyLocalPackages({ ...options, prepareBuild: () => restoreBuild(resolve(repositoryRoot, command.directory)) });
     } : undefined;
-    await runFullCheck({ signal, label: 'check:ci-gates', coverage: false, overlapConsumerStaticChecks: process.platform === 'win32',
+    await runFullCheck({ signal, label: 'check:ci-gates', coverage: false,
+      overlapConsumerStaticChecks: process.platform === 'win32' || (process.platform === 'linux' && hostedActions()),
       verify,
-      ...(distributed ? { scriptTests: false, consumerSmokePartition: 'prioritized', checkTypes: false } : {}) });
+      ...(distributed || linuxScriptsJob ? { scriptTests: false } : {}),
+      ...(windowsLintJob ? { checkLint: false } : {}),
+      ...(distributed ? { consumerSmokePartition: 'prioritized', checkTypes: false } : {}) });
     await assertUnchanged(before); signal?.throwIfAborted();
-    process.stdout.write(distributed
-      ? 'CI common gates complete; the Windows consumer job verifies the remaining smoke checks.\n'
-      : 'CI common gates complete; coverage shards and their complete merge are still required.\n');
+    if (distributed || linuxScriptsJob) process.stdout.write('CI requires the separate platform script tests.\n');
+    if (windowsLintJob) process.stdout.write('CI requires the separate Windows lint job.\n');
+    if (distributed) process.stdout.write('The Windows consumer job verifies the remaining smoke checks.\n');
+    process.stdout.write('CI common gates complete; coverage shards and their complete merge are still required.\n');
     return;
   }
-  if (command.kind === 'windows-consumer-remainder') {
-    // 对照同次运行的 Linux 构建，再实际打包和安装 Windows 作业编译的产物。
+  if (nativeWindows) {
+    // 两个独立的 Windows 作业都要先将原生编译产物与同次运行的 Linux 构建比对。
     const beforeBuild = await binding(model, before);
     await comparePreparedLinuxBuild({ repositoryRoot, directory: resolve(repositoryRoot, command.directory),
       attempt: beforeBuild.attempt, linuxBuildAttempt, binding: beforeBuild, signal });
-    const { verifyLocalPackages } = await import('../packages/package-consumer-runner.mjs');
-    await verifyLocalPackages({ repositoryRoot, verificationRoot: resolve(repositoryRoot, 'tmp', 'package-verification'),
-      consumerSmokePartition: 'remaining', signal });
+    const consumers = command.kind === 'windows-consumer-remainder';
+    if (consumers) {
+      const { verifyLocalPackages } = await import('../packages/package-consumer-runner.mjs');
+      await verifyLocalPackages({ repositoryRoot, verificationRoot: resolve(repositoryRoot, 'tmp', 'package-verification'),
+        consumerSmokePartition: 'remaining', signal });
+    }
     await assertUnchanged(before);
     const afterBuild = await binding(model, before);
     if (afterBuild.dist !== beforeBuild.dist) throw new Error('CI_CONSUMER_BUILD_CHANGED');
     signal?.throwIfAborted();
-    process.stdout.write('CI Windows consumer smoke checks complete.\n');
+    process.stdout.write(consumers ? 'CI Windows consumer smoke checks complete.\n' : 'CI Windows native build comparison complete.\n');
     return;
   }
   if (command.kind === 'shard' || command.kind === 'coverage-shard') {
