@@ -16,6 +16,10 @@ const repositoryOverrides = new Set([
   'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_SHALLOW_FILE', 'GIT_NAMESPACE',
 ]);
 
+// Git 打开空设备也可能发出 graft 弃用提示。只关闭这条提示，保留真实诊断和每条流的字节上限。
+const runTreeQuery = (args: readonly string[], options: Parameters<typeof runBoundedGitCommand>[1]) =>
+  runBoundedGitCommand(['-c', 'advice.graftFileDeprecated=false', ...args], options);
+
 const queryOptions = ({ cwd, signal }: RepositoryTreeDiffOptions | RepositoryCommitAncestryOptions) => ({
   cwd: resolve(cwd ?? process.cwd()),
   env: {
@@ -48,7 +52,7 @@ const checkObjects = async (
   if (targetType !== 'commit' && targetType !== 'tree') {
     throw new RepositoryFilesError(repositoryFilesErrorCodes.invalidGitObject, { reason: 'INVALID_TYPE' });
   }
-  const { stdout } = await runBoundedGitCommand(['cat-file', '--batch-check=%(objectname) %(objecttype)'], {
+  const { stdout } = await runTreeQuery(['cat-file', '--batch-check=%(objectname) %(objecttype)'], {
     ...options,
     input: `${base}\n${target}\n`,
   });
@@ -69,7 +73,7 @@ export const diffRepositoryTrees = async (
     throw new RepositoryFilesError(repositoryFilesErrorCodes.invalidOutputLimit, { maxOutputBytes });
   }
   await checkObjects(query, base, target, options.target.type);
-  const { stdout } = await runBoundedGitCommand([
+  const { stdout } = await runTreeQuery([
     'diff-tree', '-r', '--no-commit-id', '--raw', '--no-abbrev', '-z', '--no-renames',
     '--no-relative', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none', base, target, '--',
   ], { ...query, maxOutputBytes });
@@ -83,13 +87,13 @@ export const isRepositoryCommitAncestor = async (
   const ancestor = objectId(options.ancestorCommit);
   const descendant = objectId(options.descendantCommit);
   await checkObjects(query, ancestor, descendant, 'commit');
-  const result = await runBoundedGitCommand(['merge-base', '--is-ancestor', ancestor, descendant], {
+  const result = await runTreeQuery(['merge-base', '--is-ancestor', ancestor, descendant], {
     ...query,
     allowedExitCodes: new Set([1]),
   });
   if (result.exitCode === 0) return true;
   // 浅仓库中找不到路径不代表完整历史中也不存在祖先关系。
-  const { stdout } = await runBoundedGitCommand(['rev-parse', '--is-shallow-repository'], query);
+  const { stdout } = await runTreeQuery(['rev-parse', '--is-shallow-repository'], query);
   if (result.hasStderr || stdout !== 'false\n') {
     throw new RepositoryFilesError(repositoryFilesErrorCodes.ancestryUnknown, { ancestor, descendant });
   }

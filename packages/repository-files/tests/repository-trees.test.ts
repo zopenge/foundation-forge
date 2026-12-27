@@ -76,7 +76,11 @@ repositoryTest('distinguishes equal trees, unrelated commits, incomplete history
   const child = await git('commit-tree', tree, '-p', parent, '-m', 'child');
   const other = await git('commit-tree', tree, '-m', 'other');
   const options = { cwd, signal, ancestorCommit: parent, descendantCommit: child };
+  await git('config', 'advice.graftFileDeprecated', 'true');
   await expect(diffRepositoryTrees({ cwd, signal, baseCommit: parent, target: { type: 'commit', id: child } })).resolves.toEqual([]);
+  await expect(diffRepositoryTrees({
+    cwd, signal, baseCommit: parent, target: { type: 'tree', id: tree }, maxOutputBytes: 1,
+  })).resolves.toEqual([]);
   await expect(isRepositoryCommitAncestor(options)).resolves.toBe(true);
   await expect(isRepositoryCommitAncestor({ ...options, descendantCommit: parent })).resolves.toBe(true);
   await expect(isRepositoryCommitAncestor({ ...options, descendantCommit: other })).resolves.toBe(false);
