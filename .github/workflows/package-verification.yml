@@ -57,7 +57,7 @@ jobs:
           pnpm check:full
           pnpm check
           pnpm run check:receipt
-          node scripts/release/export-bootstrap.mjs
+          pnpm run release:bootstrap:export
       - uses: actions/upload-artifact@v7
         if: inputs.operation == 'export-bootstrap'
         with:

@@ -59,9 +59,12 @@ test('the cloud export and registry verification workflow is manual, read-only a
   assert.equal(job.if, "github.ref == 'refs/heads/main'");
   assert.equal(job.environment, undefined);
   assert.doesNotMatch(source, /secrets\.|npm publish|id-token|git push|changesets\/action/u);
-  const step = job.steps.find(value => value.run?.includes('export-bootstrap.mjs'));
+  const step = job.steps.find(value => value.name === 'Verify and export first releases');
+  assert.ok(step, 'bootstrap export step required');
   assert.equal(step.if, "inputs.operation == 'export-bootstrap'");
-  assert.match(step.run, /pnpm check:full\s+pnpm check\s+pnpm run check:receipt\s+node scripts\/release\/export-bootstrap.mjs/u);
+  assert.match(step.run, /pnpm check:full\s+pnpm check\s+pnpm run check:receipt\s+pnpm run release:bootstrap:export/u);
+  const manifest = JSON.parse(await readFile(new URL('../../../package.json', import.meta.url), 'utf8'));
+  assert.equal(manifest.scripts['release:bootstrap:export'], 'node ./scripts/release/export-bootstrap.mjs');
   const upload = job.steps.find(value => value.uses === 'actions/upload-artifact@v7');
   assert.equal(upload.if, step.if);
   assert.equal(upload.with.archive, false);

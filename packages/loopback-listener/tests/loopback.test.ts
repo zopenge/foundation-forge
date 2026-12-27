@@ -13,7 +13,9 @@ test('binds the caller server directly, retries a collision and leaves successfu
   const first = createServer(), second = createServer();
   const abort = new AbortController();
   try {
-    const held = await listenLoopback(first, { exclusive: true });
+    // Windows 可能保留动态范围中的部分端口。只在自动选端口时允许更换被拒绝的候选。
+    const retryOn = ['EADDRINUSE', 'EACCES'] as const;
+    const held = await listenLoopback(first, { exclusive: true, retryOn });
     expect(held.port).toBeGreaterThanOrEqual(49152);
     expect(held.port).toBeLessThanOrEqual(65535);
     expect(first.address()).toMatchObject({ address: '127.0.0.1', port: held.port });
@@ -21,7 +23,7 @@ test('binds the caller server directly, retries a collision and leaves successfu
       code: 'BIND_FAILED', systemCode: 'EADDRINUSE', attempts: 1, port: held.port,
     });
     expect(second.listening).toBe(false);
-    const bound = await listenLoopback(second, { signal: abort.signal });
+    const bound = await listenLoopback(second, { signal: abort.signal, retryOn });
     const socket = connect(bound.port, '127.0.0.1');
     try { await once(socket, 'connect'); } finally { socket.destroy(); }
     abort.abort();
@@ -73,6 +75,10 @@ test('counts every attempt, limits automatic retries and does not substitute an 
 test('only retries explicitly permitted system errors and cleans up on synchronous failure', async () => {
   await expect(listenLoopback(new Fixture(['EACCES']))).rejects.toMatchObject({ systemCode: 'EACCES' });
   await expect(listenLoopback(new Fixture(['EACCES']), { retryOn: ['EACCES'] })).resolves.toMatchObject({ attempts: 2 });
+  const denied = new Fixture(['EACCES']);
+  await expect(listenLoopback(denied, { port: 50001, retryOn: ['EADDRINUSE', 'EACCES'] }))
+    .rejects.toMatchObject({ code: 'BIND_FAILED', attempts: 1, port: 50001, systemCode: 'EACCES' });
+  expect(denied.calls).toEqual([50001]);
   const server = new Fixture(['throw']);
   await expect(listenLoopback(server)).rejects.toMatchObject({ code: 'BIND_FAILED', cause: new Error('sync') });
   expect(server.eventNames()).toEqual([]);

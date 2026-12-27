@@ -7,7 +7,7 @@ import { listenLoopback } from '@openge/forge-loopback-listener';
 const server = createServer();
 const other = createServer();
 try {
-  const { port, host } = await listenLoopback(server);
+  const { port, host } = await listenLoopback(server, { retryOn: ['EADDRINUSE', 'EACCES'] });
   assert.equal(host, '127.0.0.1');
   assert.equal(server.address().port, port);
   await assert.rejects(listenLoopback(other, { port }), { code: 'BIND_FAILED', attempts: 1, systemCode: 'EADDRINUSE' });
