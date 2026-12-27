@@ -9,12 +9,15 @@ import { parseReleaseAuthenticationArguments } from './release-authentication.mj
 const repositoryRoot = fileURLToPath(new URL('../../', import.meta.url));
 try {
   const { authMode, args } = parseReleaseAuthenticationArguments(process.argv.slice(2));
-  if (args.length > 0) throw new Error(`unknown argument: ${args[0]}`);
+  const bootstrapRun = args[0] === '--from-run' ? args[1] : undefined;
+  if (args.length && (args.length !== 2 || !/^[1-9][0-9]*$/u.test(bootstrapRun ?? ''))) {
+    throw new Error('expected --from-run <GitHub run ID>');
+  }
   const [policy, model] = await Promise.all([
     loadReleasePolicy(repositoryRoot),
     discoverWorkspacePackageModel({ repositoryRoot }),
   ]);
-  await withReleaseLock(repositoryRoot, () => runBootstrapRelease({ model, policy, authMode }));
+  await withReleaseLock(repositoryRoot, () => runBootstrapRelease({ model, policy, authMode, bootstrapRun }));
 } catch (error) {
   process.stderr.write(`${redactKnownTokens(error?.message ?? String(error))}\n`);
   process.exitCode = 1;

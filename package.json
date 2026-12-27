@@ -38,6 +38,7 @@
     "changeset": "changeset",
     "version:packages": "changeset version && pnpm install --lockfile-only --no-frozen-lockfile --ignore-scripts",
     "release:bootstrap": "pnpm run check:full && node ./scripts/release/bootstrap-publish.mjs",
+    "release:bootstrap:upload": "node ./scripts/release/bootstrap-publish.mjs --from-run",
     "release:configure-trusted-publishers": "pnpm run check:full && node ./scripts/release/configure-trusted-publishers.mjs",
     "release:dispatch-next": "pnpm run check:full && node ./scripts/release/dispatch-release.mjs",
     "release:next": "pnpm run check:full && node ./scripts/release/publish-if-needed.mjs --tag next",

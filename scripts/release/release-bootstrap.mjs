@@ -31,7 +31,7 @@ const verifyPublishedTags = async ({ model, plan, headSha, readTag }) => {
   }
 };
 
-export const runBootstrapRelease = async ({ model, policy, authMode = 'otp',
+export const runBootstrapRelease = async ({ model, policy, authMode = 'otp', bootstrapRun,
   environment = process.env, input = process.stdin, output = process.stdout,
   readMetadata = readPackageRegistryMetadata, readState = readReleaseGitState,
   verifyTags = verifyPublishedTags, captureBinding = captureReleaseBinding,
@@ -64,6 +64,7 @@ export const runBootstrapRelease = async ({ model, policy, authMode = 'otp',
     await readState(model.repositoryRoot, policy.branch);
     if (JSON.stringify(await captureBinding(model, policy)) !== JSON.stringify(binding)) throw new Error('RELEASE_SOURCE_CHANGED');
     await publish({ model, policy, tag: 'next', bootstrap: true, expectedNames: names, authMode,
+      ...(bootstrapRun ? { bootstrapRun, expectedCommit: binding.commit } : {}),
       environment: publishEnvironment,
       onPublishState: async ({ name }, state) => {
         const target = report.targets.find((value) => value.name === name);
@@ -91,6 +92,11 @@ export const runBootstrapRelease = async ({ model, policy, authMode = 'otp',
     await writeReleaseReport(model.repositoryRoot, report);
     printReleaseSummary(report, path);
     throw error;
+  }
+  if (bootstrapRun) {
+    // 本地只上传和配置发布权限。保留待验证状态，实际消费者由独立的 GitHub 工作流验收。
+    process.stdout.write('首发上传和 Trust 配置完成，等待 GitHub 验证。报告 ' + path + '\n');
+    return report;
   }
   return verify({ model, policy, report, captureBinding, budget });
 };
