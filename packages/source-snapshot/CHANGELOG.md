@@ -1,5 +1,12 @@
 # @openge/forge-source-snapshot
 
+## 0.3.6
+
+### Patch Changes
+
+- Updated dependencies [260a22f]
+  - @openge/forge-repository-files@0.2.0
+
 ## 0.3.5
 
 ### Patch Changes

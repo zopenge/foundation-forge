@@ -1,6 +1,6 @@
 {
   "name": "@openge/forge-loopback-listener",
-  "version": "0.1.0-rc.0",
+  "version": "0.1.0",
   "description": "Bind an existing Node.js server to the IPv4 loopback address with bounded retries",
   "type": "module",
   "main": "./dist/index.js",
