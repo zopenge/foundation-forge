@@ -1,0 +1,78 @@
+name: Package verification
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        required: true
+        description: Export verified first releases or check published versions
+        options: [export-bootstrap, bootstrap, stable]
+      commit:
+        description: Exact main commit to verify
+        type: string
+        required: true
+      packages:
+        description: Space-separated package names
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  packages:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      FORGE_CHECK_TEST_WORKERS: '4'
+      REQUESTED_PACKAGES: ${{ inputs.packages }}
+      OPERATION: ${{ inputs.operation }}
+      EXPECTED_COMMIT: ${{ inputs.commit }}
+    steps:
+      - name: Require exact main commit
+        run: |
+          test "$GITHUB_SHA" = "$EXPECTED_COMMIT"
+          test -n "$REQUESTED_PACKAGES"
+          case "$OPERATION" in
+            export-bootstrap|bootstrap|stable) ;;
+            *) exit 1 ;;
+          esac
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.33.2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.22.2'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Verify and export first releases
+        if: inputs.operation == 'export-bootstrap'
+        run: |
+          pnpm check:full
+          pnpm check
+          pnpm run check:receipt
+          node scripts/release/export-bootstrap.mjs
+      - uses: actions/upload-artifact@v7
+        if: inputs.operation == 'export-bootstrap'
+        with:
+          path: tmp/bootstrap-${{ github.run_id }}-${{ github.run_attempt }}.json
+          archive: false
+          if-no-files-found: error
+          retention-days: 1
+      - name: Verify registry versions, tags and clean consumers
+        if: inputs.operation == 'bootstrap' || inputs.operation == 'stable'
+        run: |
+          read -ra names <<< "$REQUESTED_PACKAGES"
+          test "${#names[@]}" -gt 0
+          args=()
+          for name in "${names[@]}"; do
+            [[ "$name" =~ ^@[a-z0-9._-]+/[a-z0-9._-]+$ ]] || exit 1
+            args+=(--package "$name")
+          done
+          pnpm release:verify --mode "$OPERATION" --sha "$GITHUB_SHA" "${args[@]}"

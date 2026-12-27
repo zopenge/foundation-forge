@@ -12,6 +12,8 @@ import {
   createReleasePlan,
   executeReleasePlan,
 } from './release-plan.mjs';
+import { readBootstrapBundle, stageBootstrapFile } from './bootstrap-bundle.mjs';
+import { readReleaseGitState } from './github-release.mjs';
 import { createChangesetsOutputReporter } from './changesets-output.mjs';
 import {
   createPackageManagerInvocation,
@@ -48,12 +50,17 @@ export async function stageVerifiedTarball(root, directory, pkg, entry) {
 }
 
 export const publishIfNeeded = async ({ tag, bootstrap = false, model, policy,
-  environment = process.env, onPublishState, expectedNames, authMode = 'otp',
+  environment = process.env, onPublishState, expectedNames, authMode = 'otp', bootstrapRun, expectedCommit,
 } = {}) => {
   const authenticationArguments = npmAuthenticationArguments(authMode);
   if (authMode === 'web' && !bootstrap) throw new Error('WEB_AUTH_BOOTSTRAP_ONLY');
   const repositoryRoot = model?.repositoryRoot ?? fileURLToPath(new URL('../../', import.meta.url));
-  const receipt = await assertFullCheckReceipt(repositoryRoot);
+  if (bootstrapRun !== undefined && (!bootstrap || tag !== 'next' || !expectedNames?.length || !expectedCommit)) {
+    throw new Error('BOOTSTRAP_BUNDLE_FORBIDDEN');
+  }
+  const bundle = bootstrapRun === undefined ? undefined
+    : await readBootstrapBundle({ model, policy, runId: bootstrapRun, names: expectedNames });
+  const receipt = bundle ? undefined : await assertFullCheckReceipt(repositoryRoot);
 
   async function publishedVersions(packageName, registry) {
     const response = await globalThis.fetch(`${registry}/${encodeURIComponent(packageName)}`, {
@@ -122,6 +129,7 @@ export const publishIfNeeded = async ({ tag, bootstrap = false, model, policy,
   }
 
   async function packPackage(release) {
+    if (bundle) return stageBootstrapFile(bundle, packDirectory, release);
     await assertFullCheckReceipt(repositoryRoot, receipt);
     const pkg = workspace.packages.find(value => value.name === release.name && value.version === release.version);
     if (!pkg) throw fullCheckRequired('RELEASE_PACKAGE_CHANGED');
@@ -129,7 +137,9 @@ export const publishIfNeeded = async ({ tag, bootstrap = false, model, policy,
   }
 
   async function publishTarball(tarball, tag) {
-    await assertFullCheckReceipt(repositoryRoot, receipt);
+    if (bundle) {
+      if (readReleaseGitState(repositoryRoot, policy.branch).headSha !== expectedCommit) throw new Error('RELEASE_SOURCE_CHANGED');
+    } else await assertFullCheckReceipt(repositoryRoot, receipt);
     await assertStagedTarball(tarball);
     const args = createNpmPublishArguments(tarball.path, {
       provenance: !bootstrap,

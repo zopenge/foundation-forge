@@ -240,6 +240,15 @@ npm package 存在之前无法配置 Trusted Publisher，因此首个版本是�
 `Automatic provenance generation not supported for provider: null`，说明误用了
 workflow 内部命令，不得通过全局关闭 provenance 绕过。
 
+### 在 GitHub 完成构建和验收
+
+本机不适合运行完整套件时，用 **Package verification** 工作流处理首次发布。此工作流只有仓库读取权限，不接入 npm 发布环境。稳定版仍由原有 Release 工作流使用 OIDC 发布。
+
+1. 在已审查的 `main` 提交上手动运行 `export-bootstrap`，输入完整提交 SHA 和空格分隔的全部首次发布包名。工作流完成 full、quick 和收据复核，只导出 npm 中不存在的 `0.1.0-rc.0`。产物包含验收过的 tarball 原始字节和摘要，保留一天。
+2. 从成功运行下载单文件产物 `bootstrap-<运行 ID>-<尝试序号>.json`，原样放到干净的同一 `main` 检出目录的 `tmp/` 下。执行 `pnpm release:bootstrap:upload <运行 ID> --auth-mode web`。上传入口从 GitHub 公共 API 独立核对仓库、工作流、分支、提交、运行尝试和产物摘要，复查 npm、目标集合和每个 tarball，再授权上传并绑定 Trust。本机不构建或运行消费者测试。校验失败不得改用未验收的包。发布结果不明时先查报告和 registry，不重发。
+3. 仅推送本次创建且指向已验收提交的精确包标签。在同一提交手动运行 `bootstrap`，指定这些包，检查 registry、标签、完整性、独立安装与消费。上传成功不代表验证成功。通过后再合并版本 PR。
+4. 等待 Release 成功后，使用合并产生的完整 SHA 和本次稳定包名运行 `stable`，复核 provenance 和真实消费者。新绑定应在 npm 规定的两天内完成首次 OIDC 发布。
+
 ### 使用手机完成网页二次验证
 
 需要从另一台设备完成 npm 二次验证时，在真实交互终端显式启用网页模式：
