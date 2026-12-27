@@ -1,6 +1,6 @@
 {
   "name": "@openge/forge-archive-tar",
-  "version": "0.1.0-rc.0",
+  "version": "0.1.0",
   "description": "Bounded, read-only inspection of TAR and gzip-compressed TAR archives for Node.js",
   "type": "module",
   "main": "./dist/index.js",

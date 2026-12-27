@@ -1,5 +1,12 @@
 # @openge/forge-text-integrity
 
+## 0.1.2
+
+### Patch Changes
+
+- Updated dependencies [260a22f]
+  - @openge/forge-repository-files@0.2.0
+
 ## 0.1.1
 
 ### Patch Changes

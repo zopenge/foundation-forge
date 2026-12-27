@@ -1,6 +1,6 @@
 {
   "name": "@openge/forge-single-flight",
-  "version": "0.1.0-rc.0",
+  "version": "0.1.0",
   "description": "Share in-flight work by key with independent waits and cooperative cancellation",
   "type": "module",
   "main": "./dist/index.js",
