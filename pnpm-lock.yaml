@@ -153,6 +153,8 @@ importers:
         specifier: workspace:*
         version: link:../process-control
 
+  packages/concurrent-batch: {}
+
   packages/config-bundle:
     dependencies:
       '@openge/forge-archive-safety':
@@ -305,6 +307,9 @@ importers:
       '@openge/forge-artifact-integrity':
         specifier: workspace:^
         version: link:../artifact-integrity
+      '@openge/forge-byte-stream':
+        specifier: workspace:0.1.0
+        version: link:../byte-stream
       '@openge/forge-command-runner':
         specifier: workspace:^
         version: link:../command-runner

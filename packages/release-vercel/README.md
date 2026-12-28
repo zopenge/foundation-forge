@@ -321,6 +321,8 @@ To authenticate a candidate marker, return `CandidateMarkerAuth` with the exact 
 
 ## Error codes
 
+Build-info reads and explicitly routed prebuilt API calls preserve `OUTPUT_LIMIT` when a response exceeds the configured byte limit. If cleanup also fails, the diagnostic reports `bodyClose`, `readerRelease` or `transportClose` status without exposing the underlying request error.
+
 | Codes | Meaning |
 | --- | --- |
 | `ARGUMENT_INVALID`, `CONFIG_INVALID`, `CONFIG_READ` | Invalid options, strict configuration violation, or unreadable/invalid JSON file. |

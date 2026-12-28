@@ -25,7 +25,7 @@ description: 验证 Foundation Forge 包、调整 exports 或 browserExports、�
 
 - 迭代从改动对应的最小回归开始。修改测试边界要证明原失败仍会被捕获。
 - 需要实际打包、导入、浏览器依赖及 smoke 证据时执行 `pnpm pack:check`，或复用同一候选的完整验收。
-- 日常执行 `pnpm check`。出现 `FULL_CHECK_REQUIRED` 时按[验证手册](../../../docs/maintenance/validation.md)执行完整验收，再运行快速检查。核对未运行清单、首个失败与异步收尾。
+- 本地执行定向回归，有基线时用 `pnpm check` 获取快速反馈。完整验收优先使用已授权的[手动 CI](../../../docs/maintenance/ci.md#手动-ci-验收)。出现 `FULL_CHECK_REQUIRED` 时按[验证手册](../../../docs/maintenance/validation.md)选择验收方式。核对候选 SHA、未运行清单、首个失败与异步收尾。
 - 核对消费者安装和公开导入成功后，再判断是否覆盖了具体 API。发布资格另依赖匹配的完整收据和[发布门禁](../../../docs/maintenance/releases.md)。
 
 交付时分开说明定向结果、真实出包与平台证据、完整验收和仍未知的项。
