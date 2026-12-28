@@ -1,6 +1,6 @@
 {
   "name": "@openge/forge-concurrent-batch",
-  "version": "0.1.0-rc.0",
+  "version": "0.1.0",
   "description": "Run finite batches with bounded concurrency, cooperative cancellation and failure cleanup",
   "type": "module",
   "main": "./dist/index.js",
