@@ -29,7 +29,7 @@
 
 ## 验证与交付
 
-- 功能和缺陷先观察针对性测试失败，再做最小实现。交付前运行 `pnpm check`。遇 `FULL_CHECK_REQUIRED` 执行 `pnpm check:full` 后再运行 quick。lint 零错误零警告，测试不得有未处理错误或异步泄漏。
+- 功能和缺陷先观察针对性测试失败，再做最小实现并复验。本地优先做定向回归。完整验收优先使用已获授权的[手动 CI](docs/maintenance/ci.md#手动-ci-验收)，核对候选 SHA 和两平台全部必需任务。遇 `FULL_CHECK_REQUIRED` 时按[验证手册](docs/maintenance/validation.md)选择验收方式，避免本地重复跑全量。lint 零错误零警告，测试不得有未处理错误或异步泄漏。
 - 浏览器入口及传递依赖禁止引用 `node:*`、`ws` 服务端或 Node 专用 transport。验包必须使用真实 tarball。按实际运行范围说明覆盖率、消费者与未测平台。
 - 测试须能从干净 checkout 按标准步骤复现。固定 fixture、helper 与生成逻辑随仓维护。测试在自有目录创建并回收动态文件、仓库与进程。构建、打包和缓存可现场重建，不依赖忽略的诊断脚本、手工预置或历史产物。
 - 临时文件和工作计划仅放仓库忽略的 `tmp/`，不得强制提交 `docs/superpowers/` 等工具计划。发布恢复证据放 `state/`，不得随临时资源回收。

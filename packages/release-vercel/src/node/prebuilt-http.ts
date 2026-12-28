@@ -1,8 +1,9 @@
 import { request as httpsRequest } from 'node:https';
+import { collectBytes, fromReadableStream } from '@openge/forge-byte-stream';
 import type { NodeHttpTransportOptions } from '@openge/forge-http-transport';
-import { createNodeHttpTransport } from '@openge/forge-http-transport/node';
 import type { ReleaseConfig } from '../contracts.js';
 import { assertActive, ReleaseError } from './errors.js';
+import { withReleaseHttp } from './release-http.js';
 
 function responseError(status: number, acceptStatuses: readonly number[]): ReleaseError | undefined {
   if (acceptStatuses.includes(status)) return;
@@ -10,21 +11,12 @@ function responseError(status: number, acceptStatuses: readonly number[]): Relea
 }
 
 async function routedRequest(url: URL, options: NodeHttpTransportOptions, init: RequestInit, maxBytes: number): Promise<{ status: number; body: Buffer }> {
-  // 独占一个 transport；destroy 等待本次请求及连接关闭后才交付结果。
-  const client = createNodeHttpTransport(options);
-  try {
-    const response = await client.fetch(url, init), reader = response.body?.getReader();
-    const chunks: Uint8Array[] = []; let length = 0;
-    if (reader) try {
-      for (;;) {
-        const chunk = await reader.read(); if (chunk.done) break;
-        length += chunk.value.byteLength;
-        if (length > maxBytes) throw new ReleaseError('VERCEL_API', { reason: 'OUTPUT_LIMIT' });
-        chunks.push(chunk.value);
-      }
-    } finally { reader.releaseLock(); }
-    return { status: response.status, body: Buffer.concat(chunks) };
-  } finally { await client.close(); }
+  return withReleaseHttp(options, 'VERCEL_API', async client => {
+    const response = await client.fetch(url, init);
+    if (!response.body) return { status: response.status, body: Buffer.alloc(0) };
+    const bytes = await collectBytes(fromReadableStream(response.body), { maxBytes, ...(init.signal && { signal: init.signal }) });
+    return { status: response.status, body: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength) };
+  });
 }
 
 /** 仅访问固定Vercel API；一次请求、有限正文，等自有socket和request均关闭后交付。 */

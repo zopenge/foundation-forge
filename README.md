@@ -16,7 +16,7 @@ Provider-neutral TypeScript foundation libraries for reusable cross-platform cap
 | Area | What it provides | Documentation |
 | --- | --- | --- |
 | Networking | IPv4 loopback listeners, explicit Node HTTP(S) transport, Peer Network contracts, libp2p and WebSocket providers | [Guide](docs/packages/networking/README.md) |
-| Concurrency | Keyed in-flight tasks with independent waiters and cancellation | [Guide](docs/packages/concurrency/README.md) |
+| Concurrency | Bounded batches and keyed in-flight tasks with independent waiters | [Guide](docs/packages/concurrency/README.md) |
 | Wallet authentication | Portable wallet challenges, EVM signature verification, and explicit browser connectors | [Guide](docs/packages/wallet-authentication/README.md) |
 | Payment verification | Portable payment evidence and explicit EVM native-asset transfer verification | [Guide](docs/packages/payment-verification/README.md) |
 | Data formats | Unique-key JSON parsing, deterministic serialization, bounded byte streams, and incremental text protocols | [Guide](docs/packages/data-formats/README.md) |
@@ -59,7 +59,7 @@ pnpm check:full
 
 Run these commands in a normal terminal after cloning the repository. Development and release commands do not require Codex or files from a previous checkout. Build outputs, test fixtures, and validation caches are created by the repository commands when needed.
 
-Use `pnpm check` for daily feedback. It runs fast regressions and affected packages and lists what it skips. If it reports `FULL_CHECK_REQUIRED`, run `pnpm check:full` and then `pnpm check`. Only a full run covers all tests, coverage and real tarball consumers and can produce a release receipt. See [validation modes](docs/maintenance/validation.md).
+Run focused tests locally. Use `pnpm check` for quick feedback when a baseline is available. For complete validation, prefer [manual CI](docs/maintenance/ci.md) on the exact pushed commit with maintainer approval. If quick checks report `FULL_CHECK_REQUIRED`, use CI for that candidate or run `pnpm check:full` followed by `pnpm check` when a local baseline or release receipt is needed. See [validation modes](docs/maintenance/validation.md).
 
 Before a release, maintainers [manually run CI](docs/maintenance/ci.md#手动-ci-验收) and verify the successful Linux and Windows jobs against the exact candidate commit. Release automation runs independently.
 
