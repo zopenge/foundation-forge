@@ -16,6 +16,9 @@ importers:
       '@eslint/js':
         specifier: 10.0.1
         version: 10.0.1(eslint@10.0.1)
+      '@openge/forge-pending-tasks':
+        specifier: workspace:*
+        version: link:packages/pending-tasks
       '@types/node':
         specifier: 20.19.43
         version: 20.19.43
@@ -276,6 +279,8 @@ importers:
         specifier: 8.21.0
         version: 8.21.0
 
+  packages/pending-tasks: {}
+
   packages/private-directory:
     dependencies:
       '@openge/forge-path-safety':
@@ -325,6 +330,10 @@ importers:
       vercel:
         specifier: 64.7.0
         version: 64.7.0(@emnapi/core@1.11.3)(@emnapi/runtime@1.11.3)
+    devDependencies:
+      '@openge/forge-pending-tasks':
+        specifier: workspace:*
+        version: link:../pending-tasks
 
   packages/repository-context:
     dependencies:

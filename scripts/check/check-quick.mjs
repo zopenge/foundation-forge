@@ -64,6 +64,9 @@ export const runQuickCheck = async ({ signal, repositoryRoot = fileURLToPath(new
   if (plan.kind !== 'quick') throw fullCheckRequired('QUICK_SCOPE_UNCERTAIN');
   const selected = packages.filter(value => plan.packageNames.includes(value.name));
   for (const value of selected) {
+    // 根工具使用已构建的工作区包，不能在检查期间加载旧实现再就地重建。
+    if (Object.hasOwn(model.rootManifest?.devDependencies ?? {}, value.name))
+      throw fullCheckRequired('CHECK_RUNTIME_CHANGED');
     // 不在 quick 内重建正在承担监督职责的运行时；约定适配器所属包变化要求 full。
     const adapter = await access(resolve(value.packageRoot, 'test-process-scope.mjs')).then(() => true, error => {
       if (error.code === 'ENOENT') return false; throw error;

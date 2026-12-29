@@ -84,6 +84,11 @@ test('quick 真实文件编排只构建影响包、显式报告 NOT RUN，收据
   await assert.rejects(runQuickCheck(options), error => error === calls.at(-1) && /README\.md.*other\.md/u.test(error.message));
   assert.equal(await readFile(path, 'utf8'), receipt);
   await writeFile(resolve(domain, 'README.md'), '[Leaf](leaf.md) [Other](other.md)');
+  const beforeRuntime = calls.length;
+  await assert.rejects(runQuickCheck({ ...options,
+    discover: async () => ({ ...await options.discover(), rootManifest: { devDependencies: { leaf: 'workspace:*' } } }),
+  }), error => error.code === 'FULL_CHECK_REQUIRED' && error.details.reason === 'CHECK_RUNTIME_CHANGED');
+  assert.equal(calls.length, beforeRuntime);
   await writeFile(resolve(values[0].packageRoot, 'test-process-scope.mjs'), 'export {};\n');
   const beforeSupervisor = calls.length;
   await assert.rejects(runQuickCheck(options), error => error.code === 'FULL_CHECK_REQUIRED'

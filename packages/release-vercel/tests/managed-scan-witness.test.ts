@@ -2,6 +2,7 @@ import { lstat, mkdir, rename, symlink, unlink, writeFile } from 'node:fs/promis
 import { resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { setImmediate as tick } from 'node:timers/promises';
+import { createPendingTasks } from '@openge/forge-pending-tasks';
 import { afterEach, expect, it, vi } from 'vitest';
 import { BudgetMonitor, observeBudget } from '../src/node/managed-budget.js';
 import { measureManagedUsageOnce } from '../src/node/managed-io.js';
@@ -42,13 +43,13 @@ vi.mock('node:fs/promises', async importOriginal => {
   };
 });
 const fixtures: Awaited<ReturnType<typeof managedBudgetFixture>>[] = [];
-const active = new Set<Promise<unknown>>();
+const active = createPendingTasks();
 const releases = new Set<() => void>();
 const releaseGates = () => { for (const release of releases) release(); releases.clear(); };
-const track = <T>(task: Promise<T>): Promise<T> => { active.add(task); void task.catch(() => {}); return task; };
+const { track } = active;
 const drain = async () => {
   releaseGates();
-  while (active.size) { const tasks = [...active]; active.clear(); await Promise.allSettled(tasks); }
+  await active.drain();
 };
 const gate = () => {
   let release = () => {}; const promise = new Promise<void>(accept => { release = accept; });
@@ -146,7 +147,7 @@ it('records a nonzero second-attempt origin independently from delayed first-att
     try { return await track(measureManagedUsageOnce(...args)); }
     catch (error) { if (attempt === 2) throw selected; throw error; }
     finally { if (attempt === 1) { await writeFile(bad, 'fresh'); now = 1000; } }
-  })); active.add(task);
+  })); track(task);
   try {
     await until(() => !!state?.snapshot().first, task);
     expect(state?.snapshot().first?.observedOffsetMs).toBe(10);
@@ -189,7 +190,7 @@ it('does not downgrade an unsafe first cause when a later sibling observes ENOEN
   checkpoint.before = async path => { if (path === bad) { entered.release(); await held.promise; await unlink(bad); } };
   checkpoint.after = async path => { if (path === link) await entered.promise; };
   const witness = new ScanFailureWitness(0), now = vi.spyOn(performance, 'now').mockReturnValue(10);
-  const task = failure(measureManagedUsageOnce(fixture.paths, undefined, { entriesVisited: 0, phase: 'scan', failureWitness: witness })); active.add(task);
+  const task = failure(measureManagedUsageOnce(fixture.paths, undefined, { entriesVisited: 0, phase: 'scan', failureWitness: witness })); track(task);
   try {
     await until(() => !!witness.snapshot().first, task); held.release(); const error = await task;
     expect(error.details.reason).toBe('EXTERNAL_LINK');
@@ -217,7 +218,7 @@ it.each(['before', 'after'] as const)('freezes pending first and unsafe evidence
   const task = failure(observeBudget(fixture.paths, fixture.limits, (...args) => {
     state = args[2]?.failureWitness; expect(state).toBeDefined(); now = 100;
     const scan = track(measureManagedUsageOnce(...args)); scans.push(scan); return scan;
-  })); active.add(task);
+  })); track(task);
   try {
     await until(() => !!state?.snapshot().first, task);
     await rename(link, resolve(fixture.root, 'old-link')); await symlink(target, link, 'junction');
@@ -424,7 +425,7 @@ it('retains a later unsafe blocker separately from the first directory failure',
     }
   };
   checkpoint.canonical = async path => { if (path === directory) held.release(); };
-  const task = failure(observeBudget(fixture.paths, fixture.limits, (...args) => track(measureManagedUsageOnce(...args)))); active.add(task);
+  const task = failure(observeBudget(fixture.paths, fixture.limits, (...args) => track(measureManagedUsageOnce(...args)))); track(task);
   try {
     const error = await task;
     expect(error.details).toMatchObject({ reason: 'DIRECTORY_REPLACED', change: 'identity', rescanBlockedBy: 'LINK_REPLACED', scanAttempts: 1 });
