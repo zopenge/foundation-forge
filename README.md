@@ -16,7 +16,7 @@ Provider-neutral TypeScript foundation libraries for reusable cross-platform cap
 | Area | What it provides | Documentation |
 | --- | --- | --- |
 | Networking | IPv4 loopback listeners, explicit Node HTTP(S) transport, Peer Network contracts, libp2p and WebSocket providers | [Guide](docs/packages/networking/README.md) |
-| Concurrency | Bounded batches and keyed in-flight tasks with independent waiters | [Guide](docs/packages/concurrency/README.md) |
+| Concurrency | Bounded batches, keyed in-flight tasks and draining pending work | [Guide](docs/packages/concurrency/README.md) |
 | Wallet authentication | Portable wallet challenges, EVM signature verification, and explicit browser connectors | [Guide](docs/packages/wallet-authentication/README.md) |
 | Payment verification | Portable payment evidence and explicit EVM native-asset transfer verification | [Guide](docs/packages/payment-verification/README.md) |
 | Data formats | Unique-key JSON parsing, deterministic serialization, bounded byte streams, and incremental text protocols | [Guide](docs/packages/data-formats/README.md) |

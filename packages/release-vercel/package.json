@@ -62,5 +62,8 @@
     "@openge/forge-process-control": "workspace:^",
     "@openge/forge-process-control-node": "workspace:^",
     "vercel": "64.7.0"
+  },
+  "devDependencies": {
+    "@openge/forge-pending-tasks": "workspace:*"
   }
 }

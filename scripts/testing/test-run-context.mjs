@@ -23,6 +23,8 @@ export const createTestRunContext = async ({ packages, workers = testWorkerLimit
   signal ??= inheritedCancellation?.signal;
   try {
     signal?.throwIfAborted();
+    // 完整验收先构建，快速验收先核对未变包产物。加载编排脚本时不能依赖 dist。
+    const { createPendingTasks } = await import('@openge/forge-pending-tasks');
     const parent = await ensureTestTemporaryDirectory(repositoryRoot, resolve(repositoryRoot, 'tmp/check-runs'));
     const root = await mkdtemp(resolve(parent, 'run-'));
     const inheritedEvents = process.env.FORGE_CHECK_WORKER_EVENTS;
@@ -35,7 +37,7 @@ export const createTestRunContext = async ({ packages, workers = testWorkerLimit
       try { appendFileSync(resolve(root, 'budget.jsonl'), `${JSON.stringify(event)}\n`); }
       finally { if (event.activeWorkers === 0) { for (const accept of idleWaiters) accept(); idleWaiters.clear(); } }
     } });
-    const cancellation = new globalThis.AbortController(), pending = new Set();
+    const cancellation = new globalThis.AbortController(), pending = createPendingTasks();
     // 先撤销排队和下一次启动权限，再通知活动 Job；槽位仍由真实收尾归还。
     const stop = reason => {
       budget.stop(reason);
@@ -44,12 +46,10 @@ export const createTestRunContext = async ({ packages, workers = testWorkerLimit
     const onAbort = () => stop(signal.reason);
     signal?.addEventListener('abort', onAbort, { once: true });
     if (signal?.aborted) onAbort();
-    const track = work => {
-      const tracked = work.finally(() => { pending.delete(tracked); });
-      pending.add(tracked); return tracked;
-    };
+    // 任务内部登记了拒绝处理器，外层仍需向调用方传播未处理的失败。
+    const track = async work => pending.track(work);
     const drain = async () => {
-      while (pending.size) await Promise.allSettled([...pending]);
+      await pending.drain();
       if (budget.summary().activeWorkers) await new Promise(accept => { idleWaiters.add(accept); });
     };
     let next = 0;
