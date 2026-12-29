@@ -1,6 +1,6 @@
 {
   "name": "@openge/forge-pending-tasks",
-  "version": "0.1.0-rc.0",
+  "version": "0.1.0",
   "description": "Track in-flight promises and wait for outstanding work to settle",
   "type": "module",
   "main": "./dist/index.js",
