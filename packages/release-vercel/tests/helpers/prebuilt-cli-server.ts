@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { listenForFetch } from '../../../../scripts/ab-eval/fetch-listener.mjs';
 
 /** 仅模拟云协议，不修改固定版本官方 CLI；上传正文保持原始字节。 */
-export async function prebuiltCliServer() {
+export async function prebuiltCliServer(rejectCreation = false) {
   const requests: { method: string; url: string; body: Buffer; headers: import('node:http').IncomingHttpHeaders }[] = [];
   const sockets = new Set<Socket>(), closed: Promise<void>[] = [];
   const uploads = new Map<string, Buffer>();
@@ -28,7 +28,12 @@ export async function prebuiltCliServer() {
       } else if (path === '/v13/deployments' && method === 'POST') {
         const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { files: { sha?: string }[] };
         const missing = body.files.flatMap(file => file.sha && !uploads.has(file.sha) ? [file.sha] : []);
-        if (missing.length) { status = 400; value = { error: { code: 'missing_files', missing } }; }
+        if (rejectCreation) {
+          status = 429;
+          response.setHeader('x-vercel-id', 'iad1::fixture-1234');
+          response.setHeader('retry-after', '60');
+          value = { error: { code: 'rate_limited', message: 'Deployment limit (api-deployments-free-per-day)' } };
+        } else if (missing.length) { status = 400; value = { error: { code: 'missing_files', missing } }; }
         else value = { id: 'dpl_fixture', url: 'fixture.vercel.app', projectId: 'prj_fixture',
           name: 'fixture', readyState: 'QUEUED', target: 'production', createdAt: Date.now() };
       }

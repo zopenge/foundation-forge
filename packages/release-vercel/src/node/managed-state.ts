@@ -32,7 +32,9 @@ export function parseManagedReceipt(value: unknown, source: FrozenSource, slotId
   if (report.candidateSha !== item.source.sha || report.configSha256 !== item.source.configSha256) throw new ReleaseError('SLOT_STATE', { reason: 'RECEIPT_IDENTITY' });
   validateEffects(report.effects);
   const frozen = item.source as FrozenSource;
-  const prebuilt = parsePrebuiltState(report.prebuilt, frozen, report.effects as ReleaseReport['effects']);
+  const prebuilt = parsePrebuiltState(report.prebuilt, frozen, report.effects as ReleaseReport['effects'], report.runId);
+  if (prebuilt?.createRejection && (report.command !== 'publish' || report.ok || report.deployment !== undefined))
+    throw new ReleaseError('SLOT_STATE', { reason: 'CREATE_REJECTION_RECEIPT' });
   parseCompletionState(report.completion, frozen, prebuilt);
   const expected = prebuiltCandidateContext(frozen.config, prebuilt), context = record(report.candidateContext);
   if (expected ? Object.keys(context).length !== Object.keys(expected).length
@@ -50,7 +52,8 @@ export function parseManagedState(value: unknown, source: FrozenSource, slotId: 
     || !['check', 'publish', 'verify'].includes(String(item.command)) || !['running', 'closed', 'unknown'].includes(String(item.status))
     || !Number.isSafeInteger(owner.pid) || typeof owner.startToken !== 'string' || !Array.isArray(item.processes)) throw new ReleaseError('SLOT_STATE', { reason: 'STATE' });
   boundSource(item.source, source); validateEffects(item.effects);
-  const prebuilt = parsePrebuiltState(item.prebuilt, item.source as FrozenSource, item.effects as ReleaseReport['effects']);
+  const prebuilt = parsePrebuiltState(item.prebuilt, item.source as FrozenSource, item.effects as ReleaseReport['effects'], item.runId);
+  if (prebuilt?.createRejection && item.command !== 'publish') throw new ReleaseError('SLOT_STATE', { reason: 'CREATE_REJECTION_COMMAND' });
   parseCompletionState(item.completion, item.source as FrozenSource, prebuilt);
   parseCompletionInput(item.completionInput, item.completion !== undefined);
   parsePrebuiltResolutions(item.prebuiltResolutions);

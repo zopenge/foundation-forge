@@ -11,7 +11,13 @@ const marker = JSON.parse(readFileSync('.vercel/output/static/.well-known/forge-
 if (!/^[a-f0-9]{40}$/.test(marker.sourceSha) || !/^[a-f0-9]{64}$/.test(marker.artifactSha256)) throw new Error('missing frozen marker');
 const count = existsSync(counterPath) ? Number(readFileSync(counterPath, 'utf8')) : 0;
 writeFileSync(counterPath, String(count + 1));
-if (mode === 'lost-response') { process.stderr.write('fixture accepted staging but lost its response'); process.exitCode = 9; }
+if (mode === 'rate-limited') {
+  writeFileSync(`${globalDirectory}/create-response.json`, JSON.stringify({ attempts: 1, transmissions: 1, status: 429,
+    authenticated: true, requestId: 'iad1::fixture-1234', retryAfter: '90' }), { flag: 'wx' });
+  process.stdout.write(JSON.stringify({ status: 'error', reason: 'deploy_failed', message: 'quota (api-deployments-free-per-day)' }));
+  process.exitCode = 1;
+}
+else if (mode === 'lost-response') { process.stderr.write('fixture accepted staging but lost its response'); process.exitCode = 9; }
 else {
   const name = count === 0 ? 'candidate' : `candidate${count + 1}`;
   process.stdout.write(JSON.stringify({ status: 'ok', deployment: { id: `dpl_${name}`, url: `https://${name}.vercel.app`, target: 'production', readyState: 'QUEUED' } }));

@@ -13,6 +13,7 @@ export interface ExecutionContext {
   readonly candidateMarkerHeaders?: CandidateMarkerHeaders | undefined;
   readonly effects: ReleaseReport['effects'];
   readonly prebuilt?: {
+    readonly runId?: string;
     state: PrebuiltReleaseState | undefined;
     reserve(bytes: number): Promise<void>;
     executionAt(cwd: string): Execution;

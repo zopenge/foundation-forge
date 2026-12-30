@@ -1,9 +1,39 @@
+import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import type { ReleaseStep } from '../src/index.js';
-import { Execution } from '../src/node/execution.js';
+import { Execution, resolveInvocation } from '../src/node/execution.js';
+import { managedFixture } from './helpers/managed-fixture.js';
 
 const limits = { commandMs: 5000, deploymentMs: 1000, pollMs: 20, requestMs: 1000, maxOutputBytes: 4096 };
+it.runIf(process.platform === 'win32')('resolves only the exact installed runtime selected by native pnpm', async () => {
+  const f = await managedFixture();
+  try {
+    const bin = resolve(f.root, '.tools/pnpm/10.33.2/node_modules/pnpm/bin');
+    await mkdir(bin, { recursive: true });
+    await writeFile(resolve(bin, 'pnpm.cjs'), '');
+    vi.stubEnv('npm_execpath', undefined).stubEnv('PATH', '').stubEnv('PNPM_HOME', f.root);
+    for (const version of ['10.33.1', '../10.33.2', '10.33.2-beta']) {
+      vi.stubEnv('npm_config_user_agent', 'pnpm/' + version);
+      expect(() => resolveInvocation('pnpm', ['--version'])).toThrow('COMMAND_FAILED');
+    }
+    vi.stubEnv('npm_config_user_agent', 'pnpm/10.33.2 npm/? node/v24.0.0 win32 x64');
+    const invocation = resolveInvocation('pnpm', ['--version']);
+    expect(invocation.command).toBe(process.execPath);
+    expect(invocation.args.slice(-2)).toEqual([resolve(bin, 'pnpm.cjs'), '--version']);
+  } finally { vi.unstubAllEnvs(); await f.dispose(); }
+});
+it('retains only bounded diagnostics from a failed create, never a proof from CLI text', async () => {
+  const steps: ReleaseStep[] = [];
+  const execution = new Execution(resolve(import.meta.dirname, '../../..'), { limits }, undefined, steps);
+  const response = { status: 'error', reason: 'deploy_failed', message: 'token=PRIVATE (api-deployments-free-per-day)',
+    requestId: 'https://hidden.example.invalid', error: { code: 'rate_limited' }, retryAfter: 120, next: 'SECRET' };
+  const args = ['-e', 'console.log(JSON.stringify(' + JSON.stringify(response) + '));process.exitCode=1'];
+  await expect(execution.run('prebuilt-create', { command: 'node', args }, 'VERCEL_API', undefined, undefined, false))
+    .rejects.toHaveProperty('details', { step: 'prebuilt-create', termination: 'exit', exitCode: 1,
+      createFailure: { reason: 'deploy_failed', code: 'rate_limited', limit: 'api-deployments-free-per-day', retryAfterSeconds: 120 } });
+  expect(steps).toEqual([]);
+});
 it('classifies a real noninteractive CLI authentication failure without exposing credentials', async () => {
   const steps: ReleaseStep[] = [];
   const execution = new Execution(resolve(import.meta.dirname, '../../..'), { limits }, undefined, steps);

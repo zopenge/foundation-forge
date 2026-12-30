@@ -7,7 +7,7 @@ export type {
   PrebuiltDeliveryConfig,
   VersionAliasConfig,
   VersionAliasBinding, VersionAliasAssignment, VersionAliasTransport,
-  PrebuiltCandidateContext, PrebuiltVersionAliasState,
+  PrebuiltCandidateContext, PrebuiltVersionAliasState, PrebuiltCreateRejection,
   PrebuiltMarkerCandidate, CandidateMarkerAuth, ResolveCandidateMarkerAuth,
   PrebuiltReleaseState, PrebuiltResumeBinding, PreparedPrebuiltInput, ReleaseCloudEffect,
   ReleasePushEffect, ReleaseRefRelation, ReleaseRecoveryObservation,

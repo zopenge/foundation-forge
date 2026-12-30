@@ -26,7 +26,7 @@ export async function prebuiltFixture({ sha = 'a'.repeat(40), config = prebuiltC
     marker?: (value: unknown) => unknown;
     promote?: (signal: AbortSignal) => void | Promise<void>;
     save?: () => void | Promise<void>;
-    created?: () => void | Promise<void>;
+    created?: (directory: string) => void | Promise<void>;
   } = {};
   let creates = 0, promotions = 0, aliased = false;
   class BoundaryExecution extends Execution {
@@ -54,7 +54,7 @@ export async function prebuiltFixture({ sha = 'a'.repeat(40), config = prebuiltC
           throw new Error(`unexpected staging invocation: ${JSON.stringify({ cwd: this.cwd, args, code })}`);
         }
         creates++;
-        await hooks.created?.();
+        await hooks.created?.(configuration);
         return JSON.stringify({ status: 'ok', deployment: { id: 'dpl_candidate', url: 'https://candidate.vercel.app', target: 'production', readyState: 'QUEUED' } });
       }
       return '';

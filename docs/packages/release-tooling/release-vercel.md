@@ -100,6 +100,14 @@ check 仅构建、检查和冻结本地产物，不访问云。publish 在消费
 
 报告独立保存 prebuilt 绑定及创建/提升效果。两次云写入前均先原子保存 unknown 意图；取消、超时或丢失响应不得自动重发。已记录的同一候选可以显式续验；创建未知且没有 ID 时，不从可自填 metadata 猜测成功。提升未知通过原 ID、平台 promotion job 的完成状态、实际 alias 与标记观察；后续写入前持久保存引用原意图的观察证明。相同提升任务的权威终态失败也可单独记录为 failed，允许之后发布新候选，原首错、unknown 和未验证结果不改写；pending、任务缺失或其他目标不能建立该证明。不会自动回滚。Rolling Release 项目暂不支持。本地关闭与远端效果分别记录，历史首错及 unknown 不因新运行而丢失。
 
+### 创建请求被拒绝
+
+预构建发布失败时，`error.details.createFailure` 仅记录可识别的错误类别、配额名称、请求编号、请求次数和建议重试秒数等有限信息。受管发布仅在确认向目标团队发出一次创建请求、经验证的 Vercel 接口返回 429、请求编号和原生产部署已知时记录 `deploymentCreate: "rejected"`。证明 `prebuilt.createRejection` 绑定原运行、团队、项目、提交、配置和制品摘要。
+
+外部协调器必须保留原始失败回执，恢复时核实进程已关闭且生产域名仍指向原部署。查询不到部署不能补作拒绝凭证。
+
+受外部串行化保护的预构建若仅尝试创建、未取得部署 ID，协调器可在本地恢复后调用 Node 入口的 `reconcileUnpromotedCreate({ cwd, runId, transport })`。默认只读。核对原始归档、进程关闭、无提升或推送、此前验收并上线的版本、当前生产制品和提交、尝试以来完整的部署记录及域名最后变更时间。证据一致后，在原写入权下传入 `apply: true` 单独记录与两份归档绑定的结论。协调器还须原子结清同一代写入权。原请求结果仍为未知，恢复期间不会创建、提升或删除部署。
+
 ### 可选的构建前版本入口
 
 在既有 delivery 内显式增加 `versionAlias: { hostnameTemplate: "site-{sha}.vercel.app" }`。模板只允许一个完整 40 位小写 SHA 占位符，前缀为 1–22 位小写 ASCII 字母、数字或中间连字符，固定 `.vercel.app` 后缀；拒绝协议、路径、端口、其他域及与生产主机名重合。省略时保持原有行为。prepare/check 在构建前收到受保护的 `FORGE_RELEASE_VERSION_URL`、`FORGE_RELEASE_CONFIG_SHA256`，候选尚未生成时 `FORGE_RELEASE_CANDIDATE_CONTEXT` 为空；不依赖历史临时产物或 Codex 环境。

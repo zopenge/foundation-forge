@@ -16,6 +16,7 @@ import { assertMetadataFile } from './managed-metadata.js';
 import type { ReleaseTransport } from '../contracts.js';
 import { assertPrebuiltEffectObserved, hasUnresolvedPrebuiltEffect, matchesPrebuiltResolution } from './prebuilt-recovery.js';
 import { archivedPromotionResolution, type BoundPrebuiltArchive } from './prebuilt-verified-promotion.js';
+import { hasUnpromotedResolution } from './unpromoted-proof.js';
 
 /** 每次新的远端写入前重新观察全部历史未决意图；本地 check 不会抹去它们。 */
 export async function assertManagedRemoteSettled(paths: ManagedPaths, execution: Execution,
@@ -70,7 +71,8 @@ export async function assertManagedRemoteSettled(paths: ManagedPaths, execution:
   }
   for (const state of history) {
       // verify 只复用原 publish 的远端效果供观察，失败时的快照不产生新的写入意图。
-      if (state.command !== 'verify' && hasUnresolvedPrebuiltEffect(state) && !resolutions.some(proof => matchesPrebuiltResolution(state, proof))) {
+      if (state.command !== 'verify' && hasUnresolvedPrebuiltEffect(state) && !resolutions.some(proof => matchesPrebuiltResolution(state, proof))
+        && !await hasUnpromotedResolution(paths, state)) {
         const location = await readManagedLocation(paths.sourceRoot, state.source.configPath);
         frozenSource(state.source, location); await assertHistoricalSource(state.source, execution.signal);
         const original = publications.get(state.runId);
