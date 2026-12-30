@@ -10,6 +10,7 @@ import { LiveOutput } from './live-output.js';
 import type { ExecutionLifecycle, ExecutionResult } from './execution-lifecycle.js';
 import { managedOwnedScopeProvider } from './owned-command-runner.js';
 import { ExecutionIdentityReady } from './execution-identity-ready.js';
+import { createFailureDetails, observeCreateResponse } from './prebuilt-create-failure.js';
 
 // 自动维护也属于本次 Git 命令；通过单次配置保持前台，不修改宿主或仓库设置。
 export const foregroundGitArguments = ['-c', 'maintenance.autoDetach=false', '-c', 'gc.autoDetach=false'];
@@ -52,13 +53,21 @@ export function resolveInvocation(command: string, args: readonly string[]): { c
       if (path && existsSync(path)) return windowsPnpmInvocation(path, args);
     }
   }
+  // A native pnpm launcher can select a JS runtime without exposing it in
+  // npm_execpath or pnpm.cmd. Only use that exact, already installed runtime.
+  const home = process.env.PNPM_HOME;
+  const selected = /^pnpm\/(\d+\.\d+\.\d+)(?:\s|$)/u.exec(process.env.npm_config_user_agent ?? '')?.[1];
+  if (command === 'pnpm' && home && win32.isAbsolute(home) && selected) {
+    const cli = resolve(home, '.tools', 'pnpm', selected, 'node_modules', 'pnpm', 'bin', 'pnpm.cjs');
+    if (existsSync(cli)) return windowsPnpmInvocation(cli, args);
+  }
   throw new ReleaseError('COMMAND_FAILED', { executable: command, reason: 'JS_CLI_UNAVAILABLE' });
 }
 export function vercelInvocation(args: readonly string[], options: { preserveArchiveModes?: boolean } = {}): { command: string; args: readonly string[] } {
   const require = createRequire(import.meta.url);
   const cli = resolve(dirname(require.resolve('vercel/package.json')), 'dist/vc.js');
   // tar-fs 会使用当前进程的 umask；只在独立部署子进程中消除掩码，保持封存的文件/链接归档头模式。
-  const bootstrap = 'import { pathToFileURL } from "node:url"; process.umask(0); await import(pathToFileURL(process.argv[1]).href);';
+  const bootstrap = observeCreateResponse + 'import { pathToFileURL } from "node:url"; process.umask(0); await import(pathToFileURL(process.argv[1]).href);';
   return { command: process.execPath, args: options.preserveArchiveModes
     ? ['--input-type=module', '-e', bootstrap, cli, ...args] : [cli, ...args] };
 }
@@ -131,6 +140,8 @@ export class Execution {
         throw new ReleaseError('AUTH_REQUIRED');
       }
       throw new ReleaseError(errorCode, { step: name, exitCode: result.exitCode, termination: result.terminationReason,
+        ...(name === 'prebuilt-create' && result.terminationReason === 'exit' && !result.stdoutTruncated && !result.stderrTruncated
+          ? createFailureDetails(stdout, stderr) : {}),
         ...(errorCode === 'GIT_FAILED' ? { stdout, stderr, truncated: !!result.stdoutTruncated || !!result.stderrTruncated } : {}) });
     }
     if (!captureStep && (result.stdoutTruncated || result.stderrTruncated)) throw new ReleaseError(errorCode, { reason: 'OUTPUT_LIMIT', step: name });

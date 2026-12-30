@@ -75,13 +75,26 @@ export interface VersionAliasTransport {
   read(hostname: string, signal: AbortSignal): Promise<VersionAliasBinding | undefined>;
   assign?(deploymentId: string, hostname: string, signal: AbortSignal): Promise<VersionAliasAssignment>;
 }
+export interface PrebuiltCreateRejection {
+  readonly runId: string;
+  readonly teamId: string;
+  readonly projectId: string;
+  readonly productionDeploymentId: string;
+  readonly sourceSha: string;
+  readonly configSha256: string;
+  readonly artifactSha256: string;
+  readonly status: 429;
+  readonly requestId: string;
+  readonly retryAfterSeconds?: number;
+}
 export interface PrebuiltReleaseState {
   readonly sourceSha: string;
   readonly configSha256: string;
   readonly artifactSha256: string;
   readonly fileCount: number;
   readonly byteLength: number;
-  createEffect: ReleaseCloudEffect;
+  createEffect: ReleaseCloudEffect | 'rejected';
+  readonly createRejection?: PrebuiltCreateRejection;
   promoteEffect: ReleaseCloudEffect;
   deploymentId?: string;
   deploymentUrl?: string;
@@ -165,7 +178,7 @@ export interface ReleaseReport {
   readonly finishedAt: string;
   readonly steps: readonly ReleaseStep[];
   readonly effects: { developmentPush: ReleasePushEffect; releasePush: ReleasePushEffect;
-    deploymentCreate?: ReleaseCloudEffect; deploymentPromote?: ReleaseCloudEffect; versionAliasAssign?: ReleaseCloudEffect };
+    deploymentCreate?: PrebuiltReleaseState['createEffect']; deploymentPromote?: ReleaseCloudEffect; versionAliasAssign?: ReleaseCloudEffect };
   readonly prebuilt?: PrebuiltReleaseState;
   /** Status found a successful, archived preparation for this candidate. */
   readonly preparedPrebuilt?: true;

@@ -10,6 +10,7 @@ import { configDigest } from './source.js';
 import { versionAliasBuildEnvironment, versionAliasCandidateEnvironment, versionAliasOrigin } from './version-alias.js';
 import { assertVersionAliasAvailable, bindVersionAlias, observeVersionAlias, versionAliasTransport } from './prebuilt-alias.js';
 import { createPrebuiltCliContext } from './prebuilt-cli-context.js';
+import { inspectCreateFailure } from './prebuilt-create-failure.js';
 
 export async function publishPrebuiltCandidate(context: ExecutionContext, command: 'check' | 'publish' | 'status' | 'verify'): Promise<ReleaseDeployment | undefined> {
   const { execution, config, sha, signal, effects, prebuilt } = context;
@@ -24,6 +25,7 @@ export async function publishPrebuiltCandidate(context: ExecutionContext, comman
     await prebuilt.save(copied); return copied;
   };
   if (selected?.createEffect === 'unknown' && !selected.deploymentId) throw new ReleaseError('RECOVERY_REQUIRED', { reason: 'PREBUILT_CREATE_UNKNOWN' });
+  if (selected?.createEffect === 'rejected') throw new ReleaseError('RECOVERY_REQUIRED', { reason: 'PREBUILT_CREATE_REJECTED' });
   if (command === 'publish' && selected?.versionAlias && (selected.versionAlias.effect === 'unknown'
     || (selected.versionAlias.effect === 'accepted' && !selected.versionAlias.verified)))
     throw new ReleaseError('RECOVERY_REQUIRED', { reason: 'VERSION_ALIAS_UNRESOLVED' });
@@ -91,7 +93,7 @@ export async function publishPrebuiltCandidate(context: ExecutionContext, comman
     }
     await admission('create'); await assertMutationInputs(); await context.stage('deployment');
     if (context.stagePrebuilt) state = await save({ ...state, stagedPredecessorId: await verify.stagedPredecessor() });
-    else await verify.project();
+    const predecessor = context.stagePrebuilt ? state.stagedPredecessorId : record(record((await verify.project()).targets).production).id;
     const cli = await createPrebuiltCliContext(execution.cwd, config.vercel.teamId, signal);
     let creationError: unknown, creationFailed = false;
     try {
@@ -103,7 +105,17 @@ export async function publishPrebuiltCandidate(context: ExecutionContext, comman
       const envelope = record(parsed), candidate = record(envelope.deployment ?? parsed);
       if ((envelope.status !== undefined && envelope.status !== 'ok') || candidate.target !== 'production') throw new ReleaseError('DEPLOYMENT_SOURCE');
       state = await save({ ...state, deploymentId: candidateId(candidate.id), deploymentUrl: candidateOrigin(candidate.url), createEffect: 'accepted' });
-    } catch (error) { creationFailed = true; creationError = error; }
+    } catch (error) {
+      creationFailed = true; creationError = error;
+      try {
+        const observed = await inspectCreateFailure(error, cli.directory, state, config.vercel, prebuilt.runId, predecessor);
+        if (observed) creationError = observed.failure;
+        if (observed?.rejection) {
+          assertActive(signal);
+          await save({ ...state, createEffect: 'rejected', createRejection: observed.rejection });
+        }
+      } catch (failure) { creationError = failure; }
+    }
     try { await cli.dispose(); }
     catch (cleanup) {
       if (creationError instanceof ReleaseError) throw new ReleaseError(creationError.code, { ...creationError.details, cleanup: 'CLI_CONTEXT_CLEANUP' });

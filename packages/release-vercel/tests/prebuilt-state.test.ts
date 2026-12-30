@@ -20,6 +20,20 @@ function state(): ManagedState {
       acceptanceVerified: false, promotionVerified: false } };
 }
 describe('durable prebuilt candidate binding', () => {
+  it('accepts an exact rejection only on the original run and refuses stale or contradictory evidence', () => {
+    const input = state();
+    const proof = { runId: input.runId, sourceSha, configSha256, artifactSha256: 'd'.repeat(64), status: 429,
+      teamId: 'team_fixture', projectId: 'prj_fixture', productionDeploymentId: 'dpl_previous', requestId: 'iad1::fixture-1234' };
+    const rejected = { ...input, effects: { ...input.effects, deploymentCreate: 'rejected' },
+      prebuilt: { ...input.prebuilt, deploymentId: undefined, deploymentUrl: undefined, createEffect: 'rejected', createRejection: proof } };
+    const read = (value: unknown) => parseManagedState(value, input.source, input.slotId);
+    expect(read(rejected).prebuilt?.createRejection).toEqual(proof);
+    for (const change of [{ teamId: 'team_other' }, { projectId: 'prj_other' }, { runId: input.slotId }, { sourceSha: '0'.repeat(40) },
+      { configSha256: '0'.repeat(64) }, { artifactSha256: '0'.repeat(64) }, { requestId: 'bad' }, { extra: true }]) {
+      expect(() => read({ ...rejected, prebuilt: { ...rejected.prebuilt, createRejection: { ...proof, ...change } } })).toThrow('SLOT_STATE');
+    }
+    expect(() => read({ ...rejected, prebuilt: { ...input.prebuilt, createRejection: proof, createEffect: 'rejected' } })).toThrow('SLOT_STATE');
+  });
   it('accepts a candidate bound to the frozen source, config and independent cloud effects', () => {
     const input = state(); expect(parseManagedState(input, input.source, input.slotId).prebuilt).toEqual(input.prebuilt);
   });

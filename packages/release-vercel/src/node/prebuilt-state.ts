@@ -9,6 +9,7 @@ import { metadataReserveBytes } from './managed-metadata.js';
 import { versionAliasOrigin } from './version-alias.js';
 import { createCompletionState } from './completion-state.js';
 import { captureCompletionInput } from './completion-input.js';
+import { matchesCreateRejection } from './prebuilt-create-failure.js';
 
 export function parsePrebuiltResolutions(value: unknown): readonly PrebuiltEffectResolution[] {
   if (value === undefined) return [];
@@ -33,7 +34,7 @@ export function parsePrebuiltResolutions(value: unknown): readonly PrebuiltEffec
   return value as PrebuiltEffectResolution[];
 }
 
-export function parsePrebuiltState(value: unknown, source: FrozenSource, effects: ReleaseReport['effects']): PrebuiltReleaseState | undefined {
+export function parsePrebuiltState(value: unknown, source: FrozenSource, effects: ReleaseReport['effects'], runId?: unknown): PrebuiltReleaseState | undefined {
   const fail = (): never => { throw new ReleaseError('SLOT_STATE', { reason: 'PREBUILT_BINDING' }); };
   if (value === undefined) {
     if (effects.deploymentCreate !== undefined || effects.deploymentPromote !== undefined || effects.versionAliasAssign !== undefined) fail();
@@ -44,10 +45,13 @@ export function parsePrebuiltState(value: unknown, source: FrozenSource, effects
     || typeof item.artifactSha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(item.artifactSha256)
     || !Number.isSafeInteger(item.fileCount) || Number(item.fileCount) < 1 || Number(item.fileCount) > config.maxFiles
     || !Number.isSafeInteger(item.byteLength) || Number(item.byteLength) < 0 || Number(item.byteLength) > config.maxBytes
-    || !['not-attempted', 'accepted', 'unknown'].includes(String(item.createEffect))
+    || !['not-attempted', 'accepted', 'unknown', 'rejected'].includes(String(item.createEffect))
     || !['not-attempted', 'accepted', 'unknown'].includes(String(item.promoteEffect))
     || typeof item.acceptanceVerified !== 'boolean' || typeof item.promotionVerified !== 'boolean'
     || effects.deploymentCreate !== item.createEffect || effects.deploymentPromote !== item.promoteEffect) fail();
+  if (item.createEffect === 'rejected') {
+    if (!matchesCreateRejection(item, source, runId) || effects.developmentPush !== 'not-attempted' || effects.releasePush !== 'not-attempted') fail();
+  } else if (item.createRejection !== undefined) fail();
   if (item.deploymentId !== undefined || item.deploymentUrl !== undefined) {
     try { candidateId(item.deploymentId); if (candidateOrigin(item.deploymentUrl) !== item.deploymentUrl) fail(); } catch { fail(); }
   }
@@ -77,6 +81,7 @@ export function parsePrebuiltState(value: unknown, source: FrozenSource, effects
 export function managedPrebuiltContext(session: ManagedSession): ExecutionContext['prebuilt'] {
   if (!session.slot.source.config.delivery) return;
   const context: NonNullable<ExecutionContext['prebuilt']> = {
+    runId: session.state.runId,
     state: session.state.prebuilt,
     reserve: async bytes => {
       await session.slot.lock.assertOwned(); await session.budget.sample();
@@ -96,7 +101,7 @@ export function managedPrebuiltContext(session: ManagedSession): ExecutionContex
         session.state.completion = createCompletionState(session.slot.source, value, session.state.runId);
         session.state.completionInput = input;
       }
-      parsePrebuiltState(session.state.prebuilt, session.slot.source, session.state.effects);
+      parsePrebuiltState(session.state.prebuilt, session.slot.source, session.state.effects, session.state.runId);
       await session.persist(); context.state = session.state.prebuilt;
     },
   };

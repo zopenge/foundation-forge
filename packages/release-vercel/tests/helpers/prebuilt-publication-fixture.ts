@@ -62,6 +62,7 @@ async function fixture(withAlias = false,
       if (path.startsWith('/v9/projects/')) {
         await hooks.project?.();
         return { id: 'prj_fixture', accountId: 'team_fixture', link: null,
+          ...(boundary.mode === 'rate-limited' ? { targets: { production: { id: 'dpl_previous' } } } : {}),
           ...(aliased ? { lastAliasRequest: { type: 'promote', jobStatus: jobs.get(aliased), toDeploymentId: aliased } } : {}) };
       }
       if (path.startsWith('/v13/deployments/dpl_candidate')) {

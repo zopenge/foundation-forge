@@ -12,15 +12,16 @@ import { prebuiltCliServer } from './helpers/prebuilt-cli-server.js';
 import { cliTarEntries } from './helpers/cli-tar-entries.js';
 import { fixtureExec as execute } from './helpers/fixture-exec.js';
 import { createPrebuiltCliContext } from '../src/node/prebuilt-cli-context.js';
+import { createFailureDetails } from '../src/node/prebuilt-create-failure.js';
 
-it.for(['native', 'posix-umask'] as const)('transmits relative links through the fixed official CLI archive without cloud access: %s', async (mode, context) => {
+it.for(['native', 'posix-umask', 'limited'] as const)('transmits relative links through the fixed official CLI archive without cloud access: %s', async (mode, context) => {
   const f = await prebuiltFixture();
   const inheritedUmask = process.umask();
   const environmentKeys = ['TEMP', 'TMP', 'PATH', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'APPDATA', 'LOCALAPPDATA', 'USERPROFILE'];
   const inheritedEnvironment = environmentKeys.map(key => process.env[key]);
   let cliContext: Awaited<ReturnType<typeof createPrebuiltCliContext>> | undefined;
   try {
-    const api = await prebuiltCliServer();
+    const api = await prebuiltCliServer(mode === 'limited');
     try {
     await linkedFunction(f.output);
     if (process.platform !== 'win32') {
@@ -46,10 +47,27 @@ it.for(['native', 'posix-umask'] as const)('transmits relative links through the
     const manifest = JSON.parse(await readFile(resolve(import.meta.dirname, '../package.json'), 'utf8'));
     expect(cliPackage.version).toBe(manifest.dependencies.vercel);
     let stdout: string;
+    let diagnostic: ReturnType<typeof createFailureDetails> | undefined;
     try {
       ({ stdout } = await execute(invocation.command, ['--import', pathToFileURL(resolve(import.meta.dirname, 'helpers/cli-loopback-only.mjs')).href, ...invocation.args],
-        { cwd: artifact.uploadRoot, env, signal: context.signal, timeout: 30_000, maxBuffer: 1_048_576, windowsHide: true, encoding: 'utf8' }));
-    } catch (error) { throw new Error(`CLI wire failed; routes=${JSON.stringify(api.requests.map(r => `${r.method} ${r.url}`))}`, { cause: error }); }
+        { cwd: artifact.uploadRoot, env, signal: context.signal, timeout: 30_000, maxBuffer: 1_048_576, windowsHide: true, encoding: 'utf8' },
+        (out, err) => { diagnostic = createFailureDetails(out, err); }));
+    } catch (error) {
+      if (mode === 'limited') {
+        expect(error).toMatchObject({ code: 1 });
+        const requests = api.requests.filter(r => r.method === 'POST' && r.url.startsWith('/v13/deployments'));
+        const [first] = requests;
+        if (!first) throw new Error('FIXTURE_CREATE_REQUEST_MISSING', { cause: error });
+        expect(new URL(first.url, api.origin).searchParams.get('teamId')).toBe('team_fixture');
+        expect(diagnostic).toMatchObject({ createFailure: { reason: 'deploy_failed' } });
+        const wire = JSON.parse(await readFile(resolve(privateConfig, 'create-response.json'), 'utf8'));
+        expect(wire).toEqual({ attempts: requests.length, transmissions: requests.length, authenticated: false, status: 429,
+          requestId: 'iad1::fixture-1234', retryAfter: '60' });
+        return;
+      }
+      throw new Error(`CLI wire failed; routes=${JSON.stringify(api.requests.map(r => `${r.method} ${r.url}`))}`, { cause: error });
+    }
+    expect(mode).not.toBe('limited');
     expect(JSON.parse(stdout)).toMatchObject({ status: 'ok', deployment: { id: 'dpl_fixture', target: 'production' } });
     expect(api.requests.every(request => request.headers.authorization === 'Bearer FixtureOnlyNotARealToken0123456789')).toBe(true);
     for (const path of await readdir(privateConfig, { recursive: true })) {

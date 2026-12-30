@@ -225,6 +225,16 @@ For prebuilt delivery without a version alias, a later publish can consume a com
 
 Vercel's assignment API can move an existing alias and provides no atomic create-if-absent condition. All writers must share the external serialization described above, covering version aliases as well as promotion. A pre-read cannot prevent an uncoordinated outside writer from racing; an unexpected old deployment in the response stops with uncertainty and no compensating write. Consumers own capacity, deployment retention, current references and rollback policy. This feature does not retain every historical deployment indefinitely or register the version hostname as a project production domain.
 
+### Rejected deployment creation
+
+An unsuccessful prebuilt create can carry sanitized diagnostic fields in `error.details.createFailure`. A managed publish records `deploymentCreate: "rejected"` and `prebuilt.createRejection` only for one authenticated HTTP 429 response to the create request with a provider request ID and a known production predecessor. The proof binds the original run, team, project, commit, configuration and artifact. When supplied, `retryAfterSeconds` is advisory.
+
+An external writer must retain the original failure until recovery confirms closure and verifies the recorded production deployment. An exit code, a CLI diagnostic, an empty deployment list or a lost response alone cannot prove rejection.
+
+For an externally serialized `--skip-domain` attempt without a deployment ID, run local recovery first. The coordinator can call `reconcileUnpromotedCreate({ cwd, runId, transport })` from the Node entry with an authenticated read-only `api` transport. This checks the original archive, inactive owner, closed processes, absence of promotion, previously verified production release, live revision and artifact, complete deployment history since the attempt and unchanged alias. It fails closed on conflicting evidence. Pass `apply: true` under the original writer to record a separate resolution bound to both archives. The coordinator must still settle that same writer atomically before starting any new publication. The original outcome stays unknown. No deployment is created, promoted or deleted by recovery.
+
+On Windows a native pnpm launcher can omit its JavaScript path. When both the normal CLI path and shim lookup fail, the SDK checks the exact version reported by the active pnpm user agent under `PNPM_HOME/.tools/pnpm`. The version check still runs before installation and no other version is downloaded.
+
 ## Commands and side effects
 
 The table describes the default Git delivery. Prebuilt delivery follows the staged candidate and promotion protocol above; `check` remains local and `status`/`verify` observe the saved candidate without cloud writes.

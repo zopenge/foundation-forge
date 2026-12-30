@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { NodeHttpTransportOptions } from '@openge/forge-http-transport';
-import type { PrebuiltResumeBinding, ReleaseTransport } from '../contracts.js';
+import type { PrebuiltResumeBinding, ReleaseReport, ReleaseTransport } from '../contracts.js';
 import type { FrozenSource, ManagedReceipt, ManagedState, PrebuiltEffectResolution } from './managed-state-contracts.js';
 import type { ManagedSession } from './managed-session-contracts.js';
 import type { ManagedSlot } from './managed-slot-contracts.js';
@@ -16,9 +16,11 @@ import { hasFinalizedRetirement, readRetirementRecord } from './retirement-recor
 import { readDrainedAcceptance } from './prebuilt-drained-continuation.js';
 import { assertPrebuiltEffectObserved, matchesPrebuiltResolution } from './prebuilt-recovery.js';
 import { assertRecordedPrebuiltArtifact } from './prebuilt-artifact.js';
+import { hasUnpromotedResolution } from './unpromoted-proof.js';
 
-function hasAttemptedEffect(state: Pick<ManagedState, 'effects' | 'pendingPush' | 'completion'>): boolean {
-  return !!state.pendingPush || !!state.completion || Object.values(state.effects).some(effect => effect !== 'not-attempted');
+function hasAttemptedEffect(state: ManagedState | ReleaseReport): boolean {
+  return ('pendingPush' in state && !!state.pendingPush) || !!state.completion || Object.entries(state.effects).some(([key, effect]) =>
+    effect !== 'not-attempted' && !(key === 'deploymentCreate' && effect === 'rejected' && state.runId && state.prebuilt?.createRejection?.runId === state.runId));
 }
 
 async function stoppedPublication(slot: ManagedSlot, receipt: ManagedReceipt, reportExists = true): Promise<ManagedState | undefined> {
@@ -74,15 +76,15 @@ export async function selectPrebuiltContinuation(slot: ManagedSlot, binding: Pre
   return { checkout, assertCheckout };
 }
 
-/** 只有同一收据有完整停止证明，且同一候选历史未尝试远端写入，才允许重做封存。 */
+/** 只允许有完整停止证明且同一候选历史没有远端写入或未知结果的运行重新封存。 */
 export async function canResealPrebuilt(session: ManagedSession, receipt: ManagedReceipt): Promise<boolean> {
   const { report } = receipt, { paths, slotId } = session.slot;
-  if (report.command !== 'publish' || report.ok || !report.runId || !report.prebuilt || report.deployment || hasAttemptedEffect(report)) return false;
+  if (report.command !== 'publish' || report.ok || !report.runId || !report.prebuilt || report.deployment) return false;
   const selectedPath = `history/${report.runId}.json`;
   if (!session.state.history.some(reference => reference.path === selectedPath)) return false;
   await assertManagedHistory(paths, session.state);
   const stopped = await stoppedPublication(session.slot, receipt);
-  if (!stopped || hasAttemptedEffect(stopped)) return false;
+  if (!stopped || ((hasAttemptedEffect(stopped) || hasAttemptedEffect(report)) && !await hasUnpromotedResolution(paths, stopped))) return false;
   for (const reference of session.state.history) {
     if (reference.path === selectedPath) continue;
     let prior: ManagedState;
@@ -96,7 +98,8 @@ export async function canResealPrebuilt(session: ManagedSession, receipt: Manage
       const value: unknown = JSON.parse(evidence.snapshot.state);
       prior = parseManagedState(value, record(value).source as FrozenSource, slotId);
     }
-    if (prior.source.sha === receipt.source.sha && prior.source.configSha256 === receipt.source.configSha256 && hasAttemptedEffect(prior)) return false;
+    if (prior.source.sha === receipt.source.sha && prior.source.configSha256 === receipt.source.configSha256
+      && hasAttemptedEffect(prior) && !await hasUnpromotedResolution(paths, prior)) return false;
   }
   await assertManagedHistory(paths, session.state);
   return true;

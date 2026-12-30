@@ -81,6 +81,7 @@ async function run(options: RunReleaseOptions, timing: ManagedTiming, candidateM
     const currentSession = session, frozen = source;
     if (previous?.source.sha === source.sha && previous.source.configSha256 === source.configSha256 && previous.report.prebuilt
       && (continuation || !await canResealPrebuilt(session, previous))) {
+      if (previous.report.prebuilt.createEffect === 'rejected') throw new ReleaseError('RECOVERY_REQUIRED', { reason: 'PREBUILT_REJECTION_UNRESOLVED' });
       const resumed = await resumeVerifiedAlias(session, previous);
       session.state.prebuilt = resumed?.candidate ?? structuredClone(previous.report.prebuilt);
       session.state.effects.deploymentCreate = session.state.prebuilt.createEffect;
