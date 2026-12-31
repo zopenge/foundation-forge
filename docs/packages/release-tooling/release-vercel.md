@@ -200,6 +200,8 @@ Windows 的预构建发布在准备阶段因检出大小或剩余磁盘空间越
 
 运行保存宿主指纹。退役核对原宿主、协调者已停止、原文件身份及字节，以及逐条持久化的原生 scope 停止或未启动见证。Windows 首条 Git 若在绑定前失败，只有匹配的失败收据、已记录的原生空 scope 和从未尝试外部写入才允许退役。裸意图缺少这些证明时，返回 `PROCESS_STATE_UNKNOWN` 和 `RETIREMENT_STOP_UNPROVEN`。存在未决远端效果时应沿原候选核对发布状态。
 
+Windows x64 的首次预构建检查若在 Job 绑定后中断，最终收据可能未能写入。原协调进程退出后，在原目录运行 `retire --run-id <运行UUID>`。仅当此前检出见证、文件身份、运行绑定和宿主租约一致，且从未尝试发布时，才会核实原生 Job 的停止条件。该 Job 由协调者独占，禁止脱离，关闭句柄时终止成员。协调者与根进程都须由原生查询确认不存在，系统进程清单也须排除这两个 PID 和直属子进程。PID 复用或查询失败时保留锁。归档记录 `observed-windows-job-owner-exit`，随后运行 `recover` 再次核实，保留 `reportExists: false`。下次发布仍需重新执行完整检查。
+
 Windows 最后一项受管检查失败时，精确绑定的原生 Job 记录 `descendants-remained` 且最终 `empty: true`，并有根退出码、匹配的 `CLOSURE_UNPROVEN` 收据、此前各命令停止证明，且发布效果均为 `not-attempted`，可按原运行 ID 退役。退役重新核对进程实例，归档原失败收据与原 `unknown` state。旧锁释放后，在开始下一次运行前从同一源码根调用普通 `recover`，可复验归档并返回原 run、source、配置及效果，报告 `ok: true` 和 `processes.status: closed`。这是本地停止凭证，原检查仍为失败。
 
 checkout 的预算截止仍令本次操作失败。在 runner 准入前截止时，SDK 记录未调用 runner 的见证。已核验停止的批次可用有独立大小和剩余空间上限的终态回执保留停止事实，`recover` 仍核对原锁、文件身份和原运行。普通发布继续执行完整预算观察。

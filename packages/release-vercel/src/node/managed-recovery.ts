@@ -47,6 +47,7 @@ import { assertMetadataFile, inspectMetadataFile, terminalLimit } from './manage
 import { drainedAcceptanceCandidate, drainedCompletionVerification, isDrainedRetirementSnapshot } from './drained-retirement.js';
 import type { RetirementSnapshot } from './retirement-contracts.js';
 import { observeWindowsPidReplacement } from './windows-drained-identity.js';
+import { absentWindowsJobProcesses, hasBoundWindowsCheck } from './windows-job-retirement.js';
 import { assertRecordedPrebuiltArtifact } from './prebuilt-artifact.js';
 import { readDrainedAcceptance } from './prebuilt-drained-continuation.js';
 
@@ -103,7 +104,7 @@ export async function observeRefsForDisposition(execution: Execution, source: Fr
 async function observeDrainedRetirement(paths: ManagedPaths, state: ManagedState, signal?: AbortSignal): Promise<RecoveryObservation | undefined> {
   if (await pathExists(paths.lockPath)) return;
   const archive = await readRetirementRecord(retirementArchivePath(paths, state.runId), paths);
-  if (archive?.final?.cessation !== 'recorded-empty-drained-scope') return;
+  if (archive?.final?.cessation !== 'recorded-empty-drained-scope' && archive?.final?.cessation !== 'observed-windows-job-owner-exit') return;
   const host = await readRetirementHost(signal);
   if (host.hostId !== state.host.hostId || host.platform !== state.host.platform)
     throw new ReleaseError('RECOVERY_REQUIRED', { reason: 'RECOVERY_HOST_CHANGED' });
@@ -114,6 +115,11 @@ async function observeDrainedRetirement(paths: ManagedPaths, state: ManagedState
       if (await pathExists(paths.lockPath) || await pathExists(paths.recoveryLockPath)) throw new ReleaseError('LOCKED', { reason: 'RECOVERY_ACTIVE' });
       await assertManagedHistory(paths, state);
       if (!await hasFinalizedRetirement(paths, state)) throw new ReleaseError('RECOVERY_REQUIRED', { reason: 'RETIREMENT_INCOMPLETE' });
+      if (archive.final?.cessation === 'observed-windows-job-owner-exit') {
+        await assertPathChain(paths.slotRoot, paths.checkoutRoot);
+        if (!state.checkoutIdentity || !sameIdentity(await fileIdentity(paths.checkoutRoot), state.checkoutIdentity))
+          throw new ReleaseError('SLOT_STATE', { reason: 'CHECKOUT_CHANGED' });
+      }
     };
     await guard();
     const observed = await inspectManagedRecovery(state, paths, signal, undefined, lease, archive.snapshot);
@@ -144,7 +150,8 @@ async function recoverManagedPublication(options: RunReleaseOptions): Promise<Re
     if (!options.discardCheckout) {
       const retired = await observeDrainedRetirement(paths, state, options.signal);
       if (retired) return receiptReport(options, { startedAt, stage: 'complete', source, location, runId: state.runId, effects,
-        steps: [], kind: state.command === 'check' ? 'check' : 'publish', reportExists: true, observation: retired,
+        steps: [], kind: state.command === 'check' ? 'check' : 'publish',
+        reportExists: await pathExists(resolve(paths.slotRoot, state.command === 'check' ? 'latest-check.json' : 'latest-publish.json')), observation: retired,
         refs: { ...retired, observedAt: new Date().toISOString() },
         next: drainedCompletionVerification(state) ? `verify --sha ${source.sha} --retry-completion` : drainedAcceptanceCandidate(state) ? 'status' : 'publish' });
     }
@@ -466,6 +473,7 @@ export async function inspectManagedRecovery(state: ManagedState, paths: Managed
   let owner: RecoveryObservation['owner'] = 'unknown';
   // 显式退役已核过收据及 Job 空集合；只有该命令可由本次身份观测补足停止事实。
   const observingDrained = !!heldLease && !!drained && unresolved.length === 1 && isDrainedRetirementSnapshot(state, drained);
+  const jobRoot = heldLease && drained && unresolved.length === 1 && hasBoundWindowsCheck(state, drained) ? unresolved[0]?.identity : undefined;
   let unknown = unresolved.length > 0 && !observingDrained, running = false;
   try {
     try {
@@ -486,6 +494,16 @@ export async function inspectManagedRecovery(state: ManagedState, paths: Managed
         else owner = 'inactive';
       }
     } catch (error) { assertActive(signal); if (localLeaseDiagnostic(error)?.code === 'LOCKED') owner = 'active'; }
+    // 独占 Job 的原协调进程也必须退出。仅释放 SDK 目录租约不能证明其句柄已关闭。
+    if (jobRoot && heldLease && owner === 'inactive') {
+      try {
+        const coordinator = await reader.readIdentity({ pid: state.coordinator.pid, signal: combined });
+        if (coordinator.status === 'ABSENT' && await absentWindowsJobProcesses(state.coordinator.pid, jobRoot.pid, combined)) {
+          await heldLease.assertOwned();
+          unknown = false;
+        }
+      } catch { assertActive(signal); }
+    }
     // 已见证关闭的原实例不能重新出现；复用完整证据，未闭环实例仍逐个核验且不升为 PASS。
     for (const identity of pendingIdentities.values()) {
       if (combined.aborted) { unknown = true; break; }

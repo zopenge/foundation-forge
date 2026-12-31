@@ -99,7 +99,8 @@ export async function runManagedRetirement(options: RunReleaseOptions, hostReade
     const restore = () => restoreManagedTerminal(paths, current, {
       allowReleasedLock: !hasOldLock, ...(options.signal ? { signal: options.signal } : {}) });
     const drained = cessation === 'recorded-empty-drained-scope' ? selected.snapshot : undefined;
-    let observation = await inspectManagedRecovery((await restore()).state, paths, options.signal, undefined, lease, drained);
+    const evidenceToObserve = cessation === 'observed-windows-job-owner-exit' ? selected.snapshot : drained;
+    let observation = await inspectManagedRecovery((await restore()).state, paths, options.signal, undefined, lease, evidenceToObserve);
     processes = observation.processes;
     if (observation.owner === 'unknown') {
       try {
@@ -127,6 +128,11 @@ export async function runManagedRetirement(options: RunReleaseOptions, hostReade
       checkoutIdentity = original.checkoutIdentity;
     }
     const candidate = completion ? current.prebuilt : drained ? drainedAcceptanceCandidate(current) : undefined;
+    if (cessation === 'observed-windows-job-owner-exit') {
+      await assertPathChain(paths.slotRoot, paths.checkoutRoot);
+      if (!checkoutIdentity || !sameIdentity(await fileIdentity(paths.checkoutRoot), checkoutIdentity))
+        throw new ReleaseError('SLOT_STATE', { reason: 'CHECKOUT_CHANGED' });
+    }
     if (candidate) {
       await assertPathChain(paths.slotRoot, paths.checkoutRoot);
       if (!checkoutIdentity || !sameIdentity(await fileIdentity(paths.checkoutRoot), checkoutIdentity))
