@@ -12,8 +12,44 @@ import { retirementCessation } from '../src/node/retirement-record.js';
 import { inspectManagedRecovery, readManagedLocation } from '../src/node/managed-recovery.js';
 import { acquireManagedCoordinatorLease } from '../src/node/retirement-host.js';
 import * as identityBoundary from '../src/node/process-identities.js';
-import type { ManagedCommand, ManagedState } from '../src/node/managed-state-contracts.js';
+import type { ManagedCommand, ManagedReceipt, ManagedState } from '../src/node/managed-state-contracts.js';
 import type { RetirementRecord } from '../src/node/retirement-contracts.js';
+
+// 在隔离的测试快照中复用真实 Windows Job、锁、主机及命令绑定。磁盘不足只作为
+// 内存中的组件输入，避免为回归耗尽真实卷；磁盘上的失败和归档均不写回。
+function checkBudgetInterruption(original: ManagedState, { snapshot }: RetirementRecord) {
+  const last = original.processes.at(-1), closure = last?.closure, scope = closure?.ownedScope;
+  if (!last || !closure || scope?.status !== 'unknown' || !snapshot.publish) throw new Error('native closure missing');
+  const failed = JSON.parse(snapshot.publish) as ManagedReceipt;
+  const freeBytes = 1024, bytes = 2048;
+  const stopped: ManagedCommand = { ...last, name: 'prepare:0',
+    closure: { ...closure, requestedTermination: 'abort', exitCode: null, ownedScope: { ...scope, reason: 'terminated' } } };
+  const state: ManagedState = { ...original, stage: 'prepare', processes: [...original.processes.slice(0, -1), stopped] };
+  const details = { bytes, freeBytes, step: stopped.name, commandExitCode: null, commandTermination: 'abort',
+    commandObservedAt: closure.observedAt };
+  const report = { ...failed.report, stage: 'prepare', error: { code: 'BUDGET_EXCEEDED', details },
+    budget: { ...failed.report.budget, observationsComplete: true, minObservedFreeBytes: freeBytes, maxObservedBytes: bytes } };
+  const inspect = (current = state, result: unknown = report, evidence = snapshot) => retirementCessation(current, { ...evidence,
+    state: JSON.stringify(current), publish: JSON.stringify({ ...failed, report: result }) });
+  expect(inspect()).toBe('recorded-empty-drained-scope');
+  const stop = stopped.closure;
+  if (!stop) throw new Error('stop missing');
+  for (const command of [
+    { ...stopped, name: 'prepare:99' },
+    { ...stopped, closure: { ...stop, requestedTermination: 'timeout' as const } },
+    { ...stopped, closure: { ...stop, exitCode: 0 } },
+    { ...stopped, closure: { ...stop, ownedScope: { ...scope, reason: 'terminated' as const, empty: false } } },
+    { ...stopped, closure: { ...stop, ownedScope: { ...scope, binding: 'unbound' } } },
+  ]) expect(inspect({ ...state, processes: [...state.processes.slice(0, -1), command] })).toBeUndefined();
+  for (const change of [{ step: 'prepare:9' }, { commandObservedAt: '' }, { commandExitCode: 1 },
+    { commandTermination: 'timeout' }, { freeBytes: 2 ** 40 }]) {
+    expect(inspect(state, { ...report, error: { ...report.error, details: { ...details, ...change } } })).toBeUndefined();
+  }
+  expect(inspect(state, { ...report, budget: { ...report.budget, observationsComplete: false } })).toBeUndefined();
+  expect(inspect(state, { ...report, error: { ...report.error, code: 'BUDGET_UNKNOWN' } })).toBeUndefined();
+  expect(inspect(state, report, { ...snapshot, lock: '{}' })).toBeUndefined();
+  expect(inspect({ ...state, effects: { ...state.effects, deploymentCreate: 'accepted' } })).toBeUndefined();
+}
 
 it.runIf(process.platform === 'win32' && process.arch === 'x64')('retires a failed real Windows check after native cleanup proved the Job empty', async () => {
   const value = await fixtureWithComponentQueries();
@@ -44,6 +80,7 @@ it.runIf(process.platform === 'win32' && process.arch === 'x64')('retires a fail
   const archive = JSON.parse(await readFile(resolve(slot, 'retired', `${failed.runId}.json`), 'utf8')) as RetirementRecord;
   expect(archive).toMatchObject({ snapshot: { state, publish: receipt, lock }, final: { observation: { owner: 'inactive', processes: 'closed' } } });
   const original = JSON.parse(state) as ManagedState;
+  checkBudgetInterruption(original, archive);
   expect(retirementCessation(original, { ...archive.snapshot, publish: null })).toBeUndefined();
   const first = original.processes[0], last = original.processes.at(-1), closure = last?.closure, scope = closure?.ownedScope;
   if (!first || !last?.identity || !closure || scope?.status !== 'unknown') throw new Error('original native closure required');
