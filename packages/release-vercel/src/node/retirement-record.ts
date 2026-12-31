@@ -8,6 +8,7 @@ import { record, ReleaseError } from './errors.js';
 import { validRetirementHost } from './retirement-host.js';
 import { isUnstartedRetirementSnapshot } from './unstarted-retirement.js';
 import { isDrainedRetirementSnapshot } from './drained-retirement.js';
+import { hasBoundWindowsCheck } from './windows-job-retirement.js';
 import { parseManagedState } from './managed-state.js';
 import { hasVerifiedManagedStop } from './managed-closure.js';
 import { assertMetadataFile, inspectMetadataFile, metadataDigest, terminalLimit } from './managed-metadata.js';
@@ -26,6 +27,7 @@ export function retirementCessation(state: ManagedState, snapshot: RetirementSna
   if (state.processes.every(hasVerifiedManagedStop)) return 'recorded-stopped-scopes';
   if (isUnstartedRetirementSnapshot(snapshot)) return 'recorded-empty-unstarted-scope';
   if (isDrainedRetirementSnapshot(state, snapshot)) return 'recorded-empty-drained-scope';
+  if (hasBoundWindowsCheck(state, snapshot)) return 'observed-windows-job-owner-exit';
 }
 export const retirementArchivePath = (paths: ManagedPaths, runId: string): string => resolve(paths.slotRoot, 'retired', `${runId}.json`);
 export async function captureRetirementSnapshot(paths: ManagedPaths): Promise<RetirementSnapshot> {

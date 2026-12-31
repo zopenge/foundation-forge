@@ -191,7 +191,7 @@ export interface ReleaseReport {
     readonly status: 'prepared' | 'retired';
     readonly historicalVerification: 'unknown';
     readonly origin?: 'recorded-run-host';
-    readonly cessation?: 'recorded-stopped-scopes' | 'recorded-empty-unstarted-scope' | 'recorded-empty-drained-scope';
+    readonly cessation?: 'recorded-stopped-scopes' | 'recorded-empty-unstarted-scope' | 'recorded-empty-drained-scope' | 'observed-windows-job-owner-exit';
     readonly archivePath?: string;
   };
   readonly runId?: string;
