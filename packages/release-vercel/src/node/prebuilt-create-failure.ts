@@ -56,7 +56,9 @@ export function createFailureDetails(stdout: string, stderr: string) {
     ? error.code : undefined;
   const limit = /\bapi-deployments-(?:free-)?per-(?:day|hour)\b/u.exec(stdout + '\n' + stderr)?.[0];
   const retry = envelope.retryAfter;
+  const network = /\b(?:UND_ERR_CONNECT_TIMEOUT|ETIMEDOUT|EAI_AGAIN|ECONNRESET|ENOTFOUND|ECONNREFUSED|fetch failed)\b/u.exec(stdout + '\n' + stderr)?.[0];
   const result = { ...(reason ? { reason } : {}), ...(code ? { code } : {}), ...(limit ? { limit } : {}),
+    ...(network ? { network } : {}),
     ...(typeof retry === 'number' && Number.isSafeInteger(retry) && retry >= 0 && retry <= 604800 ? { retryAfterSeconds: retry } : {}) };
   return Object.keys(result).length ? { createFailure: result } : {};
 }

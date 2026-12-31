@@ -108,6 +108,8 @@ check 仅构建、检查和冻结本地产物，不访问云。publish 在消费
 
 受外部串行化保护的预构建若仅尝试创建、未取得部署 ID，协调器可在本地恢复后调用 Node 入口的 `reconcileUnpromotedCreate({ cwd, runId, transport })`。默认只读。核对原始归档、进程关闭、无提升或推送、此前验收并上线的版本、当前生产制品和提交、尝试以来完整的部署记录及域名最后变更时间。证据一致后，在原写入权下传入 `apply: true` 单独记录与两份归档绑定的结论。协调器还须原子结清同一代写入权。原请求结果仍为未知，恢复期间不会创建、提升或删除部署。
 
+独立检出的新槽无历史时，可通过 `predecessorReceipt` 提供上一次正式发布成功回执的绝对路径。要求原件早于此次尝试，验收、提升和收尾均已完成，团队、项目、部署及产物与当前线上一致。恢复记录只保存核验字段与摘要，后续复查不再依赖旧源码目录。
+
 ### 可选的构建前版本入口
 
 在既有 delivery 内显式增加 `versionAlias: { hostnameTemplate: "site-{sha}.vercel.app" }`。模板只允许一个完整 40 位小写 SHA 占位符，前缀为 1–22 位小写 ASCII 字母、数字或中间连字符，固定 `.vercel.app` 后缀；拒绝协议、路径、端口、其他域及与生产主机名重合。省略时保持原有行为。prepare/check 在构建前收到受保护的 `FORGE_RELEASE_VERSION_URL`、`FORGE_RELEASE_CONFIG_SHA256`，候选尚未生成时 `FORGE_RELEASE_CANDIDATE_CONTEXT` 为空；不依赖历史临时产物或 Codex 环境。
@@ -148,7 +150,9 @@ runRelease 支持 command、cwd、configPath、workspace 专用 config 对象、
 
 Node 调用方可另传 `buildInfoHttp`，类型为 [`forge-http-transport`](../networking/http-transport.md) 的 `NodeHttpTransportOptions`，例如 `{ route: 'proxy', environment: proxyEnvironmentSnapshot }`。它只影响匿名 build-info/制品 marker 读取；默认显式 direct，不读取宿主代理环境。每次读取后关闭连接，覆盖成功、取消、超限、HTTP/JSON 错误。重定向不跟随。完整自定义 transport 优先于该选项。网络参数不写入持久 release config、摘要或回执，不改变 Vercel CLI/API 写入、认证、重试与发布状态机。
 
-受管 prebuilt 可用 `vercelApiHttp` 为 `api.vercel.com` 的原生请求选择同一套路由，包括版本 alias 写入和提升。默认直连。`{ route: 'proxy', environment: proxyEnvironmentSnapshot }` 使用快照里的 `HTTPS_PROXY` 和 `NO_PROXY`，小写变量优先。调用方也可显式传 `proxyUrl` 及 `tls`。每次请求独占连接资源，限制响应正文并等待关闭。写入只提交一次。使用自定义 `transport` 时由调用方负责路由。固定 staging CLI 使用自己的网络配置。
+受管 prebuilt 可用 `vercelApiHttp` 为 `api.vercel.com` 的原生请求选择同一套路由，包括版本 alias 写入和提升。默认直连。`{ route: 'proxy', environment: proxyEnvironmentSnapshot }` 使用快照里的 `HTTPS_PROXY` 和 `NO_PROXY`，小写变量优先。调用方也可显式传 `proxyUrl` 及 `tls`。每次请求独占连接资源，限制响应正文并等待关闭。写入只提交一次。使用自定义 `transport` 时由调用方负责路由。
+
+显式选择本机回环 HTTP `proxyUrl` 时，上传子进程通过 Node 的 `--use-env-proxy` 使用相同通道。仅传无凭据的根地址，不配置额外 TLS 或绕过规则。运行环境不支持时会在提交上传前停止。其他路由沿用 CLI 默认设置，父进程和构建命令的网络环境保持原样。
 
 已取得 deployment ID 的受管候选可以通过 `runRelease({ command: 'publish', cwd, resumePrebuilt: { runId, sha, configSha256, artifactSha256, deploymentId } })` 在原槽续发。原 schema 2 收据和停止归档仍可用。SDK 核对精确 checkout 和封存字节，从 `deployment` 的候选观察继续，按原顺序执行适用的版本 alias 准入及绑定、验收、提升准入及提升、completion。`FORGE_RELEASE_COMMAND` 仍为 `publish`，原有阶段环境沿用。尚未尝试绑定版本 alias 时，`status` 可以确认候选 READY 和 marker。已接受或未知的提升只观察。待办 completion 使用现有 `status` 和显式续验入口。
 

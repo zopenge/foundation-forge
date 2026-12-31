@@ -7,6 +7,53 @@ import { vercelInvocation } from '../src/node/execution.js';
 import { reconcileUnpromotedCreate, runRelease } from '../src/node.js';
 import type { ReleaseTransport } from '../src/contracts.js';
 
+it('checks an earlier completed publication from another checkout before abandoning an unknown first creation', async () => {
+  const f = await fixtureWithComponentQueries(), projectId = 'prj_fixture', teamId = 'team_fixture';
+  const deploymentId = 'dpl_predecessor', sha = '7'.repeat(40), configSha256 = 'b'.repeat(64), artifactSha256 = 'c'.repeat(64);
+  const context = { teamId, projectId, deploymentId, sourceSha: sha, configSha256, artifactSha256 };
+  const runId = '0e01d996-60eb-42f5-95da-7059dbe4e5c5';
+  const report = { schemaVersion: 2, runId, command: 'publish', ok: true, candidateSha: sha, configSha256,
+    prebuilt: { ...context, acceptanceVerified: true, promotionVerified: true },
+    deployment: { sha, id: deploymentId, projectId, state: 'READY' }, processes: { status: 'closed' },
+    effects: { deploymentCreate: 'accepted', deploymentPromote: 'accepted' }, completion: { status: 'completed', context } };
+  const save = async (name: string, original: unknown) => {
+    const file = resolve(f.root, name + '.json');
+    await writeFile(file, JSON.stringify({ report: original }), { flag: 'wx' });
+    return file;
+  };
+  const good = await save('complete', report), invalid = await Promise.all([
+    { ...report, ok: false }, { ...report, deployment: { ...report.deployment, id: 'dpl_other' } },
+    { ...report, processes: { status: 'unknown' } }, { ...report, completion: { status: 'pending' } },
+    { ...report, prebuilt: { ...report.prebuilt, promotionVerified: false } },
+  ].map((item, index) => save('invalid-' + index, item)));
+  boundary.mode = 'lost-response';
+  const failed = await runRelease({ cwd: f.cwd, command: 'publish', transport: f.transport });
+  expect(failed.effects.deploymentCreate).toBe('unknown');
+  if (!failed.runId) throw Error('MISSING_RUN');
+  const transport: ReleaseTransport = {
+    api: async path => {
+      if (path.startsWith('/v9/projects/')) return { id: projectId, accountId: teamId,
+        ssoProtection: { deploymentType: 'all_except_custom_domains' }, targets: { production: { id: deploymentId } } };
+      if (path.startsWith('/v4/aliases/')) return { projectId, alias: 'fixture.example.invalid', updatedAt: 2, deploymentId };
+      if (path.startsWith('/v13/deployments/')) return { projectId, ownerId: teamId, id: deploymentId,
+        readyState: 'READY', target: 'production', createdAt: 1, meta: { githubCommitSha: sha } };
+      if (path.startsWith('/v6/deployments?')) return { deployments: [], pagination: { count: 0, next: null } };
+      throw Error('unexpected request');
+    },
+    buildInfo: async url => url.endsWith('/build-info.json') ? { revision: sha } : { schemaVersion: 1, sourceSha: sha, configSha256, artifactSha256 },
+  };
+  const input = { cwd: f.cwd, runId: failed.runId, transport, apply: true };
+  await expect(reconcileUnpromotedCreate(input)).rejects.toMatchObject({ code: 'RECOVERY_REQUIRED' });
+  for (const predecessorReceipt of [...invalid, await save('late', report)]) {
+    await expect(reconcileUnpromotedCreate({ ...input, predecessorReceipt })).rejects.toMatchObject({ code: 'RECOVERY_REQUIRED' });
+  }
+  const result = await reconcileUnpromotedCreate({ ...input, predecessorReceipt: good });
+  expect(result).toMatchObject({ runId: failed.runId, productionDeploymentId: deploymentId, productionSha: sha, productionArtifactSha256: artifactSha256 });
+  expect(await reconcileUnpromotedCreate({ ...input, predecessorReceipt: good })).toEqual(result);
+  expect(await f.creates()).toBe(1);
+  expect(f.promotions()).toBe(0);
+}, 180_000);
+
 it('closes only a stopped, unpromoted intent against an unchanged verified predecessor without replaying it', async () => {
   expect(vi.isMockFunction(vercelInvocation)).toBe(true);
   expect(reconcileUnpromotedCreate).toBeTypeOf('function');

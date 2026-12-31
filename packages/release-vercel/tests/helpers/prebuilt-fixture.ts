@@ -44,6 +44,7 @@ export async function prebuiltFixture({ sha = 'a'.repeat(40), config = prebuiltC
       assertActive(signal); trace.push(`run:${name}`); await hooks.run?.(name, values);
       if (name === 'prebuilt-create') {
         const args = check.args ?? [];
+        if (args.includes('--use-env-proxy') !== Boolean(values?.HTTPS_PROXY)) throw new Error('upload proxy mode mismatch');
         const configuration = args[args.indexOf('--global-config') + 1];
         if (!args.includes('--global-config') || !configuration || values?.XDG_CACHE_HOME !== configuration
           || values.APPDATA !== configuration || values.LOCALAPPDATA !== configuration) throw new Error('prebuilt CLI configuration must be private');

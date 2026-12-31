@@ -23,6 +23,15 @@ it.runIf(process.platform === 'win32')('resolves only the exact installed runtim
     expect(invocation.args.slice(-2)).toEqual([resolve(bin, 'pnpm.cjs'), '--version']);
   } finally { vi.unstubAllEnvs(); await f.dispose(); }
 });
+it('classifies network errors without retaining the failed command output', async () => {
+  const steps: ReleaseStep[] = [];
+  const execution = new Execution(resolve(import.meta.dirname, '../../..'), { limits }, undefined, steps);
+  const args = ['-e', 'console.error("UND_ERR_CONNECT_TIMEOUT sensitive-query");process.exitCode=1'];
+  await expect(execution.run('prebuilt-create', { command: 'node', args }, 'VERCEL_API', undefined, undefined, false))
+    .rejects.toHaveProperty('details', { step: 'prebuilt-create', termination: 'exit', exitCode: 1,
+      createFailure: { network: 'UND_ERR_CONNECT_TIMEOUT' } });
+  expect(steps).toEqual([]);
+});
 it('retains only bounded diagnostics from a failed create, never a proof from CLI text', async () => {
   const steps: ReleaseStep[] = [];
   const execution = new Execution(resolve(import.meta.dirname, '../../..'), { limits }, undefined, steps);

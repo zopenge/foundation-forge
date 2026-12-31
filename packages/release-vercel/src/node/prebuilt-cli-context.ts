@@ -2,6 +2,18 @@ import { chmod, lstat, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { assertActive, ReleaseError } from './errors.js';
 import { assertPathChain } from './managed-io.js';
+import type { NodeHttpTransportOptions } from '@openge/forge-http-transport';
+
+/** Scope the local API tunnel to the upload process. Never put credentials or proxy addresses in argv. */
+export function uploadNetwork(route?: NodeHttpTransportOptions) {
+  if (route?.route !== 'proxy' || !route.proxyUrl) return;
+  const url = URL.parse(route.proxyUrl);
+  if (!url || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) return;
+  if (url.protocol !== 'http:' || url.username || url.password || url.pathname !== '/' || url.search || url.hash
+    || route.tls || route.noProxy || !process.allowedNodeEnvironmentFlags.has('--use-env-proxy'))
+    throw new ReleaseError('ARGUMENT_INVALID', { field: 'vercelApiHttp', reason: 'CLI_LOOPBACK_PROXY' });
+  return { HTTP_PROXY: url.origin, HTTPS_PROXY: url.origin, NO_PROXY: 'localhost,127.0.0.1' };
+}
 
 /** umask 仅服务部署归档；CLI 配置和缓存隔离在自有目录，不能在宽掩码下创建用户级文件。 */
 export async function createPrebuiltCliContext(cwd: string, teamId: string, signal?: AbortSignal) {
