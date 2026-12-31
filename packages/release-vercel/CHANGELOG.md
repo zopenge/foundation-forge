@@ -1,5 +1,11 @@
 # @openge/forge-release-vercel
 
+## 0.16.3
+
+### Patch Changes
+
+- b4e7e75: Verify the original Windows Job owner and root during explicit retirement of a prebuilt first check interrupted before the terminal write. Preserve the missing report and require a fresh check on the next publish.
+
 ## 0.16.2
 
 ### Patch Changes
