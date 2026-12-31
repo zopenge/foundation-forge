@@ -1,5 +1,11 @@
 # @openge/forge-release-vercel
 
+## 0.16.4
+
+### Patch Changes
+
+- 386866d: Use an explicitly selected loopback HTTP proxy for prebuilt CLI uploads. Support verifying the last completed production receipt from a separate checkout during recovery of an unpromoted create.
+
 ## 0.16.3
 
 ### Patch Changes
