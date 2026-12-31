@@ -9,7 +9,7 @@ import { request } from './vercel.js';
 import { configDigest } from './source.js';
 import { versionAliasBuildEnvironment, versionAliasCandidateEnvironment, versionAliasOrigin } from './version-alias.js';
 import { assertVersionAliasAvailable, bindVersionAlias, observeVersionAlias, versionAliasTransport } from './prebuilt-alias.js';
-import { createPrebuiltCliContext } from './prebuilt-cli-context.js';
+import { createPrebuiltCliContext, uploadNetwork } from './prebuilt-cli-context.js';
 import { inspectCreateFailure } from './prebuilt-create-failure.js';
 
 export async function publishPrebuiltCandidate(context: ExecutionContext, command: 'check' | 'publish' | 'status' | 'verify'): Promise<ReleaseDeployment | undefined> {
@@ -94,13 +94,16 @@ export async function publishPrebuiltCandidate(context: ExecutionContext, comman
     await admission('create'); await assertMutationInputs(); await context.stage('deployment');
     if (context.stagePrebuilt) state = await save({ ...state, stagedPredecessorId: await verify.stagedPredecessor() });
     const predecessor = context.stagePrebuilt ? state.stagedPredecessorId : record(record((await verify.project()).targets).production).id;
+    const network = uploadNetwork(context.vercelApiHttp);
     const cli = await createPrebuiltCliContext(execution.cwd, config.vercel.teamId, signal);
     let creationError: unknown, creationFailed = false;
     try {
       assertActive(signal); state = await save({ ...state, createEffect: 'unknown' });
       const invocation = vercelInvocation(['--global-config', cli.directory, 'deploy', '--prebuilt', '--archive=tgz', '--prod', '--skip-domain', '--no-wait', '--json', '--non-interactive',
         '--project', config.vercel.projectId, '--scope', config.vercel.teamId], { preserveArchiveModes: true });
-      const output = await prebuilt.executionAt(artifact.uploadRoot).run('prebuilt-create', invocation, 'VERCEL_API', cli.environment, signal, false);
+      const upload = network ? { ...invocation, args: ['--use-env-proxy', ...invocation.args] } : invocation;
+      const output = await prebuilt.executionAt(artifact.uploadRoot).run('prebuilt-create', upload, 'VERCEL_API',
+        { ...cli.environment, ...network }, signal, false);
       let parsed: unknown; try { parsed = JSON.parse(output); } catch { throw new ReleaseError('VERCEL_API', { reason: 'INVALID_CREATE_JSON' }); }
       const envelope = record(parsed), candidate = record(envelope.deployment ?? parsed);
       if ((envelope.status !== undefined && envelope.status !== 'ok') || candidate.target !== 'production') throw new ReleaseError('DEPLOYMENT_SOURCE');

@@ -11,6 +11,25 @@ afterEach(async () => { for (const item of owned.splice(0)) await item.dispose()
 async function fixture() { const value = await prebuiltFixture(); owned.push(value); return value; }
 
 describe('prebuilt publication through the existing release engine', () => {
+  it.runIf(process.allowedNodeEnvironmentFlags.has('--use-env-proxy'))('scopes an explicit loopback Vercel API proxy to the deployment CLI only', async () => {
+    const value = await fixture(), proxyUrl = 'http://127.0.0.1:4559';
+    const observed: string[] = [];
+    value.hooks.run = (name, env) => {
+      if (env?.HTTPS_PROXY) {
+        observed.push(name);
+        expect(env).toMatchObject({ HTTPS_PROXY: proxyUrl, HTTP_PROXY: proxyUrl, NO_PROXY: 'localhost,127.0.0.1' });
+      }
+    };
+    await publishCandidate({ ...value.context, vercelApiHttp: { route: 'proxy', proxyUrl, environment: {} } }, 'publish');
+    expect(observed).toEqual(['prebuilt-create']);
+    expect(value.counts()).toEqual({ creates: 1, promotions: 1 });
+  });
+  it('rejects local proxy credentials before recording an upload attempt', async () => {
+    const value = await fixture();
+    await expect(publishCandidate({ ...value.context, vercelApiHttp: { route: 'proxy', proxyUrl: 'http://example@127.0.0.1:4559' } }, 'publish'))
+      .rejects.toMatchObject({ code: 'ARGUMENT_INVALID' });
+    expect(value.counts()).toEqual({ creates: 0, promotions: 0 });
+  });
   it('prepares one candidate without acceptance or promotion and later promotes the same ID', async () => {
     const value = await fixture();
     value.hooks.productionPredecessor = 'dpl_current';

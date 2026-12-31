@@ -53,6 +53,7 @@ Windows崩溃夹具通过[windows-fixture-ancestry.ts](helpers/windows-fixture-a
 | 已停止 run 可被正常入口归档，失败安装可恢复 | [managed-resume.test.ts](managed-resume.test.ts) 的停止凭证由真实 worker 生成。取消用例收到完整就绪行后触发取消，并核对收据记录的终止原因为 abort | 两种停止状态均核对公开入口在新 checkout 前归档旧 run。安装用例实际运行失败及成功两次 pnpm 安装，核对原失败回执、同一 slot 和 node_modules 标记 |
 | OS 归属、PID/后代、权限/链接、持久化与关闭不能被伪造 | managed-process、managed-terminal、managed-state-transaction 与 process-control-node 的平台测试保留真实受管进程及文件故障；三个批次崩溃窗口验证真实停止事实 | [managed-session-fixture.ts](helpers/managed-session-fixture.ts) 直接准备当前协议组件输入，保留真实目录、锁、身份和原子存储，输入 SHA 明确为合成值；不以此代替 Git 来源验证或生成成功回执 |
 | Windows 首次检查的协调者退出与收据缺失 | [managed-job-exit.test.ts](managed-job-exit.test.ts) 在独立进程运行构建后的 SDK 和真实 Windows Job，检查启动后终止协调者 | 限定本地项目，只提供项目查询响应。核对原进程、系统清单、文件与归档，拒绝 PID 复用、查询异常和错误绑定。保留原状态，禁止生成成功回执 |
+| 独立检出与上传网络 | [managed-unpromoted-create.test.ts](managed-unpromoted-create.test.ts) 与 [prebuilt-publication.test.ts](prebuilt-publication.test.ts) | 仅接受已完成且与线上一致的前次回执，检查上传子进程的本机回环代理范围，拒绝不安全参数 |
 | 退役的停止见证、宿主、锁、预算、取消和中断恢复 | [managed-retirement.test.ts](managed-retirement.test.ts) 操作真实文件、锁、状态、原生 lease/PID reader，并保留一个真实 claim 协调器强制终止 | 受控组件分别提供无已启动进程、原生空 scope 和未决 intent 的记录。精确 Git 脚本只提供组件输入，未知命令拒绝。历史原文和未决结果均保留 |
 | 文件预算、链接解析、超限取消及元数据写入峰值 | [managed-budget.test.ts](managed-budget.test.ts) 保留全部真实文件计量、硬链接/junction、增长子进程及关闭断言；完整受管发布继续执行 Git 准入与同一预算监控 | [managed-budget-fixture.ts](helpers/managed-budget-fixture.ts) 直接准备测试自有目录、真实文件身份与互斥锁；锚点写入调用生产 `atomicJson`，保留元数据预留及可用空间检查。此夹具只准备预算组件输入，不生成发布成功回执或替代来源冻结验证 |
 

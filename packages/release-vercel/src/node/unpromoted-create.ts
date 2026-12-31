@@ -8,11 +8,12 @@ import { assertPathChain, pathExists } from './managed-io.js';
 import { inspectManagedRecovery, loadManagedPublication } from './managed-recovery.js';
 import { request } from './vercel.js';
 import { binding, hasUnpromotedResolution, proofPath, requireProof, unpromoted } from './unpromoted-proof.js';
+import { previousPublication } from './previous-publication.js';
 
 /** Resolve an isolated creation attempt without claiming the provider rejected it or promoting any deployment. */
 export async function reconcileUnpromotedCreate(options: { cwd: string; runId: string; productionDeploymentId?: string;
   transport: Pick<ReleaseTransport, 'api'> & Partial<Pick<ReleaseTransport, 'buildInfo'>>;
-  buildInfoHttp?: Parameters<typeof readBuildInfo>[3]; configPath?: string; signal?: AbortSignal; apply?: boolean }) {
+  buildInfoHttp?: Parameters<typeof readBuildInfo>[3]; configPath?: string; signal?: AbortSignal; apply?: boolean; predecessorReceipt?: string }) {
   const { runId, transport, signal } = options;
   const { receipt, location: { paths }, reportExists } = await loadManagedPublication(options.cwd, options.configPath ?? 'release.config.json', undefined, signal);
   requireProof(reportExists && receipt.report.runId === runId, 'CREATE_SELECTION');
@@ -40,7 +41,8 @@ export async function reconcileUnpromotedCreate(options: { cwd: string; runId: s
     && (!options.productionDeploymentId || options.productionDeploymentId === productionDeploymentId)
     && record(project.ssoProtection).deploymentType === 'all_except_custom_domains'
     && !['pending', 'in-progress'].includes(String(record(project.lastAliasRequest).jobStatus)), 'CREATE_PROJECT_CHANGED');
-  const proof = await binding(paths, archive, productionDeploymentId);
+  const previous = options.predecessorReceipt === undefined ? undefined : await previousPublication(options.predecessorReceipt);
+  const proof = await binding(paths, archive, productionDeploymentId, previous);
   const deployment = await read(`/v13/deployments/${productionDeploymentId}?${team}`);
   requireProof(deployment.id === productionDeploymentId && (deployment.projectId ?? record(deployment.project).id) === proof.projectId
     && (deployment.ownerId === undefined || deployment.ownerId === proof.teamId)
@@ -60,7 +62,10 @@ export async function reconcileUnpromotedCreate(options: { cwd: string; runId: s
   const path = proofPath(paths, runId);
   await assertPathChain(paths.sourceRoot, path);
   if (options.apply && !await pathExists(path)) {
-    await writeFile(path, JSON.stringify({ ...proof, aliasUpdatedAt: alias.updatedAt, observedAt: Date.now() }) + '\n',
+    if (previous && options.predecessorReceipt)
+      requireProof(isDeepStrictEqual(previous, await previousPublication(options.predecessorReceipt)), 'CREATE_PREDECESSOR_CHANGED');
+    await writeFile(path, JSON.stringify({ ...proof, aliasUpdatedAt: alias.updatedAt, observedAt: Date.now(),
+      ...(previous && { previousPublication: previous }) }) + '\n',
       { flag: 'wx', mode: 0o600, flush: true });
   }
   if (options.apply) requireProof(await hasUnpromotedResolution(paths, archive.stopped), 'CREATE_PROOF_MISSING');
