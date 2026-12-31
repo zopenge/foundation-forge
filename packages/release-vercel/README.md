@@ -311,6 +311,8 @@ Node options additionally accept `buildInfoHttp: NodeHttpTransportOptions` from 
 
 Managed prebuilt releases also accept `vercelApiHttp: NodeHttpTransportOptions` for native requests to `api.vercel.com`, including version-alias assignment and promotion. The default is direct. `{ route: 'proxy', environment: proxySnapshot }` selects the route from the supplied `HTTPS_PROXY`/`NO_PROXY` values (lowercase equivalents take precedence). You can supply `proxyUrl` and `tls` explicitly. Each request owns its transport, caps the response, and waits for shutdown before returning. A write is sent once. Use either native API routing or a custom `transport`.
 
+Proxied metadata GETs to the Vercel API, build-info and artifact markers can reconnect twice if the transport reports a transient failure before response headers arrive. The waits of 250 ms and 1 s count against the original deadline. Cancellation, HTTP responses, invalid certificates, direct routes and writes never trigger these retries.
+
 For an explicit loopback HTTP `proxyUrl`, the prebuilt upload child also uses that local tunnel via Node's `--use-env-proxy`. Use a bare origin without credentials, custom TLS or bypass rules. The process checks support before sending the upload. Other routes keep the CLI defaults. The parent process and build commands retain their original environment.
 
 To continue a managed prebuilt candidate in the same slot, use the latest stopped publication identity, including its recorded deployment ID:

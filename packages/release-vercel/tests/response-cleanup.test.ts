@@ -1,11 +1,45 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { HttpTransportError } from '@openge/forge-http-transport';
 import { readBuildInfo } from '../src/node/build-info-http.js';
 import { prebuiltApiOnce } from '../src/node/prebuilt-http.js';
 import { prebuiltConfiguration } from './helpers/prebuilt-configuration.js';
 
-const client = vi.hoisted(() => ({ fetch: vi.fn<typeof fetch>(), close: vi.fn<() => Promise<void>>() }));
+const client = vi.hoisted(() => ({ fetch: vi.fn<typeof fetch>(), close: vi.fn<() => Promise<void>>(), describeRoute: vi.fn() }));
 vi.mock('@openge/forge-http-transport/node', () => ({ createNodeHttpTransport: () => client }));
 afterEach(() => { vi.resetAllMocks(); vi.unstubAllEnvs(); });
+
+it('limits an unavailable proxy to three attempts and honors cancellation during backoff', async () => {
+  client.describeRoute.mockReturnValue({ route: 'proxy' });
+  const failure = new HttpTransportError('proxy-connect');
+  client.fetch.mockRejectedValue(failure);
+  const read = (signal: AbortSignal) => readBuildInfo('https://example.test/info', signal, 1024, { route: 'proxy' });
+  await expect(read(new AbortController().signal)).rejects.toBe(failure);
+  expect(client.fetch).toHaveBeenCalledTimes(3);
+  const stop = new AbortController();
+  const pending = read(stop.signal);
+  await vi.waitFor(() => expect(client.describeRoute).toHaveBeenCalledTimes(3));
+  stop.abort();
+  await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  expect(client.fetch).toHaveBeenCalledTimes(4);
+  expect(client.close).toHaveBeenCalledTimes(2);
+});
+
+it('preserves the first direct, certificate, proxy authentication and response-body failures', async () => {
+  const read = () => readBuildInfo('https://example.test/info', new AbortController().signal, 1024, { route: 'proxy' });
+  client.describeRoute.mockReturnValue({ route: 'direct', bypassed: true });
+  client.fetch.mockRejectedValueOnce(new HttpTransportError('connection'));
+  await expect(read()).rejects.toMatchObject({ classification: { category: 'connection' } });
+  client.describeRoute.mockReturnValue({ route: 'proxy' });
+  for (const reason of ['certificate', 'tls', 'proxy-auth'] as const) {
+    const error = new HttpTransportError(reason);
+    client.fetch.mockRejectedValueOnce(error);
+    await expect(read()).rejects.toBe(error);
+  }
+  client.fetch.mockResolvedValueOnce(new Response('incomplete'));
+  await expect(read()).rejects.toMatchObject({ details: { reason: 'INVALID_JSON' } });
+  expect(client.fetch).toHaveBeenCalledTimes(5);
+  expect(client.close).toHaveBeenCalledTimes(5);
+});
 
 const request = (code: 'BUILD_INFO' | 'VERCEL_API', signal: AbortSignal, maxBytes = 1) => {
   if (code === 'BUILD_INFO') return readBuildInfo('https://example.test/info', signal, maxBytes);

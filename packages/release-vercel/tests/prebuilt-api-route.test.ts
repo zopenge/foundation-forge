@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { ca, origin, proxy } from '../../http-transport/tests/loopback.js';
 import { prebuiltApiOnce } from '../src/node/prebuilt-http.js';
+import { readBuildInfo } from '../src/node/build-info-http.js';
 import { prebuiltConfiguration } from './helpers/prebuilt-configuration.js';
 import { promotePrebuiltOnce } from '../src/node/prebuilt-vercel.js';
 
@@ -13,7 +14,11 @@ vi.mock('@openge/forge-http-transport/node', async original => {
   const transport = await original<typeof import('@openge/forge-http-transport/node')>();
   return { ...transport, createNodeHttpTransport: (options: Parameters<typeof transport.createNodeHttpTransport>[0]) => {
     const client = transport.createNodeHttpTransport(options);
-    return { ...client, fetch: (url: URL, request: RequestInit) => {
+    return { ...client, fetch: (url: URL | string, request: RequestInit) => {
+      if (typeof url === 'string') {
+        if (!endpoint.url || url !== endpoint.url + '/marker') throw new Error('fixture marker required');
+        return client.fetch(url, request);
+      }
       if (url.origin !== 'https://api.vercel.com' || !endpoint.url) throw new Error('fixture API endpoint required');
       return client.fetch(new URL(`${url.pathname}${url.search}`, endpoint.url), request);
     } };
@@ -22,6 +27,29 @@ vi.mock('@openge/forge-http-transport/node', async original => {
 
 const closers: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const close of closers.splice(0).reverse()) await close(); vi.unstubAllEnvs(); endpoint.url = ''; });
+
+it('reconnects proxied metadata reads before headers and never repeats a write or an HTTP refusal', async () => {
+  vi.stubEnv('VERCEL_TOKEN', 'fixture-token');
+  const calls: string[] = [];
+  const server = await origin((request, response) => {
+    const key = request.method + ' ' + request.url;
+    calls.push(key);
+    if (request.url === '/refused') { response.writeHead(429); response.end(); return; }
+    if (calls.filter(call => call === key).length < 3) { request.socket.destroy(); return; }
+    response.end('{"ready":true}');
+  }, true);
+  closers.push(server.close); endpoint.url = server.url;
+  const gateway = await proxy(server.port); closers.push(gateway.close);
+  const http = { route: 'proxy', proxyUrl: gateway.url, tls: { ca } } as const;
+  const base = prebuiltConfiguration(), config = { ...base, limits: { ...base.limits, requestMs: 6000 } };
+  const signal = AbortSignal.timeout(20000);
+  await expect(prebuiltApiOnce(config, '/project', 'GET', '', signal, { http })).resolves.toMatchObject({ status: 200 });
+  await expect(readBuildInfo(server.url + '/marker', signal, 1024, http)).resolves.toEqual({ ready: true });
+  await expect(prebuiltApiOnce(config, '/refused', 'GET', '', signal, { http })).rejects.toMatchObject({ details: { status: 429 } });
+  await expect(prebuiltApiOnce(config, '/promote', 'POST', '{}', signal, { http })).rejects.toMatchObject({ code: 'VERCEL_API' });
+  expect(calls).toEqual(['GET /project', 'GET /project', 'GET /project', 'GET /marker', 'GET /marker', 'GET /marker', 'GET /refused', 'POST /promote']);
+  await vi.waitFor(() => { expect(gateway.sockets.size).toBe(0); expect(server.sockets.size).toBe(0); });
+});
 
 it('routes one GET and one POST through CONNECT and keeps explicit direct independent', async () => {
   vi.stubEnv('VERCEL_TOKEN', 'fixture-token');
