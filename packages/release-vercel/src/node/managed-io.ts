@@ -315,19 +315,27 @@ export async function measureManagedUsage(paths: ManagedPaths, signal?: AbortSig
       throw new ReleaseError('BUDGET_UNKNOWN', { reason: 'CHECKOUT_UNCONFIRMED', ioCode: record(error).code, entry: 'checkout' });
     }
   };
+  const modules = resolve(paths.checkoutRoot, 'node_modules');
+  let onlyMissingPackageEntries = true;
   for (let attempt = 0; ; attempt++) {
     if (progress) progress.checkoutPayloadChanged = false;
     try { const value = await timeManagedObservation('disk', () => scan(paths, signal, progress)); await assertCheckout(); return value; }
     catch (error) {
       // 普通子树变化只能丢弃整扫；根、链接与命名空间变化不能借重扫重新绑定。
-      if (attempt >= 2 || !(error instanceof ReleaseError) || !canRescanUsage(error)
+      if (!(error instanceof ReleaseError) || !canRescanUsage(error)
         || error.details.reason === 'DIRECTORY_REPLACED' && !checkout) throw error;
+      // 包管理器可连续重命名临时目录。仅在每轮都确认是普通内容消失时追加整扫，
+      // 共用首次观察的截止时间，并限制诊断轮数。链接、身份更换等不获得额外重试。
+      onlyMissingPackageEntries &&= checkout !== undefined && progress?.checkoutPayloadChanged === true
+        && deadline !== undefined && error.details.reason === 'IO_OBSERVATION' && error.details.ioCode === 'ENOENT'
+        && typeof error.details.entry === 'string' && within(modules, resolve(paths.slotRoot, error.details.entry));
+      if (attempt >= (onlyMissingPackageEntries ? 9 : 2)) throw error;
       await assertCheckout();
       // 只给已观察到的普通 checkout 子树变化留出稳定时间，沿用整次观察的截止时间。
       if (checkout && progress?.checkoutPayloadChanged && deadline !== undefined) {
         const remaining = () => deadline - performance.now();
         const available = Math.ceil(remaining());
-        if (available > 0) await waitForUsageRescan(Math.min(250 * (attempt + 1), available), signal);
+        if (available > 0) await waitForUsageRescan(Math.min(250 * 2 ** attempt, 8000, available), signal);
         active();
         if (remaining() <= 0) throw new ReleaseError('BUDGET_UNKNOWN', { reason: 'OBSERVATION_DEADLINE' });
         await assertCheckout();

@@ -159,6 +159,26 @@ it('restarts the whole scan when the original build directory vanished during ca
   expect(value.bytes).toBe(lockBytes + 16);
 });
 
+it('completes a fresh full observation after consecutive package directory renames', async () => {
+  const fixture = await managedBudgetFixture(); fixtures.push(fixture);
+  const modules = resolve(fixture.paths.checkoutRoot, 'node_modules');
+  let source = resolve(modules, 'pkg_tmp_0'), attempts = 0;
+  await mkdir(source, { recursive: true }); await writeFile(resolve(source, 'entry'), 'old');
+  const lockBytes = (await lstat(fixture.paths.lockPath)).size;
+  checkpoint.path = resolve(source, 'entry');
+  checkpoint.pause = async () => {
+    const destination = resolve(modules, attempts === 3 ? 'pkg' : `pkg_tmp_${String(attempts)}`);
+    await rename(source, destination);
+    source = destination;
+    checkpoint.path = attempts === 3 ? '' : resolve(source, 'entry');
+    await writeFile(resolve(source, 'entry'), 'complete-package');
+  };
+  const value = await observeBudget(fixture.paths, fixture.limits, async (...args) => {
+    attempts++; return measureManagedUsageOnce(...args);
+  });
+  expect(attempts).toBe(4); expect(value.bytes).toBe(lockBytes + 16);
+});
+
 it('keeps repeated regular subtree replacement unknown after the original two retries', async () => {
   const fixture = await managedBudgetFixture(); fixtures.push(fixture);
   const source = resolve(fixture.paths.checkoutRoot, 'node_modules/pkg'), marker = resolve(source, 'entry');
