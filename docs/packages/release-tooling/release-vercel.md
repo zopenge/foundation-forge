@@ -148,7 +148,9 @@ export function verify(cwd: string, configuration: unknown, sha: string, signal:
 
 runRelease 支持 command、cwd、configPath、workspace 专用 config 对象、sha、signal、transport、onLoginOutput。`retire` 和带 `discardCheckout: true` 的 `recover` 接收 `runId`。managed 必须用已提交文件。transport 替换 API/buildInfo 及可选的 prebuilt promote 外部边界，必须响应取消、关闭自有资源，且不得重试提升写入。onLoginOutput 显示脱敏认证指引。公开签名不携带第三方实现类型。
 
-Node 调用方可另传 `buildInfoHttp`，类型为 [`forge-http-transport`](../networking/http-transport.md) 的 `NodeHttpTransportOptions`，例如 `{ route: 'proxy', environment: proxyEnvironmentSnapshot }`。它只影响匿名 build-info/制品 marker 读取；默认显式 direct，不读取宿主代理环境。每次读取后关闭连接，覆盖成功、取消、超限、HTTP/JSON 错误。重定向不跟随。完整自定义 transport 优先于该选项。网络参数不写入持久 release config、摘要或回执，不改变 Vercel CLI/API 写入、认证、重试与发布状态机。
+Node 调用方可另传 `buildInfoHttp`，类型为 [`forge-http-transport`](../networking/http-transport.md) 的 `NodeHttpTransportOptions`，例如 `{ route: 'proxy', environment: proxyEnvironmentSnapshot }`。它影响构建信息和制品标记的读取。默认显式直连，不读取宿主代理环境。每次读取后关闭连接，覆盖成功、取消、超限和 HTTP 或 JSON 错误。不跟随重定向。完整自定义 transport 优先于该选项。网络参数不写入持久 release config、摘要或回执。
+
+经代理读取 Vercel API、构建信息和制品标记时，只有 GET 在收到响应头前遇到可重试的连接错误，才会在原截止时间内等待 250 毫秒和 1 秒，最多重连两次。直连、取消、证书错误、已收到 HTTP 响应和所有写入都不会触发这项重试。
 
 受管 prebuilt 可用 `vercelApiHttp` 为 `api.vercel.com` 的原生请求选择同一套路由，包括版本 alias 写入和提升。默认直连。`{ route: 'proxy', environment: proxyEnvironmentSnapshot }` 使用快照里的 `HTTPS_PROXY` 和 `NO_PROXY`，小写变量优先。调用方也可显式传 `proxyUrl` 及 `tls`。每次请求独占连接资源，限制响应正文并等待关闭。写入只提交一次。使用自定义 `transport` 时由调用方负责路由。
 

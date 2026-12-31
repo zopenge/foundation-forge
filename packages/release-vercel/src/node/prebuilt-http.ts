@@ -3,7 +3,7 @@ import { collectBytes, fromReadableStream } from '@openge/forge-byte-stream';
 import type { NodeHttpTransportOptions } from '@openge/forge-http-transport';
 import type { ReleaseConfig } from '../contracts.js';
 import { assertActive, ReleaseError } from './errors.js';
-import { withReleaseHttp } from './release-http.js';
+import { fetchReleaseResponse, withReleaseHttp } from './release-http.js';
 
 function responseError(status: number, acceptStatuses: readonly number[]): ReleaseError | undefined {
   if (acceptStatuses.includes(status)) return;
@@ -12,14 +12,14 @@ function responseError(status: number, acceptStatuses: readonly number[]): Relea
 
 async function routedRequest(url: URL, options: NodeHttpTransportOptions, init: RequestInit, maxBytes: number): Promise<{ status: number; body: Buffer }> {
   return withReleaseHttp(options, 'VERCEL_API', async client => {
-    const response = await client.fetch(url, init);
+    const response = await fetchReleaseResponse(client, url, init);
     if (!response.body) return { status: response.status, body: Buffer.alloc(0) };
     const bytes = await collectBytes(fromReadableStream(response.body), { maxBytes, ...(init.signal && { signal: init.signal }) });
     return { status: response.status, body: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength) };
   });
 }
 
-/** 仅访问固定Vercel API；一次请求、有限正文，等自有socket和request均关闭后交付。 */
+/** 仅访问固定 Vercel API。写请求只发一次，读取共享同一时限和正文上限。 */
 export async function prebuiltApiOnce(config: ReleaseConfig, path: string, method: 'GET' | 'POST', body: string,
   signal: AbortSignal, { acceptStatuses = method === 'POST' ? [200, 202] : [200], timeoutMs = config.limits.requestMs, http }:
     { readonly acceptStatuses?: readonly number[]; readonly timeoutMs?: number; readonly http?: NodeHttpTransportOptions | undefined } = {}): Promise<{ readonly status: number; readonly body: Buffer }> {

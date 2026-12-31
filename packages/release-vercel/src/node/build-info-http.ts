@@ -1,7 +1,7 @@
 import { closeByteSource, collectBytes, fromReadableStream } from '@openge/forge-byte-stream';
 import type { NodeHttpTransportOptions } from '@openge/forge-http-transport';
 import { assertActive, ReleaseError } from './errors.js';
-import { cleanupDetails, withReleaseHttp } from './release-http.js';
+import { cleanupDetails, fetchReleaseResponse, withReleaseHttp } from './release-http.js';
 
 export async function readBuildInfo(url: string, signal: AbortSignal, maxBytes: number,
   options: NodeHttpTransportOptions = { route: 'direct' }, authHeaders?: Headers): Promise<unknown> {
@@ -9,7 +9,7 @@ export async function readBuildInfo(url: string, signal: AbortSignal, maxBytes: 
   const headers = new Headers(authHeaders);
   headers.set('cache-control', 'no-cache'); headers.set('accept', 'application/json');
   return withReleaseHttp(options, 'BUILD_INFO', async client => {
-    const response = await client.fetch(url, { method: 'GET', signal, credentials: 'omit', cache: 'no-store', headers });
+    const response = await fetchReleaseResponse(client, url, { method: 'GET', signal, credentials: 'omit', cache: 'no-store', headers });
     if (!response.ok || !response.body) {
       const cleanup = response.body ? await closeByteSource(fromReadableStream(response.body)) : undefined;
       throw new ReleaseError('BUILD_INFO', { status: response.status, ...cleanupDetails(cleanup) });

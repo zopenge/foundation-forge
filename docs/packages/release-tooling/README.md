@@ -6,6 +6,6 @@
 | --- | --- |
 | 只读检查 npm 包、版本与标签的可见性，核对实际 tarball 字节与可信摘要 | [`@openge/forge-npm-registry`](npm-registry.md) |
 | 固定候选 SHA，通过现有 Git integration 发布并核对生产域名 | [`@openge/forge-release-vercel`](release-vercel.md) |
-| 冻结独立 Build Output，暂存生产候选、验收后提升同一部署 | [`@openge/forge-release-vercel`](release-vercel.md#预构建交付) |
+| 冻结独立 Build Output，暂存生产候选、验收后提升同一部署并核对生产标记 | [`@openge/forge-release-vercel`](release-vercel.md#预构建交付) |
 
 Registry 检查依赖有界字节读取，调用方决定是否继续等待。Vercel 发布组合公开的命令执行、进程控制与制品完整性能力。两个包可独立使用，基础原语不依赖发布工具。
