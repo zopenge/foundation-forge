@@ -1,5 +1,11 @@
 # @openge/forge-release-vercel
 
+## 0.16.5
+
+### Patch Changes
+
+- e4bcb9f: Retry transient proxy failures before receiving headers on metadata GETs within the original request deadline. Uploads, promotions and alias assignments still run once.
+
 ## 0.16.4
 
 ### Patch Changes
