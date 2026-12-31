@@ -44,22 +44,25 @@ export function drainedCompletionVerification(state: ManagedState) {
 export function isDrainedRetirementSnapshot(state: ManagedState, snapshot: RetirementSnapshot): boolean {
   const { source } = state, command = state.processes.at(-1), candidate = drainedAcceptanceCandidate(state);
   const verification = drainedCompletionVerification(state), acceptance = candidate || verification;
+  const preparing = state.stage === 'prepare' && state.command === 'publish' && source.config.delivery?.mode === 'prebuilt';
   if (state.host.platform !== 'win32' || state.status !== 'unknown'
     || source.config.source.mode !== 'managed-commit' || state.pendingPush || state.prebuiltResolutions
     || (!verification && (!['check', 'publish'].includes(state.command) || state.completion || state.completionInput
-      || (!candidate && (state.stage !== 'checks' || state.prebuilt || Object.values(state.effects).some(effect => effect !== 'not-attempted'))))) || !command
+      || (!candidate && ((!preparing && state.stage !== 'checks') || state.prebuilt || Object.values(state.effects).some(effect => effect !== 'not-attempted'))))) || !command
     || command.kind !== undefined || command.status !== 'unknown' || command.observationComplete || command.notStarted || command.terminalSha256
     || !uuid.test(state.runId) || !uuid.test(command.id) || !state.processes.slice(0, -1).every(hasVerifiedManagedStop)
     || state.processes.some(item => item !== command && item.id === command.id)) return false;
-  const index = (acceptance ? /^acceptance:(0|[1-9]\d*)$/u : /^check:(0|[1-9]\d*)$/u).exec(command.name)?.[1];
-  if (index === undefined || !(acceptance ? source.config.acceptance : source.config.checks)[Number(index)]) return false;
+  const steps = preparing ? source.config.source.prepare : acceptance ? source.config.acceptance : source.config.checks;
+  const prefixName = preparing ? 'prepare' : acceptance ? 'acceptance' : 'check';
+  if (!steps.some((_, index) => command.name === `${prefixName}:${String(index)}`)) return false;
   const { closure, identity, scope } = command, owned = closure?.ownedScope;
   const prefix = `${state.runId}:${command.id}:`;
   if (!identity || command.pid !== identity.pid || !scope || !uuid.test(scope.scopeId) || !scope.binding.startsWith(prefix)
-    || !uuid.test(scope.binding.slice(prefix.length)) || !closure || closure.requestedTermination !== undefined
-    || closure.termination !== 'termination-failure' || !Number.isSafeInteger(closure.exitCode) || (verification && closure.exitCode !== 0)
+    || !uuid.test(scope.binding.slice(prefix.length)) || !closure || closure.termination !== 'termination-failure'
+    || (preparing ? closure.requestedTermination !== 'abort' || closure.exitCode !== null
+      : closure.requestedTermination !== undefined || !Number.isSafeInteger(closure.exitCode) || (verification && closure.exitCode !== 0))
     || !Number.isFinite(Date.parse(closure.observedAt))
-    || owned?.status !== 'unknown' || owned.reason !== 'descendants-remained' || owned.empty !== true
+    || owned?.status !== 'unknown' || owned.reason !== (preparing ? 'terminated' : 'descendants-remained') || owned.empty !== true
     || owned.scopeId !== scope.scopeId || owned.binding !== scope.binding || !Number.isFinite(Date.parse(owned.observedAt))
     || !isDeepStrictEqual(owned.rootIdentity, identity)) return false;
   const text = state.command === 'check' ? snapshot.check : snapshot.publish;
@@ -72,7 +75,7 @@ export function isDrainedRetirementSnapshot(state: ManagedState, snapshot: Retir
     if (anchor.slotId !== state.slotId || anchor.sourceRoot !== source.root || anchor.configPath !== source.configPath || anchor.slotPath !== slot
       || (state.command !== 'check' && (latest.runId !== (verification?.publicationRunId ?? state.runId)
         || latest.sha !== source.sha || latest.configSha256 !== source.configSha256))) return false;
-    if (acceptance) {
+    if (acceptance || preparing) {
       const owner = record(JSON.parse(snapshot.owner) as unknown), lock = record(JSON.parse(snapshot.lock) as unknown);
       if (anchor.schemaVersion !== 2 || owner.schemaVersion !== 2 || owner.slotId !== state.slotId || owner.sourceRoot !== source.root
         || owner.configPath !== source.configPath || owner.repository !== source.config.git.repository || lock.runId !== state.runId
@@ -89,8 +92,19 @@ export function isDrainedRetirementSnapshot(state: ManagedState, snapshot: Retir
     if (!isDeepStrictEqual(receipt.source, source) || report.command !== state.command || report.runId !== state.runId || report.slotId !== state.slotId
       || report.ok || report.stage !== state.stage || report.sourceRoot !== source.root || report.executionRoot !== resolve(slot, 'checkout')
       || report.configPath !== source.configPath || report.processes?.status !== 'unknown' || report.processes.knownCount !== knownCount
-      || !isDeepStrictEqual(report.prebuilt, candidate) || report.deployment || report.completion || !isDeepStrictEqual(report.effects, state.effects)
-      || report.error?.code !== 'PROCESS_STATE_UNKNOWN') return false;
+      || !isDeepStrictEqual(report.prebuilt, candidate) || report.deployment || report.completion || !isDeepStrictEqual(report.effects, state.effects)) return false;
+    // 受控中断只核对停止事实。原始磁盘读数必须独立证明越界，并与同一命令的终止记录一致。
+    if (preparing) {
+      const budget = report.budget, limits = source.config.source;
+      if (report.error?.code !== 'BUDGET_EXCEEDED' || budget?.observationsComplete !== true || !(budget.sampleCount > 0)) return false;
+      const { bytes, freeBytes, step, commandTermination, commandExitCode, commandObservedAt } = report.error.details;
+      return step === command.name && commandTermination === closure.requestedTermination && commandExitCode === closure.exitCode
+        && commandObservedAt === closure.observedAt && typeof bytes === 'number' && Number.isSafeInteger(bytes) && bytes >= 0
+        && typeof freeBytes === 'number' && Number.isSafeInteger(freeBytes) && freeBytes >= 0
+        && budget.maxObservedBytes >= bytes && budget.minObservedFreeBytes <= freeBytes
+        && (freeBytes < limits.minFreeBytes || bytes > limits.maxBytes);
+    }
+    if (report.error?.code !== 'PROCESS_STATE_UNKNOWN') return false;
     const detail = report.error.details, diagnostics = detail.diagnostics;
     return detail.reason === 'CLOSURE_UNPROVEN' && detail.commandId === command.id && detail.step === command.name
       && detail.identified === true && detail.termination === closure.termination && detail.exitCode === closure.exitCode
